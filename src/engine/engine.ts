@@ -113,11 +113,69 @@ function hitTable(p: V3, s: V3, t: Table) {
   return a >= 0 && a <= t.W && b >= 0 && b <= t.L;
 }
 export function occluded(p: V3, s: V3, lay: Layout, ownTable: number) {
-  for (const t of lay.tables) if (t.id !== ownTable && hitTable(p, s, t)) return true;
-  for (const pr of lay.prims) {
+  return occludedBy(p, s, lay.tables, lay.prims, ownTable);
+}
+function occludedBy(p: V3, s: V3, tables: Table[], prims: Prim[], ownTable: number) {
+  for (const t of tables) if (t.id !== ownTable && hitTable(p, s, t)) return true;
+  for (const pr of prims) {
     if (pr.type === 'tri' ? hitTri(p, s, pr) : pr.type === 'box' ? hitBox(p, s, pr) : pr.type === 'sph' ? hitSph(p, s, pr) : hitCyl(p, s, pr)) return true;
   }
   return false;
+}
+
+// ---------- Descarte exacto de obstáculos ----------
+// Cada obstáculo se aproxima por un poliedro convexo que lo contiene (triángulo, caja, cubo de la esfera,
+// prisma del cilindro, rectángulo de la mesa). Su "sombra" sobre el plano del módulo, en la dirección del sol,
+// está contenida en la caja 2D de la proyección de sus vértices (recortados al lado del sol). Solo las celdas
+// que tocan esa caja necesitan rayos contra ese obstáculo: el resultado es idéntico al de probarlo todo.
+function hullVerts(p: Prim): V3[] {
+  switch (p.type) {
+    case 'tri': return [p.a, add(p.a, p.e1), add(p.a, p.e2)];
+    case 'box': {
+      const out: V3[] = [];
+      for (const i of [-1, 1]) for (const j of [-1, 1]) for (const k of [-1, 1])
+        out.push(add(add(add(p.c, mul(p.ex, i * p.h[0])), [0, j * p.h[1], 0]), mul(p.ez, k * p.h[2])));
+      return out;
+    }
+    case 'sph': { const out: V3[] = []; for (const i of [-1, 1]) for (const j of [-1, 1]) for (const k of [-1, 1]) out.push([p.c[0] + i * p.r, p.c[1] + j * p.r, p.c[2] + k * p.r]); return out; }
+    case 'cyl': { const out: V3[] = []; for (const i of [-1, 1]) for (const y of [p.y0, p.y1]) for (const k of [-1, 1]) out.push([p.c[0] + i * p.r, y, p.c[1] + k * p.r]); return out; }
+  }
+}
+const tableVerts = (t: Table): V3[] => [t.P, add(t.P, mul(t.u, t.W)), add(add(t.P, mul(t.u, t.W)), mul(t.v, t.L)), add(t.P, mul(t.v, t.L))];
+const hullCache = new WeakMap<Layout, { prims: V3[][]; tables: V3[][] }>();
+function hullsOf(lay: Layout) {
+  let h = hullCache.get(lay);
+  if (!h) { h = { prims: lay.prims.map(hullVerts), tables: lay.tables.map(tableVerts) }; hullCache.set(lay, h); }
+  return h;
+}
+/** Caja [aMin, aMax, bMin, bMax] (coordenadas de la mesa) de la sombra de un poliedro convexo; null si no la hay. */
+function shadowBox(verts: V3[], O: V3, t: Table, sn: number, su: number, sv: number): number[] | null {
+  let aMin = Infinity, aMax = -Infinity, bMin = Infinity, bMax = -Infinity, any = false;
+  const H = verts.map(q => dot(sub(q, O), t.n));
+  const put = (q: V3, tq: number) => {
+    const d = sub(q, O), a = dot(d, t.u) - tq * su, b = dot(d, t.v) - tq * sv;
+    if (a < aMin) aMin = a; if (a > aMax) aMax = a; if (b < bMin) bMin = b; if (b > bMax) bMax = b;
+  };
+  for (let i = 0; i < verts.length; i++) if (H[i] > 0) { any = true; put(verts[i], H[i] / sn); }
+  if (!any) return null;
+  // puntos donde el poliedro cruza el plano del módulo (se proyectan sobre sí mismos)
+  for (let i = 0; i < verts.length; i++) for (let j = i + 1; j < verts.length; j++) if ((H[i] > 0) !== (H[j] > 0)) {
+    const k = H[i] / (H[i] - H[j]); put(add(verts[i], mul(sub(verts[j], verts[i]), k)), 0);
+  }
+  return [aMin, aMax, bMin, bMax];
+}
+interface Cand { table: Table | null; prim: Prim | null; box: number[] }
+/** Obstáculos que pueden sombrear el módulo mi con el sol en dirección s, con la caja de su sombra. */
+export function candidates(lay: Layout, mi: number, s: V3): Cand[] {
+  const m = lay.modules[mi], t = lay.tables[m.table], h = hullsOf(lay);
+  const sn = dot(s, t.n); if (sn <= 1e-9) return [];
+  const O = add(t.P, mul(t.n, 0.005)), su = dot(s, t.u), sv = dot(s, t.v), e = 1e-6;
+  const A0 = m.a0 - e, A1 = m.a0 + m.mw + e, B0 = m.b0 - e, B1 = m.b0 + m.ml + e;
+  const hits = (bx: number[] | null) => bx != null && bx[1] >= A0 && bx[0] <= A1 && bx[3] >= B0 && bx[2] <= B1;
+  const out: Cand[] = [];
+  lay.tables.forEach((tb, i) => { if (tb.id === m.table) return; const bx = shadowBox(h.tables[i], O, t, sn, su, sv); if (hits(bx)) out.push({ table: tb, prim: null, box: bx! }); });
+  lay.prims.forEach((pr, i) => { const bx = shadowBox(h.prims[i], O, t, sn, su, sv); if (hits(bx)) out.push({ table: null, prim: pr, box: bx! }); });
+  return out;
 }
 
 export function cellPoint(lay: Layout, m: Module, iu: number, iv: number, fu = 0.5, fv = 0.5): V3 {
@@ -197,10 +255,18 @@ export function computeStep(lay: Layout, sv: V3, irr: Irr, fdiff: number[], opts
     const Gr = irr.ghi * albedo * (1 - cb) / 2;
     const nc = m.nu * m.nv, cells = new Float32Array(nc);
     let shaded = 0;
-    if (Gb > 0) for (let iv = 0; iv < m.nv; iv++) for (let iu = 0; iu < m.nu; iu++) {
-      let k = 0;
-      for (const fu of offs) for (const fv of offs) if (occluded(cellPoint(lay, m, iu, iv, fu, fv), sv, lay, m.table)) k++;
-      if (k) { cells[iv * m.nu + iu] = k / ns; shaded += k / ns; }
+    const cand = Gb > 0 ? candidates(lay, mi, sv) : [];
+    if (cand.length) {
+      const cw = m.mw / m.nu, ch = m.ml / m.nv, e = 1e-6, tb: Table[] = [], pb: Prim[] = [];
+      for (let iv = 0; iv < m.nv; iv++) for (let iu = 0; iu < m.nu; iu++) {
+        const a0 = m.a0 + iu * cw - e, a1 = a0 + cw + 2 * e, b0 = m.b0 + iv * ch - e, b1 = b0 + ch + 2 * e;
+        tb.length = 0; pb.length = 0;
+        for (const c of cand) if (c.box[1] >= a0 && c.box[0] <= a1 && c.box[3] >= b0 && c.box[2] <= b1) { if (c.table) tb.push(c.table); else pb.push(c.prim!); }
+        if (!tb.length && !pb.length) continue;
+        let k = 0;
+        for (const fu of offs) for (const fv of offs) if (occludedBy(cellPoint(lay, m, iu, iv, fu, fv), sv, tb, pb, m.table)) k++;
+        if (k) { cells[iv * m.nu + iu] = k / ns; shaded += k / ns; }
+      }
     }
     const fd = fdiff[mi] ?? 0;
     const Gbc = Gb + Gcirc;
