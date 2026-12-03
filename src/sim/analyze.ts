@@ -1,12 +1,13 @@
 // Lanzar los análisis de Día / Año en el Web Worker (lo usan el paso "Simular" y el panel de resultados).
 import type { Weather } from '../engine/project';
 import type { DayResult, YearResult } from '../engine/sim';
+import type { RecResult } from '../engine/recommend';
 import { parseWeather } from '../engine/weather';
 import { useStore, type Mode } from '../store';
 import { parseFecha, type SimCtx } from './useSim';
 
 let worker: Worker | null = null;
-function runWorker(msg: unknown, onProgress: (f: number) => void): Promise<DayResult | YearResult> {
+function runWorker<T = DayResult | YearResult>(msg: unknown, onProgress: (f: number) => void): Promise<T> {
   worker?.terminate();
   worker = new Worker(new URL('../engine/worker.ts', import.meta.url), { type: 'module' });
   return new Promise((resolve, reject) => {
@@ -47,19 +48,39 @@ export async function analyzeDay({ lay, fdiff, es }: Ctx) {
   catch (e) { set({ error: String((e as Error).message) }); } finally { set({ busy: null }); }
 }
 
+/** Clima anual según la opción elegida (archivo, PVGIS o null = cielo despejado). */
+async function climaAnual(): Promise<Weather | null> {
+  const st = useStore.getState(), { sp } = params();
+  if (st.clima === 'archivo') {
+    const clima = st.project.clima ?? null;
+    if (!clima) throw new Error('Carga primero un archivo de clima (paso Simular → Datos de clima).');
+    return clima;
+  }
+  if (st.clima === 'pvgis') {
+    const key = `${sp.lat.toFixed(3)},${sp.lon.toFixed(3)}`;
+    const clima = st.pvgisCache?.key === key ? st.pvgisCache.w : await fetchPvgis(sp.lat, sp.lon, sp.tz);
+    st.set({ pvgisCache: { key, w: clima } });
+    return clima;
+  }
+  return null;
+}
+
+/** Recomendación de optimizadores (voraz sobre el año reducido, confirmada con el año completo). */
+export async function analyzeRec({ lay, fdiff, es }: Ctx) {
+  const st = useStore.getState(), set = st.set, { sp, y } = params(), p0 = st.project;
+  set({ busy: 0.02, error: null });
+  try {
+    const clima = await climaAnual();
+    const res = await runWorker<RecResult>({ job: 'recomendar', lay, fdiff, sp, es, y, clima, umbral: p0.elec.umbral }, f => set({ busy: f }));
+    set({ rec: { ...res, keys: res.pasos.map(x => lay.modules[x.mi].key) }, recStale: useStore.getState().project !== p0 });
+  } catch (e) { set({ error: String((e as Error).message) }); } finally { set({ busy: null }); }
+}
+
 export async function analyzeYear({ lay, fdiff, es }: Ctx) {
   const st = useStore.getState(), set = st.set, { sp, y } = params(), p0 = st.project;
   set({ busy: 0.02, error: null });
   try {
-    let clima: Weather | null = null;
-    if (st.clima === 'archivo') {
-      clima = st.project.clima ?? null;
-      if (!clima) throw new Error('Carga primero un archivo de clima (paso Simular → Datos de clima).');
-    } else if (st.clima === 'pvgis') {
-      const key = `${sp.lat.toFixed(3)},${sp.lon.toFixed(3)}`;
-      clima = st.pvgisCache?.key === key ? st.pvgisCache.w : await fetchPvgis(sp.lat, sp.lon, sp.tz);
-      set({ pvgisCache: { key, w: clima } });
-    }
+    const clima = await climaAnual();
     const res = await runWorker({ job: 'anio', lay, fdiff, sp, es, y, clima }, f => set({ busy: f }));
     done({ yearRes: res as YearResult }, 'anio', p0);
   } catch (e) { set({ error: String((e as Error).message) }); } finally { set({ busy: null }); }

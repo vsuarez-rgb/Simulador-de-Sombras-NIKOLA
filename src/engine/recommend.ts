@@ -1,0 +1,71 @@
+// Recomendación de optimizadores: algoritmo voraz sobre el año reducido y confirmación con el año completo.
+import { computeStep, type Layout, type ModStep } from './engine';
+import { electricalStep, tempFactor, type ElecSetup } from './electrical';
+import { umbralKwh, type Umbral, type Weather } from './project';
+import { reducedYearSteps, weatherSteps, type SimParams, type Step } from './sim';
+
+export interface RecPaso { mi: number; gain: number }
+/** Energía anual (kWh DC) de cada escenario, calculada en una misma corrida del año completo. */
+export interface Escenarios { ref: number; noOpt: number; actual: number; rec: number; allOpt: number }
+export interface RecResult {
+  /** optimizadores en el orden en que se agregaron, con su ganancia marginal anual (kWh/año, año reducido) */
+  pasos: RecPaso[];
+  /** mejor siguiente candidato, que quedó bajo el umbral */
+  siguiente: RecPaso | null;
+  /** umbral usado (kWh/año por optimizador) y energía anual sin sombra de un módulo (año reducido) */
+  umbral: number; refMod: number;
+  /** escenarios confirmados con el año completo */
+  esc: Escenarios;
+  fuente: string;
+}
+
+/** Pasos con su trazado de rayos y su peso en kWh por W (incluye el factor de temperatura). */
+function prepare(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup, steps: Step[], onProgress: (f: number) => void) {
+  const R: ModStep[][] = [], W: number[] = [], every = Math.max(1, Math.floor(steps.length / 25));
+  steps.forEach((st, k) => {
+    const res = computeStep(lay, st.sv, st.irr, fdiff, { albedo: sp.albedo, sub: sp.sub, doy: st.doy, el: st.el });
+    const gAvg = res.reduce((s, r) => s + r.Gref, 0) / Math.max(1, res.length);
+    R.push(res); W.push((st.w * tempFactor(es, st.ta, gAvg)) / 1000);
+    if (k % every === 0) onProgress(k / steps.length);
+  });
+  return { R, W };
+}
+
+/**
+ * Voraz: en cada paso agrega un optimizador al módulo con mayor ganancia marginal anual y recalcula
+ * (las ganancias interactúan dentro del string). Se detiene cuando la mejor ganancia queda bajo el umbral.
+ * La búsqueda usa el año reducido (3 días por mes, 15 min); el resultado se confirma con el año completo
+ * (clima horario si hay, si no el año despejado).
+ */
+export function recommend(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup, y: number, umbral: Umbral, clima: Weather | null, onProgress: (f: number) => void = () => {}): RecResult {
+  const strung = es.strings.flatMap(s => s.mods), N = lay.modules.length;
+  const red = prepare(lay, fdiff, sp, es, reducedYearSteps(sp, y), f => onProgress(0.2 * f));
+  const opt = new Set<number>(), pasos: RecPaso[] = [];
+  let refMod = 0, u = Infinity, siguiente: RecPaso | null = null;
+  for (let it = 0; it < strung.length; it++) {
+    const gains = new Float64Array(N);
+    let refTot = 0;
+    red.R.forEach((res, t) => {
+      const el = electricalStep(lay, res, es, 'opt', opt), w = red.W[t];
+      for (const mi of strung) { gains[mi] += el.optGain[mi] * w; if (it === 0) refTot += el.modRef[mi] * w; }
+    });
+    if (it === 0) { refMod = refTot / Math.max(1, strung.length); u = umbralKwh(umbral, refMod); }
+    let best: RecPaso | null = null;
+    for (const mi of strung) if (!opt.has(mi) && (!best || gains[mi] > best.gain)) best = { mi, gain: gains[mi] };
+    onProgress(0.2 + 0.6 * Math.min(1, (it + 1) / Math.max(1, strung.length)));
+    if (!best || best.gain < u) { siguiente = best; break; }
+    pasos.push(best); opt.add(best.mi);
+  }
+  onProgress(0.8);
+  // confirmación: un solo trazado de rayos para todos los escenarios
+  const full = clima ? weatherSteps(sp, clima) : reducedYearSteps(sp, y);
+  const esc: Escenarios = { ref: 0, noOpt: 0, actual: 0, rec: 0, allOpt: 0 }, every = Math.max(1, Math.floor(full.length / 20));
+  full.forEach((st, k) => {
+    const res = computeStep(lay, st.sv, st.irr, fdiff, { albedo: sp.albedo, sub: sp.sub, doy: st.doy, el: st.el });
+    const gAvg = res.reduce((s, r) => s + r.Gref, 0) / Math.max(1, res.length), w = (st.w * tempFactor(es, st.ta, gAvg)) / 1000;
+    const a = electricalStep(lay, res, es, false), b = electricalStep(lay, res, es, false, opt);
+    esc.ref += a.ref * w; esc.noOpt += a.noOpt * w; esc.actual += a.actual * w; esc.allOpt += a.allOpt * w; esc.rec += b.actual * w;
+    if (k % every === 0) onProgress(0.8 + (0.2 * k) / full.length);
+  });
+  return { pasos, siguiente, umbral: u, refMod, esc, fuente: clima ? `${clima.fuente} · ${clima.nombre}` : 'Cielo despejado' };
+}

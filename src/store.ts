@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { defaultProject, exampleProject, insideBlock, volumeAt, migrate, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather } from './engine/project';
+import { defaultProject, exampleProject, insideBlock, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather } from './engine/project';
+import type { RecResult } from './engine/recommend';
 import type { DayResult, YearResult } from './engine/sim';
 
 export type Sel = { kind: 'vol'; id: string } | { kind: 'field'; id: string } | { kind: 'obs'; id: string } | null;
@@ -9,7 +10,7 @@ export type Tab = 'sitio' | 'casa' | 'paneles' | 'objetos' | 'simular' | 'electr
 export const STEPS: Tab[] = ['casa', 'sitio', 'objetos', 'paneles', 'simular', 'electrico'];
 export const DESIGN_STEPS: Tab[] = STEPS.slice(0, 4);
 export type Clima = 'despejado' | 'archivo' | 'pvgis';
-export type ColorBy = 'celda' | 'panel';
+export type ColorBy = 'celda' | 'panel' | 'propia' | 'costo';
 
 const KEY = 'nikola-sombras-v2';
 function load(): Project {
@@ -26,11 +27,13 @@ interface State {
   hideSide: boolean; hideRes: boolean;
   /** Pantalla de bienvenida (se muestra la primera vez). */
   intro: boolean;
-  /** Mapa de calor de Día/Año: detalle por celda o un color por panel (pérdida eléctrica). */
+  /** Mapa de calor de Día/Año: detalle por celda, o un color por panel (pérdida eléctrica, pérdida propia o costo en el string). */
   colorBy: ColorBy;
   /** Los resultados de Día/Año ya no corresponden a la geometría/configuración actual. */
   stale: boolean;
   day: DayResult | null; yearRes: YearResult | null; busy: number | null; error: string | null;
+  /** recomendación de optimizadores (con las claves de los módulos) y si quedó desactualizada */
+  rec: (RecResult & { keys: string[] }) | null; recStale: boolean;
   pvgisCache: { key: string; w: Weather } | null;
   resetStorage: () => void;
   setProject: (p: Project) => void;
@@ -108,11 +111,15 @@ export const useStore = create<State>((set, get) => {
   if (typeof window !== 'undefined') window.addEventListener('beforeunload', () => { if (saveT) save(); });
   // Los resultados de Día/Año se conservan (y el visor mantiene su mapa de color) hasta que se vuelva
   // a analizar; si la geometría o la configuración cambia quedan marcados como desactualizados.
+  /** La recomendación depende de todo menos de qué optimizadores asignó el usuario. */
+  const recInputsChanged = (a: Project, b: Project) => a.elec.optimizados !== b.elec.optimizados
+    ? JSON.stringify({ ...a, elec: { ...a.elec, optimizados: [] } }) !== JSON.stringify({ ...b, elec: { ...b.elec, optimizados: [] } })
+    : a !== b;
   const touch = (project: Project, clear = false) => {
     clearTimeout(saveT); saveT = setTimeout(save, 400);
     const st = get();
-    if (clear) set({ project, day: null, yearRes: null, stale: false });
-    else set({ project, stale: st.stale || !!(st.day || st.yearRes) });
+    if (clear) set({ project, day: null, yearRes: null, stale: false, rec: null, recStale: false });
+    else set({ project, stale: st.stale || !!(st.day || st.yearRes), recStale: st.recStale || (!!st.rec && recInputsChanged(st.project, project)) });
   };
   /** ¿El objeto va con este volumen? Campos montados en él y objetos (chimeneas) sobre su planta. */
   const rides = (v: Volume) => ({
@@ -124,7 +131,7 @@ export const useStore = create<State>((set, get) => {
     sel: null, tab: 'casa', mode: 'instante',
     fecha: `${year}-06-21`, hora: 15, sub: 2, clima: 'despejado', tool: 'string', activeString: null,
     showLabels: true, showDims: true, showSunPath: (() => { try { return localStorage.getItem('nikola-sombras-sol') === '1'; } catch { return false; } })(), selModule: -1,
-    hideSide: false, hideRes: false, intro: (() => { try { return !localStorage.getItem('nikola-sombras-intro'); } catch { return false; } })(), colorBy: 'celda', stale: false,
+    hideSide: false, hideRes: false, intro: (() => { try { return !localStorage.getItem('nikola-sombras-intro'); } catch { return false; } })(), colorBy: 'celda', stale: false, rec: null, recStale: false,
     day: null, yearRes: null, busy: null, error: null, pvgisCache: null,
     resetStorage: () => { clearTimeout(saveT); saveT = undefined; try { localStorage.removeItem(KEY); } catch { /* */ } },
     setProject: p => { touch(migrate(p), true); set({ sel: null, selModule: -1 }); },
@@ -135,7 +142,11 @@ export const useStore = create<State>((set, get) => {
     setClimaData: w => { touch({ ...get().project, clima: w }); set({ clima: w ? 'archivo' : 'despejado' }); },
     clickModuleElec: key => {
       const st = get(), e = st.project.elec, toggle = (arr: string[]) => (arr.includes(key) ? arr.filter(k => k !== key) : [...arr, key]);
-      if (st.tool === 'optimizador') return st.setElec({ optimizados: toggle(e.optimizados) });
+      if (st.tool === 'optimizador') {
+        // con un optimizador incompatible (bloqueado) no se puede asignar; sí se puede quitar
+        if (!e.optimizados.includes(key) && optCompat(st.project).nivel === 'bloqueado') return;
+        return st.setElec({ optimizados: toggle(e.optimizados) });
+      }
       if (st.tool === 'excluir') return st.setElec({ excluidos: toggle(e.excluidos) });
       // herramienta string (modo manual): el módulo pasa al string activo, o sale de él
       if (e.modo !== 'manual' || !st.activeString) return;

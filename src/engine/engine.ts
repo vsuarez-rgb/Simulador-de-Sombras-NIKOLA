@@ -9,7 +9,9 @@ export const mul = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
 export const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
 export interface Table { id: number; field: number; P: V3; u: V3; v: V3; n: V3; W: number; L: number }
-export interface Module { id: string; key: string; field: number; table: number; a0: number; b0: number; mw: number; ml: number; nu: number; nv: number; portrait: boolean }
+export interface Module { id: string; key: string; field: number; table: number; a0: number; b0: number; mw: number; ml: number; nu: number; nv: number; portrait: boolean;
+  /** módulo half-cut: las celdas de la grilla son medias celdas y cada grupo tiene mitad A y B sobre el eje largo */
+  half?: boolean }
 export interface Box { type: 'box'; c: V3; h: V3; ex: V3; ez: V3; rot: number; kind: string }
 export interface Sph { type: 'sph'; c: V3; r: number; kind: string }
 export interface Cyl { type: 'cyl'; c: [number, number]; r: number; y0: number; y1: number; kind: string }
@@ -64,20 +66,23 @@ export function clearSky(el: number): Irr {
 // ---------- Intersecciones (rayo semi-infinito hacia el sol) ----------
 const EPS = 1e-6;
 function hitBox(p: V3, s: V3, b: Box) {
-  const d = sub(p, b.c);
-  const o = [dot(d, b.ex), d[1], dot(d, b.ez)], r = [dot(s, b.ex), s[1], dot(s, b.ez)];
+  // sin asignaciones de memoria: es el bucle más interno del trazado
+  const dx = p[0] - b.c[0], dy = p[1] - b.c[1], dz = p[2] - b.c[2], ex = b.ex, ez = b.ez, h = b.h;
   let t0 = EPS, t1 = Infinity;
   for (let i = 0; i < 3; i++) {
-    if (Math.abs(r[i]) < 1e-12) { if (Math.abs(o[i]) > b.h[i]) return false; continue; }
-    let ta = (-b.h[i] - o[i]) / r[i], tb = (b.h[i] - o[i]) / r[i];
-    if (ta > tb) [ta, tb] = [tb, ta];
+    const o = i === 0 ? dx * ex[0] + dy * ex[1] + dz * ex[2] : i === 1 ? dy : dx * ez[0] + dy * ez[1] + dz * ez[2];
+    const r = i === 0 ? s[0] * ex[0] + s[1] * ex[1] + s[2] * ex[2] : i === 1 ? s[1] : s[0] * ez[0] + s[1] * ez[1] + s[2] * ez[2];
+    if (Math.abs(r) < 1e-12) { if (Math.abs(o) > h[i]) return false; continue; }
+    let ta = (-h[i] - o) / r, tb = (h[i] - o) / r;
+    if (ta > tb) { const x = ta; ta = tb; tb = x; }
     if (ta > t0) t0 = ta; if (tb < t1) t1 = tb;
     if (t0 > t1) return false;
   }
   return true;
 }
 function hitSph(p: V3, s: V3, c: Sph) {
-  const oc = sub(p, c.c), b = dot(oc, s), disc = b * b - (dot(oc, oc) - c.r * c.r);
+  const ox = p[0] - c.c[0], oy = p[1] - c.c[1], oz = p[2] - c.c[2];
+  const b = ox * s[0] + oy * s[1] + oz * s[2], disc = b * b - (ox * ox + oy * oy + oz * oz - c.r * c.r);
   return disc >= 0 && -b + Math.sqrt(disc) > EPS;
 }
 function hitCyl(p: V3, s: V3, c: Cyl) {
@@ -96,28 +101,91 @@ function hitCyl(p: V3, s: V3, c: Cyl) {
 function hitTri(p: V3, s: V3, t: Tri) {
   // descarte rápido: el rayo sube y el triángulo está completamente bajo el punto
   if (s[1] > 0 && t.max[1] < p[1]) return false;
-  const pv = cross(s, t.e2), det = dot(t.e1, pv);
+  const e1 = t.e1, e2 = t.e2;
+  const px = s[1] * e2[2] - s[2] * e2[1], py = s[2] * e2[0] - s[0] * e2[2], pz = s[0] * e2[1] - s[1] * e2[0];
+  const det = e1[0] * px + e1[1] * py + e1[2] * pz;
   if (Math.abs(det) < 1e-12) return false;
-  const inv = 1 / det, tv = sub(p, t.a), uu = dot(tv, pv) * inv;
+  const inv = 1 / det, tx = p[0] - t.a[0], ty = p[1] - t.a[1], tz = p[2] - t.a[2];
+  const uu = (tx * px + ty * py + tz * pz) * inv;
   if (uu < 0 || uu > 1) return false;
-  const qv = cross(tv, t.e1), vv = dot(s, qv) * inv;
+  const qx = ty * e1[2] - tz * e1[1], qy = tz * e1[0] - tx * e1[2], qz = tx * e1[1] - ty * e1[0];
+  const vv = (s[0] * qx + s[1] * qy + s[2] * qz) * inv;
   if (vv < 0 || uu + vv > 1) return false;
-  return dot(t.e2, qv) * inv > EPS;
+  return (e2[0] * qx + e2[1] * qy + e2[2] * qz) * inv > EPS;
 }
 function hitTable(p: V3, s: V3, t: Table) {
-  const den = dot(s, t.n);
+  const n = t.n, den = s[0] * n[0] + s[1] * n[1] + s[2] * n[2];
   if (Math.abs(den) < 1e-12) return false;
-  const tt = dot(sub(t.P, p), t.n) / den;
+  const tt = ((t.P[0] - p[0]) * n[0] + (t.P[1] - p[1]) * n[1] + (t.P[2] - p[2]) * n[2]) / den;
   if (tt <= EPS) return false;
-  const q = sub(add(p, mul(s, tt)), t.P), a = dot(q, t.u), b = dot(q, t.v);
+  const qx = p[0] + s[0] * tt - t.P[0], qy = p[1] + s[1] * tt - t.P[1], qz = p[2] + s[2] * tt - t.P[2];
+  const a = qx * t.u[0] + qy * t.u[1] + qz * t.u[2], b = qx * t.v[0] + qy * t.v[1] + qz * t.v[2];
   return a >= 0 && a <= t.W && b >= 0 && b <= t.L;
 }
 export function occluded(p: V3, s: V3, lay: Layout, ownTable: number) {
-  for (const t of lay.tables) if (t.id !== ownTable && hitTable(p, s, t)) return true;
-  for (const pr of lay.prims) {
+  return occludedBy(p, s, lay.tables, lay.prims, ownTable);
+}
+function occludedBy(p: V3, s: V3, tables: Table[], prims: Prim[], ownTable: number) {
+  for (const t of tables) if (t.id !== ownTable && hitTable(p, s, t)) return true;
+  for (const pr of prims) {
     if (pr.type === 'tri' ? hitTri(p, s, pr) : pr.type === 'box' ? hitBox(p, s, pr) : pr.type === 'sph' ? hitSph(p, s, pr) : hitCyl(p, s, pr)) return true;
   }
   return false;
+}
+
+// ---------- Descarte exacto de obstáculos ----------
+// Cada obstáculo se aproxima por un poliedro convexo que lo contiene (triángulo, caja, cubo de la esfera,
+// prisma del cilindro, rectángulo de la mesa). Su "sombra" sobre el plano del módulo, en la dirección del sol,
+// está contenida en la caja 2D de la proyección de sus vértices (recortados al lado del sol). Solo las celdas
+// que tocan esa caja necesitan rayos contra ese obstáculo: el resultado es idéntico al de probarlo todo.
+function hullVerts(p: Prim): V3[] {
+  switch (p.type) {
+    case 'tri': return [p.a, add(p.a, p.e1), add(p.a, p.e2)];
+    case 'box': {
+      const out: V3[] = [];
+      for (const i of [-1, 1]) for (const j of [-1, 1]) for (const k of [-1, 1])
+        out.push(add(add(add(p.c, mul(p.ex, i * p.h[0])), [0, j * p.h[1], 0]), mul(p.ez, k * p.h[2])));
+      return out;
+    }
+    case 'sph': { const out: V3[] = []; for (const i of [-1, 1]) for (const j of [-1, 1]) for (const k of [-1, 1]) out.push([p.c[0] + i * p.r, p.c[1] + j * p.r, p.c[2] + k * p.r]); return out; }
+    case 'cyl': { const out: V3[] = []; for (const i of [-1, 1]) for (const y of [p.y0, p.y1]) for (const k of [-1, 1]) out.push([p.c[0] + i * p.r, y, p.c[1] + k * p.r]); return out; }
+  }
+}
+const tableVerts = (t: Table): V3[] => [t.P, add(t.P, mul(t.u, t.W)), add(add(t.P, mul(t.u, t.W)), mul(t.v, t.L)), add(t.P, mul(t.v, t.L))];
+const hullCache = new WeakMap<Layout, { prims: V3[][]; tables: V3[][] }>();
+function hullsOf(lay: Layout) {
+  let h = hullCache.get(lay);
+  if (!h) { h = { prims: lay.prims.map(hullVerts), tables: lay.tables.map(tableVerts) }; hullCache.set(lay, h); }
+  return h;
+}
+/** Caja [aMin, aMax, bMin, bMax] (coordenadas de la mesa) de la sombra de un poliedro convexo; null si no la hay. */
+function shadowBox(verts: V3[], O: V3, t: Table, sn: number, su: number, sv: number): number[] | null {
+  let aMin = Infinity, aMax = -Infinity, bMin = Infinity, bMax = -Infinity, any = false;
+  const H = verts.map(q => dot(sub(q, O), t.n));
+  const put = (q: V3, tq: number) => {
+    const d = sub(q, O), a = dot(d, t.u) - tq * su, b = dot(d, t.v) - tq * sv;
+    if (a < aMin) aMin = a; if (a > aMax) aMax = a; if (b < bMin) bMin = b; if (b > bMax) bMax = b;
+  };
+  for (let i = 0; i < verts.length; i++) if (H[i] > 0) { any = true; put(verts[i], H[i] / sn); }
+  if (!any) return null;
+  // puntos donde el poliedro cruza el plano del módulo (se proyectan sobre sí mismos)
+  for (let i = 0; i < verts.length; i++) for (let j = i + 1; j < verts.length; j++) if ((H[i] > 0) !== (H[j] > 0)) {
+    const k = H[i] / (H[i] - H[j]); put(add(verts[i], mul(sub(verts[j], verts[i]), k)), 0);
+  }
+  return [aMin, aMax, bMin, bMax];
+}
+interface Cand { table: Table | null; prim: Prim | null; box: number[] }
+/** Obstáculos que pueden sombrear el módulo mi con el sol en dirección s, con la caja de su sombra. */
+export function candidates(lay: Layout, mi: number, s: V3): Cand[] {
+  const m = lay.modules[mi], t = lay.tables[m.table], h = hullsOf(lay);
+  const sn = dot(s, t.n); if (sn <= 1e-9) return [];
+  const O = add(t.P, mul(t.n, 0.005)), su = dot(s, t.u), sv = dot(s, t.v), e = 1e-6;
+  const A0 = m.a0 - e, A1 = m.a0 + m.mw + e, B0 = m.b0 - e, B1 = m.b0 + m.ml + e;
+  const hits = (bx: number[] | null) => bx != null && bx[1] >= A0 && bx[0] <= A1 && bx[3] >= B0 && bx[2] <= B1;
+  const out: Cand[] = [];
+  lay.tables.forEach((tb, i) => { if (tb.id === m.table) return; const bx = shadowBox(h.tables[i], O, t, sn, su, sv); if (hits(bx)) out.push({ table: tb, prim: null, box: bx! }); });
+  lay.prims.forEach((pr, i) => { const bx = shadowBox(h.prims[i], O, t, sn, su, sv); if (hits(bx)) out.push({ table: null, prim: pr, box: bx! }); });
+  return out;
 }
 
 export function cellPoint(lay: Layout, m: Module, iu: number, iv: number, fu = 0.5, fv = 0.5): V3 {
@@ -125,7 +193,10 @@ export function cellPoint(lay: Layout, m: Module, iu: number, iv: number, fu = 0
   const a = m.a0 + (iu + fu) * m.mw / m.nu, b = m.b0 + (iv + fv) * m.ml / m.nv;
   return add(add(add(t.P, mul(t.u, a)), mul(t.v, b)), mul(t.n, 0.005));
 }
+/** Grupo de celdas (diodo bypass 0–2): par de columnas sobre el eje corto del módulo. */
 export const substringOf = (m: Module, iu: number, iv: number) => (m.portrait ? Math.floor(iu / 2) : Math.floor(iv / 2));
+/** Mitad (0 = A, 1 = B) de un módulo half-cut: posición sobre el eje largo. */
+export const halfOf = (m: Module, iu: number, iv: number) => (m.portrait ? (iv >= m.nv / 2 ? 1 : 0) : (iu >= m.nu / 2 ? 1 : 0));
 
 /** Fracción de la difusa isotrópica bloqueada para cada módulo (ponderada por coseno). */
 export function diffuseShading(lay: Layout): number[] {
@@ -197,21 +268,40 @@ export function computeStep(lay: Layout, sv: V3, irr: Irr, fdiff: number[], opts
     const Gr = irr.ghi * albedo * (1 - cb) / 2;
     const nc = m.nu * m.nv, cells = new Float32Array(nc);
     let shaded = 0;
-    if (Gb > 0) for (let iv = 0; iv < m.nv; iv++) for (let iu = 0; iu < m.nu; iu++) {
-      let k = 0;
-      for (const fu of offs) for (const fv of offs) if (occluded(cellPoint(lay, m, iu, iv, fu, fv), sv, lay, m.table)) k++;
-      if (k) { cells[iv * m.nu + iu] = k / ns; shaded += k / ns; }
+    const cand = Gb > 0 ? candidates(lay, mi, sv) : [];
+    if (cand.length) {
+      // punto de muestra = O + u·a + v·b (O sobre la mesa, 5 mm hacia afuera); solo se trazan rayos contra los
+      // obstáculos cuya caja de sombra contiene el punto
+      const cw = m.mw / m.nu, ch = m.ml / m.nv, O = add(t.P, mul(t.n, 0.005)), pt: V3 = [0, 0, 0], tb: Table[] = [], pb: Prim[] = [];
+      for (let iv = 0; iv < m.nv; iv++) for (let iu = 0; iu < m.nu; iu++) {
+        const ca0 = m.a0 + iu * cw, cb0 = m.b0 + iv * ch;
+        let any = false;
+        for (const c of cand) if (c.box[1] >= ca0 && c.box[0] <= ca0 + cw && c.box[3] >= cb0 && c.box[2] <= cb0 + ch) { any = true; break; }
+        if (!any) continue;
+        let k = 0;
+        for (const fu of offs) for (const fv of offs) {
+          const a = ca0 + fu * cw, b = cb0 + fv * ch;
+          tb.length = 0; pb.length = 0;
+          for (const c of cand) if (a >= c.box[0] && a <= c.box[1] && b >= c.box[2] && b <= c.box[3]) { if (c.table) tb.push(c.table); else pb.push(c.prim!); }
+          if (!tb.length && !pb.length) continue;
+          pt[0] = O[0] + t.u[0] * a + t.v[0] * b; pt[1] = O[1] + t.u[1] * a + t.v[1] * b; pt[2] = O[2] + t.u[2] * a + t.v[2] * b;
+          if (occludedBy(pt, sv, tb, pb, m.table)) k++;
+        }
+        if (k) { cells[iv * m.nu + iu] = k / ns; shaded += k / ns; }
+      }
     }
     const fd = fdiff[mi] ?? 0;
     const Gbc = Gb + Gcirc;
     const Gdu = Math.max(0, (Giso + Ghor) * (1 - fd) + Gr);
     const Gref = Math.max(0, Gbc + Giso + Ghor + Gr);
-    // Modelo rápido por módulo (3 diodos bypass): corriente de cada substring limitada por su celda más sombreada
-    const Isub = [Infinity, Infinity, Infinity];
+    // Modelo rápido por módulo (3 diodos bypass): corriente de cada substring limitada por su celda más sombreada.
+    // En half-cut, el par de mitades suma sus corrientes: (mín. mitad A + mín. mitad B) / 2, normalizado.
+    const mA = [Infinity, Infinity, Infinity], mB = [Infinity, Infinity, Infinity];
     for (let iv = 0; iv < m.nv; iv++) for (let iu = 0; iu < m.nu; iu++) {
-      const g = Gbc * (1 - cells[iv * m.nu + iu]) + Gdu, s = substringOf(m, iu, iv);
-      if (g < Isub[s]) Isub[s] = g;
+      const g = Gbc * (1 - cells[iv * m.nu + iu]) + Gdu, s = substringOf(m, iu, iv), mm = m.half && halfOf(m, iu, iv) ? mB : mA;
+      if (g < mm[s]) mm[s] = g;
     }
+    const Isub = m.half ? mA.map((a, k) => (a + mB[k]) / 2) : mA;
     let best = 0;
     for (const I of Isub) { let c = 0; for (const J of Isub) if (J >= I - 1e-9) c++; best = Math.max(best, I * c); }
     return { geom: Gb > 0 ? shaded / nc : 0, Gb, Gbc, Gdu, Gref, GdLost: (Giso + Ghor) * fd, Gtot: Gref, Psh: best / 3, cells, Isub };

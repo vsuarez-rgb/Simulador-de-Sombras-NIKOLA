@@ -9,24 +9,25 @@ export interface ElecResult {
   // energías anuales (o del día) en kWh DC
   ref: number; modMpp: number; actual: number; noOpt: number; allOpt: number;
   strings: { name: string; n: number; mppt: number; actual: number; modMpp: number; ref: number; vmpMax: number }[];
-  mods: { mpp: number; ref: number; removeGain: number; optGain: number }[];
+  /** por módulo (kWh): MPP propio, referencia sin sombra, cambio al sacarlo (−aporte neto), ganancia con optimizador y sin sombra */
+  mods: { mpp: number; ref: number; removeGain: number; optGain: number; unshadeGain: number }[];
 }
 export interface DayResult { kind: 'dia'; mods: ModSummary[]; prof: DayProfile[]; elec: ElecResult | null }
 export interface YearResult { kind: 'anio'; mods: ModSummary[]; months: MonthStat[]; fuente: string; elec: ElecResult | null }
 
-interface Step { sv: V3; el: number; irr: Irr; doy: number; ta: number; w: number; month: number; h: number }
+export interface Step { sv: V3; el: number; irr: Irr; doy: number; ta: number; w: number; month: number; h: number }
 
 function newElec(lay: Layout, es: ElecSetup | null): ElecResult | null {
   if (!es) return null;
   return {
     ref: 0, modMpp: 0, actual: 0, noOpt: 0, allOpt: 0,
     strings: es.strings.map(s => ({ name: s.name, n: s.mods.length, mppt: s.mppt, actual: 0, modMpp: 0, ref: 0, vmpMax: 0 })),
-    mods: lay.modules.map(() => ({ mpp: 0, ref: 0, removeGain: 0, optGain: 0 })),
+    mods: lay.modules.map(() => ({ mpp: 0, ref: 0, removeGain: 0, optGain: 0, unshadeGain: 0 })),
   };
 }
 
 /** Recorre los pasos de tiempo, acumula sombra por módulo y energía por escenario eléctrico. */
-function run(lay: Layout, fdiff: number[], sp: SimParams, steps: Step[], es: ElecSetup | null, marginal: boolean, onProgress?: (f: number) => void) {
+export function run(lay: Layout, fdiff: number[], sp: SimParams, steps: Step[], es: ElecSetup | null, marginal: boolean, onProgress?: (f: number) => void) {
   const acc = newAcc(lay), months: { acc: ReturnType<typeof newAcc>; ref: number; act: number; kwh: number }[] = [];
   for (let m = 0; m < 12; m++) months.push({ acc: newAcc(lay), ref: 0, act: 0, kwh: 0 });
   const E = newElec(lay, es), prof: DayProfile[] = [];
@@ -45,7 +46,7 @@ function run(lay: Layout, fdiff: number[], sp: SimParams, steps: Step[], es: Ele
         if (s.actual > pmaxSeen[i]) { pmaxSeen[i] = s.actual; S.vmpMax = s.v; }
       });
       for (let i = 0; i < lay.modules.length; i++) {
-        const M = E.mods[i]; M.mpp += el.modMppEach[i] * w; M.ref += el.modRef[i] * w; M.removeGain += el.removeGain[i] * w; M.optGain += el.optGain[i] * w;
+        const M = E.mods[i]; M.mpp += el.modMppEach[i] * w; M.ref += el.modRef[i] * w; M.removeGain += el.removeGain[i] * w; M.optGain += el.optGain[i] * w; M.unshadeGain += el.unshadeGain[i] * w;
       }
       pRef = el.ref; pAct = el.actual;
       const mo = months[st.month - 1]; mo.ref += el.ref * w; mo.act += el.actual * w; mo.kwh += el.actual * w;
@@ -75,18 +76,16 @@ export function simulateDay(lay: Layout, fdiff: number[], sp: SimParams, es: Ele
   return { kind: 'dia', mods: r.mods, prof: r.prof, elec: r.elec };
 }
 
-/** Año con cielo despejado: 3 días representativos por mes, paso 15 min. */
-export function simulateYearClear(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup | null, y: number, onProgress?: (f: number) => void): YearResult {
+/** Pasos del año reducido con cielo despejado: 3 días representativos por mes, paso 15 min (pesos en horas del año). */
+export function reducedYearSteps(sp: SimParams, y: number): Step[] {
   const dim = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31], steps: Step[] = [];
   for (let mo = 1; mo <= 12; mo++) for (const dd of [5, 15, 25]) for (let h = 0; h < 24; h += 0.25) {
     const s = clearStep(sp, y, mo, dd, h + 0.125, (0.25 * dim[mo - 1]) / 3); if (s) steps.push(s);
   }
-  const r = run(lay, fdiff, sp, steps, es, true, onProgress);
-  return { kind: 'anio', mods: r.mods, months: r.months, fuente: 'Cielo despejado', elec: r.elec };
+  return steps;
 }
-
-/** Año con clima horario real (TMY de Explorador Solar, PVGIS, EPW...). 8760 horas. */
-export function simulateYearWeather(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup | null, w: Weather, onProgress?: (f: number) => void): YearResult {
+/** Año con clima horario: pasos con sol sobre el horizonte. */
+export function weatherSteps(sp: SimParams, w: Weather): Step[] {
   const steps: Step[] = [];
   for (let i = 0; i < w.ghi.length; i++) {
     if (w.ghi[i] <= 0) continue;
@@ -94,6 +93,34 @@ export function simulateYearWeather(lay: Layout, fdiff: number[], sp: SimParams,
     if (pos.el <= 0.5) continue;
     steps.push({ sv: sunVector(pos.el, pos.az), el: pos.el, irr: { ghi: w.ghi[i], dni: w.dni[i], dhi: w.dhi[i] }, doy: dayOfYear(2023, w.m[i], w.d[i]), ta: w.ta[i], w: 1, month: w.m[i], h: w.h[i] });
   }
-  const r = run(lay, fdiff, sp, steps, es, true, onProgress);
+  return steps;
+}
+
+/** Año con cielo despejado: 3 días representativos por mes, paso 15 min. */
+export function simulateYearClear(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup | null, y: number, onProgress?: (f: number) => void): YearResult {
+  const r = run(lay, fdiff, sp, reducedYearSteps(sp, y), es, true, onProgress);
+  return { kind: 'anio', mods: r.mods, months: r.months, fuente: 'Cielo despejado', elec: r.elec };
+}
+
+/** Año con clima horario real (TMY de Explorador Solar, PVGIS, EPW...). 8760 horas. */
+export function simulateYearWeather(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup | null, w: Weather, onProgress?: (f: number) => void): YearResult {
+  const r = run(lay, fdiff, sp, weatherSteps(sp, w), es, true, onProgress);
   return { kind: 'anio', mods: r.mods, months: r.months, fuente: `${w.fuente} · ${w.nombre}`, elec: r.elec };
+}
+
+/** Impacto de la sombra de un módulo sobre su string/MPPT (kWh del período). */
+export interface ModImpact {
+  /** lo que pierde el módulo solo, en su propio MPP, frente a sin sombra */
+  propia: number;
+  /** lo que el string ganaría si este módulo no tuviera sombra, descontada la pérdida propia */
+  costo: number;
+  /** energía del string con el módulo menos energía sin el módulo (puede ser negativa) */
+  aporte: number;
+  /** el costo en el string supera a la pérdida propia: el módulo arrastra a los demás */
+  arrastra: boolean;
+}
+export function moduleImpact(m: ElecResult['mods'][number]): ModImpact {
+  const propia = Math.max(0, m.ref - m.mpp), costo = m.unshadeGain - propia, aporte = -m.removeGain;
+  // umbral de 0,5 % de la energía sin sombra del módulo para no marcar diferencias de redondeo
+  return { propia, costo, aporte, arrastra: costo > propia && costo > 0.005 * m.ref };
 }

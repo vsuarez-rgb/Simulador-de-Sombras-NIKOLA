@@ -1,4 +1,6 @@
 // Modelo del proyecto y conversión a geometría de cálculo.
+import { compatibilidad, OPT_DEFAULT, OPTIMIZADORES, PANEL_DEFAULT, panelById, panelSpec, type Compat, type OptimizerSpec } from './catalog';
+import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from './electrical';
 import { add, boxPrim, D2R, mul, sub, triPrim, type Layout, type Module, type Prim, type Table, type V3 } from './engine';
 
 export type RoofType = 'plano' | 'una_agua' | 'dos_aguas' | 'cuatro_aguas';
@@ -34,7 +36,13 @@ export type ObsType = 'arbol' | 'poste' | 'edificio' | 'muro' | 'chimenea';
 export interface Obstacle { id: string; tipo: ObsType; x: number; y: number; alto: number; ancho: number; largo: number; rot: number; copa: number }
 export interface ModuleSpec {
   largo: number; ancho: number; gap: number;
-  pmax: number; voc: number; isc: number; vmp: number; imp: number; celdas: 60 | 72; gammaP: number; noct: number;
+  pmax: number; voc: number; isc: number; vmp: number; imp: number; gammaP: number; noct: number;
+  /** celdas enteras (60/72) o half-cut (108–144, cuenta medias celdas). Grilla: 6 × celdas/6. */
+  tipo: TipoCelda; celdas: Celdas;
+  /** coeficiente de Voc (%/°C) y bifacialidad (0 = monofacial; por ahora solo se guarda) */
+  betaVoc: number; bifacial: number;
+  /** id del catálogo, 'custom' (datos a mano) o 'legacy' (proyecto antiguo sin tipo de celda) */
+  modelo: string;
 }
 export type ElecTool = 'string' | 'optimizador' | 'excluir';
 export interface StringCfg { id: string; nombre: string; mppt: number; mods: string[] }
@@ -42,7 +50,14 @@ export interface ElecConfig {
   mpptMin: number; mpptMax: number; nMppt: number; optEff: number;
   modo: 'auto' | 'manual'; modsPorString: number;
   strings: StringCfg[]; optimizados: string[]; excluidos: string[];
+  /** optimizador del catálogo y datos editables del «Genérico» */
+  optModelo: string; optGen: { pnom: number; iscMax: number; vinMax: number };
+  /** búsqueda global del MPP en el inversor (si no: máximo local desde el MPP sin sombra) */
+  mpptGlobal: boolean;
+  /** umbral de la recomendación: automático (3 % de la energía anual sin sombra de un módulo), kWh/año por optimizador, o económico */
+  umbral: Umbral;
 }
+export interface Umbral { modo: 'auto' | 'kwh' | 'economico'; kwh: number; costo: number; tarifa: number; anios: number }
 export interface Weather {
   nombre: string; fuente: string; tz: number; offset: number; lat?: number; lon?: number;
   // horas UTC del año: mes, día, hora UTC decimal (centro del intervalo), irradiancias W/m², temperatura °C
@@ -57,12 +72,28 @@ export interface Project {
   fields: Field[]; obstacles: Obstacle[]; elec: ElecConfig; clima?: Weather | null;
 }
 
-export const DEFAULT_MODULE: ModuleSpec = {
-  largo: 2.278, ancho: 1.134, gap: 0.02, pmax: 550, voc: 49.6, isc: 14.0, vmp: 41.6, imp: 13.22, celdas: 72, gammaP: -0.35, noct: 45,
-};
+/** Módulo por defecto: Jinko 585 (half-cut 144) del catálogo. */
+export const DEFAULT_MODULE: ModuleSpec = panelSpec(panelById(PANEL_DEFAULT)!, 0.02);
 export const DEFAULT_ELEC: ElecConfig = {
   mpptMin: 90, mpptMax: 560, nMppt: 2, optEff: 0.99, modo: 'auto', modsPorString: 10, strings: [], optimizados: [], excluidos: [],
+  optModelo: OPT_DEFAULT, optGen: { pnom: 600, iscMax: 15, vinMax: 80 }, mpptGlobal: true,
+  umbral: { modo: 'auto', kwh: 20, costo: 60000, tarifa: 150, anios: 15 },
 };
+/** Optimizador elegido (el «Genérico» toma los datos editados; la eficiencia es la del proyecto). */
+export function optimizerOf(e: ElecConfig): OptimizerSpec {
+  const o = OPTIMIZADORES.find(x => x.id === e.optModelo) ?? OPTIMIZADORES[0];
+  return { ...o, ...(o.id === 'generico' ? e.optGen : {}), eta: e.optEff };
+}
+/** Compatibilidad del módulo del proyecto con el optimizador elegido. */
+export function optCompat(p: Project): Compat {
+  return compatibilidad(p.modulo, optimizerOf(p.elec), { inclinada: p.fields.some(f => f.montaje === 'inclinada') });
+}
+/** Umbral de la recomendación en kWh/año por optimizador (refMod: energía anual sin sombra de un módulo). */
+export function umbralKwh(u: Umbral, refMod: number) {
+  if (u.modo === 'kwh') return u.kwh;
+  if (u.modo === 'economico') return u.tarifa > 0 && u.anios > 0 ? u.costo / (u.tarifa * u.anios) : Infinity;
+  return 0.03 * refMod;
+}
 export const uid = () => Math.random().toString(36).slice(2, 8);
 
 /** Plantillas para agregar volúmenes en el diseñador. */
@@ -81,7 +112,22 @@ export function migrate(p: Project): Project {
     volumes = h ? legacyBlocks(h).map((b, i) => ({ ...b, id: uid(), nombre: i === 0 ? 'Casa' : `Ala ${i}`, tipo: (i === 0 ? 'casa' : 'ampliacion') as VolTipo })) : [];
   }
   const { house: _old, ...rest } = p; // eslint-disable-line @typescript-eslint/no-unused-vars
-  return { ...rest, volumes, modulo: { ...DEFAULT_MODULE, ...p.modulo }, elec: { ...DEFAULT_ELEC, ...(p.elec ?? {}) }, clima: p.clima ?? null };
+  return { ...rest, volumes, modulo: migrateModule(p.modulo), elec: { ...DEFAULT_ELEC, ...(p.elec ?? {}), umbral: { ...DEFAULT_ELEC.umbral, ...(p.elec?.umbral ?? {}) }, optGen: { ...DEFAULT_ELEC.optGen, ...(p.elec?.optGen ?? {}) } }, clima: p.clima ?? null };
+}
+
+/** Módulo guardado: sin `tipo` (proyectos antiguos) se carga como celda entera; celdas inválidas se corrigen. */
+export function migrateModule(m: Partial<ModuleSpec> | undefined): ModuleSpec {
+  if (!m) return DEFAULT_MODULE;
+  const out: ModuleSpec = { ...DEFAULT_MODULE, ...m, tipo: m.tipo ?? 'entera', modelo: m.modelo ?? (m.tipo ? 'custom' : 'legacy') };
+  return { ...out, celdas: validCeldas(out.tipo, out.celdas) };
+}
+/** Celdas válidas para el tipo: si no calza, usa la equivalente (72 ↔ 144, 60 ↔ 120) o la más cercana. */
+export function validCeldas(tipo: TipoCelda, celdas: number): Celdas {
+  const ok = CELDAS_VALIDAS[tipo];
+  if ((ok as number[]).includes(celdas)) return celdas as Celdas;
+  const eq = tipo === 'half' ? celdas * 2 : celdas / 2;
+  if ((ok as number[]).includes(eq)) return eq as Celdas;
+  return ok.reduce((a, b) => (Math.abs(b - celdas) < Math.abs(a - celdas) ? b : a));
 }
 
 /** Proyecto nuevo: vacío, para dibujar la casa desde cero (sin volúmenes, paneles ni obstáculos). */
@@ -365,7 +411,7 @@ export function buildLayout(p: Project): { lay: Layout; fieldInfo: FieldInfo[] }
         modules.push({
           id: `${fi + 1}.${i + 1}${f.enAlto > 1 ? String.fromCharCode(97 + k) : ''}.${c + 1}`,
           key: `${f.id}|${i}|${k}|${c}`,
-          field: fi, table: id, a0: c * (mw + gap), b0: k * (ml + gap), mw, ml, nu, nv, portrait,
+          field: fi, table: id, a0: c * (mw + gap), b0: k * (ml + gap), mw, ml, nu, nv, portrait, half: p.modulo.tipo === 'half',
         });
       }
     }
@@ -427,13 +473,18 @@ function blockDistance(h: Block, ob: Obstacle): { d: number; a: [number, number]
 }
 
 // ---------- Strings ----------
-export interface ResolvedStrings { strings: { name: string; mppt: number; mods: number[] }[]; optimized: number[]; excluded: number[]; avisos: string[]; stringOf: number[] }
+export interface ResolvedStrings {
+  strings: { name: string; mppt: number; mods: number[] }[]; optimized: number[]; excluded: number[]; avisos: string[]; stringOf: number[];
+  /** compatibilidad panel–optimizador (si está bloqueado, los optimizadores asignados no se simulan) */
+  compat: Compat;
+}
 /** Convierte la configuración eléctrica (auto o manual) en índices de módulos. */
 export function resolveStrings(p: Project, lay: Layout): ResolvedStrings {
   const e = p.elec, idx = new Map(lay.modules.map((m, i) => [m.key, i]));
   const excluded = e.excluidos.map(k => idx.get(k)).filter((i): i is number => i != null);
   const exSet = new Set(excluded);
-  const optimized = e.optimizados.map(k => idx.get(k)).filter((i): i is number => i != null && !exSet.has(i));
+  const compat = optCompat(p);
+  const optimized = compat.nivel === 'bloqueado' ? [] : e.optimizados.map(k => idx.get(k)).filter((i): i is number => i != null && !exSet.has(i));
   const strings: ResolvedStrings['strings'] = [], avisos: string[] = [];
   if (e.modo === 'auto') {
     const n = Math.max(1, Math.round(e.modsPorString));
@@ -465,5 +516,6 @@ export function resolveStrings(p: Project, lay: Layout): ResolvedStrings {
   const byM = new Map<number, number[]>();
   strings.forEach(s => { if (!byM.has(s.mppt)) byM.set(s.mppt, []); byM.get(s.mppt)!.push(s.mods.length); });
   for (const [mp, ls] of byM) if (new Set(ls).size > 1) avisos.push(`MPPT ${mp + 1}: strings en paralelo con distinto número de módulos`);
-  return { strings, optimized, excluded, avisos, stringOf };
+  if (compat.nivel === 'bloqueado' && e.optimizados.length) avisos.push(`Optimizadores asignados sin efecto: ${compat.motivos.join('; ')}`);
+  return { strings, optimized, excluded, avisos, stringOf, compat };
 }

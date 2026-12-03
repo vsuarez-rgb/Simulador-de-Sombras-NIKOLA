@@ -1,18 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ElecResult } from '../engine/sim';
-import { analyzeDay, analyzeYear } from '../sim/analyze';
+import { moduleImpact, type ElecResult } from '../engine/sim';
+import { analyzeDay, analyzeRec, analyzeYear } from '../sim/analyze';
 import { useSim } from '../sim/useSim';
 import { heat, pct } from '../sim/viz';
 import { DESIGN_STEPS, useStore, type Mode } from '../store';
 import SunChart from './SunChart';
 import { Seg } from './ui';
 
-const COLS: Record<Mode, string[]> = {
-  instante: ['Módulo', 'Área sombreada', 'Pérdida eléctrica', 'Difusa bloqueada'],
-  dia: ['Módulo', 'Sombra directa', 'Pérdida irradiancia', 'Pérdida eléctrica'],
-  anio: ['Módulo', 'Sombra directa', 'Pérdida irradiancia', 'Pérdida eléctrica'],
+type ColK = 'a' | 'b' | 'c' | 'd' | 'e' | 'f';
+interface Col { k: ColK; t: string; kwh?: boolean; tip?: string }
+const TIP_COSTO = 'Lo que el string/MPPT ganaría si este módulo no tuviera sombra, menos su pérdida propia. Con varios módulos sombreados, la suma de los costos individuales no tiene por qué igualar la pérdida total del string.';
+const IMPACTO: Col[] = [
+  { k: 'd', t: 'Pérdida propia', kwh: true, tip: 'Lo que pierde el módulo solo, en su propio MPP, frente a sin sombra.' },
+  { k: 'e', t: 'Costo en el string', kwh: true, tip: TIP_COSTO },
+  { k: 'f', t: 'Aporte neto', kwh: true, tip: 'Energía del string con el módulo menos energía sin el módulo. Negativo: el string rinde más sin él.' },
+];
+const COLS: Record<Mode, Col[]> = {
+  instante: [{ k: 'a', t: 'Área sombreada' }, { k: 'b', t: 'Pérdida eléctrica' }, { k: 'c', t: 'Difusa bloqueada' }],
+  dia: [{ k: 'a', t: 'Sombra directa' }, { k: 'b', t: 'Pérdida irradiancia' }, { k: 'c', t: 'Pérdida eléctrica' }, ...IMPACTO],
+  anio: [{ k: 'a', t: 'Sombra directa' }, { k: 'b', t: 'Pérdida irradiancia' }, { k: 'c', t: 'Pérdida eléctrica' }, ...IMPACTO],
 };
-interface RowT { i: number; id: string; a: number; b: number; c: number }
+/** a–c: fracciones; d–f: kWh del período (NaN si el módulo no está en un string o no hay análisis eléctrico). */
+interface RowT { i: number; id: string; a: number; b: number; c: number; d: number; e: number; f: number; arrastra: boolean }
 
 export function useRows(): { rows: RowT[]; have: boolean } {
   const { lay, instant, fdiff } = useSim();
@@ -21,16 +30,24 @@ export function useRows(): { rows: RowT[]; have: boolean } {
     if (mode === 'instante') return {
       have: true, rows: lay.modules.map((m, i) => {
         const r = instant?.[i];
-        return { i, id: m.id, a: r ? r.geom : 0, b: r && r.Gtot > 0 ? 1 - r.Psh / r.Gtot : 0, c: fdiff[i] ?? 0 };
+        return { i, id: m.id, a: r ? r.geom : 0, b: r && r.Gtot > 0 ? 1 - r.Psh / r.Gtot : 0, c: fdiff[i] ?? 0, d: NaN, e: NaN, f: NaN, arrastra: false };
       }),
     };
     const R = mode === 'dia' ? day : yearRes;
     if (!R || R.mods.length !== lay.modules.length) return { have: false, rows: [] };
-    return { have: true, rows: lay.modules.map((m, i) => ({ i, id: m.id, a: R.mods[i].sombraDirecta, b: R.mods[i].perdIrr, c: R.mods[i].perdElec })) };
+    return {
+      have: true, rows: lay.modules.map((m, i) => {
+        const em = R.elec?.mods[i], x = em && em.mpp > 0 ? moduleImpact(em) : null;
+        return { i, id: m.id, a: R.mods[i].sombraDirecta, b: R.mods[i].perdIrr, c: R.mods[i].perdElec, d: x?.propia ?? NaN, e: x?.costo ?? NaN, f: x?.aporte ?? NaN, arrastra: !!x?.arrastra };
+      }),
+    };
   }, [mode, lay, instant, fdiff, day, yearRes]);
 }
+const fmtCell = (c: Col, v: number) => (Number.isNaN(v) ? '—' : c.kwh ? kwh(v) : pct(v));
 export function rowsToCsv(mode: Mode, rows: RowT[]) {
-  return [COLS[mode].join(';'), ...rows.map(r => [r.id, r.a, r.b, r.c].map((v, j) => (j ? (100 * (v as number)).toFixed(2).replace('.', ',') : v)).join(';'))].join('\n');
+  const cols = COLS[mode], num = (c: Col, v: number) => (Number.isNaN(v) ? '' : (c.kwh ? v : 100 * v).toFixed(2).replace('.', ','));
+  const head = ['Módulo', ...cols.map(c => c.t + (c.kwh ? ' (kWh)' : ' (%)')), ...(mode === 'instante' ? [] : ['Arrastra al string'])];
+  return [head.join(';'), ...rows.map(r => [r.id, ...cols.map(c => num(c, r[c.k])), ...(mode === 'instante' ? [] : [r.arrastra ? 'sí' : ''])].join(';'))].join('\n');
 }
 
 function Chart() {
@@ -139,13 +156,14 @@ export default function Results() {
         {have && stale && mode !== 'instante' && <div className="warn">⚠ Resultados desactualizados: la geometría o la configuración cambió desde la última simulación. Vuelve a simular el {mode === 'dia' ? 'día' : 'año'}.</div>}
         <div className="kpis">{kpis.map(([k, v, s]) => <div className="kpi" key={k}><div className="k">{k}</div><div className="v">{v}</div><div className="s">{s}</div></div>)}</div>
         {have && <table>
-          <thead><tr>{COLS[mode].map((c, j) => {
-            const k = (['id', 'a', 'b', 'c'] as const)[j];
-            return <th key={c} onClick={() => setSort(s => (s?.k === k ? { k, d: -s.d } : { k, d: k === 'id' ? 1 : -1 }))}>{c}{sort?.k === k ? (sort.d > 0 ? ' ▲' : ' ▼') : ''}</th>;
+          <thead><tr>{[{ k: 'id' as const, t: 'Módulo', tip: undefined as string | undefined }, ...COLS[mode]].map(c => {
+            const k = c.k;
+            return <th key={c.t} title={c.tip} onClick={() => setSort(s => (s?.k === k ? { k, d: -s.d } : { k, d: k === 'id' ? 1 : -1 }))}>{c.t}{c.tip ? ' ⓘ' : ''}{sort?.k === k ? (sort.d > 0 ? ' ▲' : ' ▼') : ''}</th>;
           })}</tr></thead>
           <tbody>{list.map(r => (
             <tr key={r.i} className={r.i === selModule ? 'sel' : ''} onClick={() => set({ selModule: r.i })}>
-              <td><span className="chip" style={{ background: heat(r[colorKey]) }} />{r.id}</td><td>{pct(r.a)}</td><td>{pct(r.b)}</td><td>{pct(r.c)}</td>
+              <td><span className="chip" style={{ background: heat(r[colorKey]) }} />{r.id}{r.arrastra && <span className="drag" title="El costo en el string supera a su pérdida propia: este módulo arrastra a los demás de su string.">⚠</span>}</td>
+              {COLS[mode].map(c => <td key={c.k} className={c.k === 'f' && r.f < 0 ? 'neg' : undefined}>{fmtCell(c, r[c.k])}</td>)}
             </tr>))}</tbody>
         </table>}
       </div>
@@ -193,42 +211,76 @@ function BigSunChart() {
 }
 
 function ElecPanel({ elec, periodo }: { elec: ElecResult | null; periodo: string }) {
-  const { lay, rs } = useSim();
-  const optimizados = useStore(s => s.project.elec.optimizados), { setElec } = useStore.getState(), set = useStore(s => s.set);
-  if (!elec) return <p className="note">Ejecuta “Analizar día” o “Analizar año” para comparar configuraciones: string, optimizadores y eliminar módulos.</p>;
-  const ref = elec.ref || 1, nOpt = rs.optimized.length;
-  const scen: [string, number, string][] = [
-    ['Sin sombra (referencia)', elec.ref, ''],
-    [nOpt ? `Configuración actual (${nOpt} optimizador${nOpt > 1 ? 'es' : ''})` : 'Configuración actual (string)', elec.actual, 'act'],
-    ['Inversor string, sin optimizadores', elec.noOpt, ''],
-    ['Optimizadores en todos los módulos', elec.allOpt, ''],
-  ];
-  const lossMod = 1 - elec.modMpp / ref, lossMis = (elec.modMpp - elec.noOpt) / ref;
-  const recOpt = elec.mods.map((m, i) => ({ i, g: m.optGain })).filter(x => x.g > 0.002 * elec.actual).sort((a, b) => b.g - a.g).slice(0, 5);
-  const recRem = elec.mods.map((m, i) => ({ i, g: m.removeGain, own: m.ref })).filter(x => rs.stringOf[x.i] >= 0 && x.own > 0)
-    .map(x => ({ ...x, frac: -x.g / x.own })).filter(x => x.frac < 0.6).sort((a, b) => a.frac - b.frac).slice(0, 5);
-  const key = (i: number) => lay.modules[i]?.key;
+  const { lay, rs, fdiff, es } = useSim();
+  const { setElec } = useStore.getState(), set = useStore(s => s.set), busy = useStore(s => s.busy);
+  const optimizados = useStore(s => s.project.elec.optimizados), rec = useStore(s => s.rec), recStale = useStore(s => s.recStale);
+  const bloqueado = rs.compat.nivel === 'bloqueado';
+  const key = (i: number) => lay.modules[i]?.key, idOf = (k: string) => lay.modules.find(m => m.key === k)?.id ?? k;
+  const recOk = !!rec && !recStale;
+  // escenarios: de la recomendación (misma corrida del año completo) o, si no hay, del análisis de Día/Año
+  const E = recOk ? { ...rec!.esc, fuente: `año completo · ${rec!.fuente}`, per: 'año' }
+    : elec ? { ref: elec.ref, noOpt: elec.noOpt, actual: elec.actual, rec: NaN, allOpt: elec.allOpt, fuente: '', per: periodo } : null;
+  const nOpt = rs.optimized.length;
+  const scen: [string, number, string, string?][] = E ? [
+    ['Sin sombra (referencia)', E.ref, ''],
+    ['Sin optimizadores', E.noOpt, ''],
+    [nOpt ? `Configuración actual (${nOpt} optimizador${nOpt > 1 ? 'es' : ''})` : 'Configuración actual (sin optimizadores)', E.actual, 'act'],
+    [rec ? `Recomendada (${rec.pasos.length} optimizador${rec.pasos.length === 1 ? '' : 'es'})` : 'Recomendada', E.rec, 'rec', bloqueado ? 'no aplica' : recOk ? undefined : 'calcula la recomendación'],
+    ['Optimizadores en todos', E.allOpt, '', bloqueado ? 'no aplica' : undefined],
+  ] : [];
+  const pendientes = rec ? rec.keys.filter(k => !optimizados.includes(k)) : [];
+  const recRem = elec ? elec.mods.map((m, i) => ({ i, g: m.removeGain, own: m.ref })).filter(x => rs.stringOf[x.i] >= 0 && x.own > 0)
+    .map(x => ({ ...x, frac: -x.g / x.own })).filter(x => x.frac < 0.6).sort((a, b) => a.frac - b.frac).slice(0, 5) : [];
   return (
     <div className="elec">
-      <div className="lbl">Energía DC del {periodo} por configuración</div>
-      <table className="scen"><tbody>
-        {scen.map(([n, e, c]) => <tr key={n} className={c}><td>{n}</td><td>{kwh(e)} kWh</td><td>{e === elec.ref ? '—' : `−${pct(1 - e / ref)}`}</td></tr>)}
-      </tbody></table>
-      <p className="note">Pérdida por sombra a nivel módulo (lo que ningún optimizador recupera): <b>{pct(lossMod)}</b> · Pérdida por mismatch del string (lo que un optimizador sí puede recuperar): <b className="am">{pct(lossMis)}</b>
-        {lossMis < 1 - 0.99 ? ' → menor que la pérdida propia de los optimizadores (~1%): no se justifican en todos los módulos.' : ''}</p>
-      <div className="lbl" style={{ marginTop: 10 }}>Strings</div>
-      <table><thead><tr><th>String</th><th>Mód.</th><th>MPPT</th><th>kWh</th><th>Pérd. total</th><th>Mismatch</th><th>Vmp pico</th></tr></thead>
-        <tbody>{elec.strings.map(s => <tr key={s.name}><td>{s.name}</td><td>{s.n}</td><td>{s.mppt + 1}</td><td>{kwh(s.actual)}</td><td>{pct(1 - s.actual / (s.ref || 1))}</td><td>{pct((s.modMpp - s.actual) / (s.ref || 1))}</td><td>{s.vmpMax.toFixed(0)} V</td></tr>)}</tbody></table>
+      {!E && <p className="note">Simula el día o el año para comparar configuraciones, o calcula directamente la recomendación de optimizadores (año).</p>}
+      {E && <>
+        <div className="lbl">Energía DC del {E.per} por escenario{E.fuente ? ` · ${E.fuente}` : ''}</div>
+        <table className="scen"><thead><tr><th>Escenario</th><th>kWh/{E.per}</th><th>Pérdida</th></tr></thead><tbody>
+          {scen.map(([n, e, c, na]) => <tr key={c + n} className={c}><td>{n}</td>
+            {na || Number.isNaN(e) ? <td colSpan={2} className="na">{na ?? '—'}</td>
+              : <><td>{kwh(e)}</td><td>{e === E.ref ? '—' : pct(1 - e / (E.ref || 1))}</td></>}</tr>)}
+        </tbody></table>
+        {recOk && elec && periodo === 'año' && Math.abs(elec.actual - rec!.esc.actual) > 0.01 * elec.actual &&
+          <p className="note">La simulación del año ({kwh(elec.actual)} kWh) usó otra configuración o clima: los escenarios de arriba son los de la recomendación.</p>}
+      </>}
+      {elec && <>
+        <div className="lbl" style={{ marginTop: 10 }}>Strings · {periodo}</div>
+        <table><thead><tr><th>String</th><th>Mód.</th><th>MPPT</th><th>kWh</th><th>Pérd. total</th><th>Mismatch</th><th>Vmp pico</th></tr></thead>
+          <tbody>{elec.strings.map(s => <tr key={s.name}><td>{s.name}</td><td>{s.n}</td><td>{s.mppt + 1}</td><td>{kwh(s.actual)}</td><td>{pct(1 - s.actual / (s.ref || 1))}</td><td>{pct((s.modMpp - s.actual) / (s.ref || 1))}</td><td>{s.vmpMax.toFixed(0)} V</td></tr>)}</tbody></table>
+      </>}
       {rs.avisos.map(a => <div key={a} className="warn">⚠ {a}</div>)}
-      <div className="lbl" style={{ marginTop: 10 }}>Recomendaciones</div>
-      {!recOpt.length && !recRem.length && <p className="note">No hay módulos donde un optimizador o eliminar el módulo mejore de forma relevante.</p>}
-      {recOpt.map(x => (
-        <div className="rec" key={'o' + x.i}><span><b>Optimizador en {lay.modules[x.i].id}</b>: +{kwh(x.g)} kWh/{periodo} (+{pct(x.g / (elec.actual || 1))} del total)</span>
-          <button className="btn ter" onClick={() => { setElec({ optimizados: [...optimizados, key(x.i)] }); set({ selModule: x.i }); }}>Agregar</button></div>))}
+
+      <div className="lbl" style={{ marginTop: 10 }}>Recomendación de optimizadores</div>
+      {bloqueado ? <div className="warn">⚠ El optimizador elegido no es compatible con este panel: {rs.compat.motivos.join('; ')}.</div> : <>
+        {rs.compat.nivel === 'limite' && rs.compat.motivos.map(m => <div key={m} className="warn">⚠ Al límite: {m}</div>)}
+        <div className="addrow">
+          <button className="btn pri sm" disabled={busy != null} onClick={() => analyzeRec({ lay, fdiff, es })}>{rec ? 'Recalcular recomendación' : 'Calcular recomendación'}</button>
+        </div>
+        {!rec && <p className="note">Agrega optimizadores de a uno, donde más energía anual recuperan, hasta que la ganancia baje del umbral (paso Eléctrico → Optimizador). Busca con el año reducido y confirma con el año completo.</p>}
+        {rec && recStale && <div className="warn">⚠ La recomendación está desactualizada: cambió la geometría o la configuración. Recalcúlala.</div>}
+        {rec && <>
+          {rec.pasos.map((x, j) => {
+            const k = rec.keys[j], hecho = optimizados.includes(k);
+            return <div className="rec" key={k}><span><b>Optimizador en módulo {idOf(k)}</b>: +{kwh(x.gain)} kWh/año{hecho ? ' · ✓ aplicado' : ''}</span></div>;
+          })}
+          {!rec.pasos.length && <p className="note">Ningún optimizador supera el umbral{rec.siguiente ? ` (el mejor, en ${lay.modules[rec.siguiente.mi]?.id}, recupera ${kwh(rec.siguiente.gain)} kWh/año)` : ''}.</p>}
+          {rec.pasos.length > 0 && rec.siguiente && <p className="note">El siguiente candidato ({lay.modules[rec.siguiente.mi]?.id}) recuperaría {kwh(rec.siguiente.gain)} kWh/año: bajo el umbral.</p>}
+          <p className="note">Umbral: {kwh(rec.umbral)} kWh/año por optimizador · energía anual sin sombra de un módulo ≈ {kwh(rec.refMod)} kWh. Ganancias del año reducido (3 días por mes, 15 min).</p>
+          {rec.pasos.length > 0 && <div className="addrow">
+            <button className="btn sec sm" disabled={recStale} onClick={() => setElec({ optimizados: [...rec.keys] })} title="Deja exactamente los optimizadores recomendados">Aplicar recomendación</button>
+            <button className="btn ter sm" disabled={recStale || !pendientes.length} title="Agrega el siguiente optimizador de la lista, en orden"
+              onClick={() => { const k = pendientes[0]; setElec({ optimizados: [...optimizados, k] }); const i = lay.modules.findIndex(m => m.key === k); if (i >= 0) set({ selModule: i }); }}>
+              Aplicar uno por uno{pendientes.length ? ` (${idOf(pendientes[0])})` : ''}</button>
+          </div>}
+        </>}
+      </>}
+
+      {recRem.length > 0 && <div className="lbl" style={{ marginTop: 10 }}>Módulos que conviene evaluar</div>}
       {recRem.map(x => (
         <div className="rec" key={'r' + x.i}><span><b>{x.g > 0 ? 'Eliminar' : 'Evaluar eliminar'} {lay.modules[x.i].id}</b>: {x.g > 0 ? '+' : '−'}{kwh(Math.abs(x.g))} kWh/{periodo} — aporta solo {pct(Math.max(0, x.frac))} de lo que daría sin sombra</span>
           <button className="btn ter" onClick={() => { setElec({ excluidos: [...useStore.getState().project.elec.excluidos, key(x.i)] }); set({ selModule: x.i }); }}>Excluir</button></div>))}
-      <p className="note">Recomendaciones calculadas para strings con MPPT propio. Optimizador modelado tipo “buck” (selectivo, ej. Tigo TS4) con eficiencia configurable; “Optimizadores en todos” equivale a un sistema tipo SolarEdge o microinversores (sin contar la conversión AC).</p>
+      <p className="note">Optimizador modelado tipo «buck»: entrega su MPP × η (con tope en su potencia máxima) cuando la corriente del string es mayor o igual a su Impp. «Optimizadores en todos» se calcula como el string con optimizadores en cada módulo, respetando la ventana del MPPT.</p>
     </div>
   );
 }
