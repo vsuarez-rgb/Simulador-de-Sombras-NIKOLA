@@ -8,7 +8,7 @@ import Viewer, { camBus } from './components/Viewer';
 import type { Project } from './engine/project';
 import { daySummary, hhmm, MESES } from './sim/sunpath';
 import { parseFecha, SimContext, useSim, useSimState } from './sim/useSim';
-import { goStep, useStore } from './store';
+import { goStep, useStore, type ColorBy } from './store';
 
 function SunInfo() {
   const { sun } = useSim();
@@ -45,6 +45,10 @@ function TimeBar() {
   );
 }
 
+const LEYENDA: Record<ColorBy, string> = {
+  celda: 'Sombra directa por celda', panel: 'Pérdida eléctrica por panel', propia: 'Pérdida propia del panel (solo, en su MPP)',
+  costo: 'Costo en el string: lo que pierden los demás por la sombra de este panel',
+};
 function Legend() {
   const mode = useStore(s => s.mode), colorBy = useStore(s => s.colorBy), set = useStore(s => s.set);
   const stale = useStore(s => s.stale && !!(s.mode === 'dia' ? s.day : s.mode === 'anio' ? s.yearRes : null));
@@ -54,8 +58,8 @@ function Legend() {
     <>
       {stale && <div className="ov stalebadge">⚠ Resultados desactualizados: la geometría o la configuración cambió. Vuelve a analizar el {per}.</div>}
       <div className="ov legend">
-        <div className="colorby"><span>Color por:</span><Seg value={colorBy} options={[['celda', 'Celda'], ['panel', 'Panel']]} onChange={v => set({ colorBy: v })} /></div>
-        <div>{colorBy === 'panel' ? `Pérdida eléctrica por panel (${per})` : `Sombra directa por celda (${per})`}</div>
+        <div className="colorby"><span>Color por:</span><Seg value={colorBy} options={[['celda', 'Celda'], ['panel', 'Panel'], ['propia', 'Pérdida propia'], ['costo', 'Costo en el string']]} onChange={v => set({ colorBy: v })} /></div>
+        <div>{LEYENDA[colorBy]} ({per}){colorBy === 'costo' || colorBy === 'propia' ? ' · % de la energía sin sombra del módulo' : ''}</div>
         <div className="bar" /><div className="ticks"><span>0%</span><span>10%</span><span>20%</span><span>≥30%</span></div>
       </div>
     </>

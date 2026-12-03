@@ -9,7 +9,7 @@ export type Tab = 'sitio' | 'casa' | 'paneles' | 'objetos' | 'simular' | 'electr
 export const STEPS: Tab[] = ['casa', 'sitio', 'objetos', 'paneles', 'simular', 'electrico'];
 export const DESIGN_STEPS: Tab[] = STEPS.slice(0, 4);
 export type Clima = 'despejado' | 'archivo' | 'pvgis';
-export type ColorBy = 'celda' | 'panel';
+export type ColorBy = 'celda' | 'panel' | 'propia' | 'costo';
 
 const KEY = 'nikola-sombras-v2';
 function load(): Project {
@@ -26,7 +26,7 @@ interface State {
   hideSide: boolean; hideRes: boolean;
   /** Pantalla de bienvenida (se muestra la primera vez). */
   intro: boolean;
-  /** Mapa de calor de Día/Año: detalle por celda o un color por panel (pérdida eléctrica). */
+  /** Mapa de calor de Día/Año: detalle por celda, o un color por panel (pérdida eléctrica, pérdida propia o costo en el string). */
   colorBy: ColorBy;
   /** Los resultados de Día/Año ya no corresponden a la geometría/configuración actual. */
   stale: boolean;

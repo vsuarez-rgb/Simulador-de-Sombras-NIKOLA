@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ElecResult } from '../engine/sim';
+import { moduleImpact, type ElecResult } from '../engine/sim';
 import { analyzeDay, analyzeYear } from '../sim/analyze';
 import { useSim } from '../sim/useSim';
 import { heat, pct } from '../sim/viz';
@@ -7,12 +7,21 @@ import { DESIGN_STEPS, useStore, type Mode } from '../store';
 import SunChart from './SunChart';
 import { Seg } from './ui';
 
-const COLS: Record<Mode, string[]> = {
-  instante: ['Módulo', 'Área sombreada', 'Pérdida eléctrica', 'Difusa bloqueada'],
-  dia: ['Módulo', 'Sombra directa', 'Pérdida irradiancia', 'Pérdida eléctrica'],
-  anio: ['Módulo', 'Sombra directa', 'Pérdida irradiancia', 'Pérdida eléctrica'],
+type ColK = 'a' | 'b' | 'c' | 'd' | 'e' | 'f';
+interface Col { k: ColK; t: string; kwh?: boolean; tip?: string }
+const TIP_COSTO = 'Lo que el string/MPPT ganaría si este módulo no tuviera sombra, menos su pérdida propia. Con varios módulos sombreados, la suma de los costos individuales no tiene por qué igualar la pérdida total del string.';
+const IMPACTO: Col[] = [
+  { k: 'd', t: 'Pérdida propia', kwh: true, tip: 'Lo que pierde el módulo solo, en su propio MPP, frente a sin sombra.' },
+  { k: 'e', t: 'Costo en el string', kwh: true, tip: TIP_COSTO },
+  { k: 'f', t: 'Aporte neto', kwh: true, tip: 'Energía del string con el módulo menos energía sin el módulo. Negativo: el string rinde más sin él.' },
+];
+const COLS: Record<Mode, Col[]> = {
+  instante: [{ k: 'a', t: 'Área sombreada' }, { k: 'b', t: 'Pérdida eléctrica' }, { k: 'c', t: 'Difusa bloqueada' }],
+  dia: [{ k: 'a', t: 'Sombra directa' }, { k: 'b', t: 'Pérdida irradiancia' }, { k: 'c', t: 'Pérdida eléctrica' }, ...IMPACTO],
+  anio: [{ k: 'a', t: 'Sombra directa' }, { k: 'b', t: 'Pérdida irradiancia' }, { k: 'c', t: 'Pérdida eléctrica' }, ...IMPACTO],
 };
-interface RowT { i: number; id: string; a: number; b: number; c: number }
+/** a–c: fracciones; d–f: kWh del período (NaN si el módulo no está en un string o no hay análisis eléctrico). */
+interface RowT { i: number; id: string; a: number; b: number; c: number; d: number; e: number; f: number; arrastra: boolean }
 
 export function useRows(): { rows: RowT[]; have: boolean } {
   const { lay, instant, fdiff } = useSim();
@@ -21,16 +30,24 @@ export function useRows(): { rows: RowT[]; have: boolean } {
     if (mode === 'instante') return {
       have: true, rows: lay.modules.map((m, i) => {
         const r = instant?.[i];
-        return { i, id: m.id, a: r ? r.geom : 0, b: r && r.Gtot > 0 ? 1 - r.Psh / r.Gtot : 0, c: fdiff[i] ?? 0 };
+        return { i, id: m.id, a: r ? r.geom : 0, b: r && r.Gtot > 0 ? 1 - r.Psh / r.Gtot : 0, c: fdiff[i] ?? 0, d: NaN, e: NaN, f: NaN, arrastra: false };
       }),
     };
     const R = mode === 'dia' ? day : yearRes;
     if (!R || R.mods.length !== lay.modules.length) return { have: false, rows: [] };
-    return { have: true, rows: lay.modules.map((m, i) => ({ i, id: m.id, a: R.mods[i].sombraDirecta, b: R.mods[i].perdIrr, c: R.mods[i].perdElec })) };
+    return {
+      have: true, rows: lay.modules.map((m, i) => {
+        const em = R.elec?.mods[i], x = em && em.mpp > 0 ? moduleImpact(em) : null;
+        return { i, id: m.id, a: R.mods[i].sombraDirecta, b: R.mods[i].perdIrr, c: R.mods[i].perdElec, d: x?.propia ?? NaN, e: x?.costo ?? NaN, f: x?.aporte ?? NaN, arrastra: !!x?.arrastra };
+      }),
+    };
   }, [mode, lay, instant, fdiff, day, yearRes]);
 }
+const fmtCell = (c: Col, v: number) => (Number.isNaN(v) ? '—' : c.kwh ? kwh(v) : pct(v));
 export function rowsToCsv(mode: Mode, rows: RowT[]) {
-  return [COLS[mode].join(';'), ...rows.map(r => [r.id, r.a, r.b, r.c].map((v, j) => (j ? (100 * (v as number)).toFixed(2).replace('.', ',') : v)).join(';'))].join('\n');
+  const cols = COLS[mode], num = (c: Col, v: number) => (Number.isNaN(v) ? '' : (c.kwh ? v : 100 * v).toFixed(2).replace('.', ','));
+  const head = ['Módulo', ...cols.map(c => c.t + (c.kwh ? ' (kWh)' : ' (%)')), ...(mode === 'instante' ? [] : ['Arrastra al string'])];
+  return [head.join(';'), ...rows.map(r => [r.id, ...cols.map(c => num(c, r[c.k])), ...(mode === 'instante' ? [] : [r.arrastra ? 'sí' : ''])].join(';'))].join('\n');
 }
 
 function Chart() {
@@ -139,13 +156,14 @@ export default function Results() {
         {have && stale && mode !== 'instante' && <div className="warn">⚠ Resultados desactualizados: la geometría o la configuración cambió desde la última simulación. Vuelve a simular el {mode === 'dia' ? 'día' : 'año'}.</div>}
         <div className="kpis">{kpis.map(([k, v, s]) => <div className="kpi" key={k}><div className="k">{k}</div><div className="v">{v}</div><div className="s">{s}</div></div>)}</div>
         {have && <table>
-          <thead><tr>{COLS[mode].map((c, j) => {
-            const k = (['id', 'a', 'b', 'c'] as const)[j];
-            return <th key={c} onClick={() => setSort(s => (s?.k === k ? { k, d: -s.d } : { k, d: k === 'id' ? 1 : -1 }))}>{c}{sort?.k === k ? (sort.d > 0 ? ' ▲' : ' ▼') : ''}</th>;
+          <thead><tr>{[{ k: 'id' as const, t: 'Módulo', tip: undefined as string | undefined }, ...COLS[mode]].map(c => {
+            const k = c.k;
+            return <th key={c.t} title={c.tip} onClick={() => setSort(s => (s?.k === k ? { k, d: -s.d } : { k, d: k === 'id' ? 1 : -1 }))}>{c.t}{c.tip ? ' ⓘ' : ''}{sort?.k === k ? (sort.d > 0 ? ' ▲' : ' ▼') : ''}</th>;
           })}</tr></thead>
           <tbody>{list.map(r => (
             <tr key={r.i} className={r.i === selModule ? 'sel' : ''} onClick={() => set({ selModule: r.i })}>
-              <td><span className="chip" style={{ background: heat(r[colorKey]) }} />{r.id}</td><td>{pct(r.a)}</td><td>{pct(r.b)}</td><td>{pct(r.c)}</td>
+              <td><span className="chip" style={{ background: heat(r[colorKey]) }} />{r.id}{r.arrastra && <span className="drag" title="El costo en el string supera a su pérdida propia: este módulo arrastra a los demás de su string.">⚠</span>}</td>
+              {COLS[mode].map(c => <td key={c.k} className={c.k === 'f' && r.f < 0 ? 'neg' : undefined}>{fmtCell(c, r[c.k])}</td>)}
             </tr>))}</tbody>
         </table>}
       </div>
@@ -228,7 +246,7 @@ function ElecPanel({ elec, periodo }: { elec: ElecResult | null; periodo: string
       {recRem.map(x => (
         <div className="rec" key={'r' + x.i}><span><b>{x.g > 0 ? 'Eliminar' : 'Evaluar eliminar'} {lay.modules[x.i].id}</b>: {x.g > 0 ? '+' : '−'}{kwh(Math.abs(x.g))} kWh/{periodo} — aporta solo {pct(Math.max(0, x.frac))} de lo que daría sin sombra</span>
           <button className="btn ter" onClick={() => { setElec({ excluidos: [...useStore.getState().project.elec.excluidos, key(x.i)] }); set({ selModule: x.i }); }}>Excluir</button></div>))}
-      <p className="note">Recomendaciones calculadas para strings con MPPT propio. Optimizador modelado tipo “buck” (selectivo, ej. Tigo TS4) con eficiencia configurable; “Optimizadores en todos” equivale a un sistema tipo SolarEdge o microinversores (sin contar la conversión AC).</p>
+      <p className="note">Recomendaciones calculadas por MPPT (también con strings en paralelo). Optimizador modelado tipo “buck” (selectivo, ej. Tigo TS4) con eficiencia configurable; “Optimizadores en todos” equivale a un sistema tipo SolarEdge o microinversores (sin contar la conversión AC).</p>
     </div>
   );
 }

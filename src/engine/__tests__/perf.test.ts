@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { clearSky, sunPosition } from '../engine';
 import { buildLayout, exampleProject, type ModuleSpec, type Weather } from '../project';
-import { JINKO_585 } from './helpers';
+import { JINKO_585, JINKO_585_ENTERA } from './helpers';
 import { simulateYearWeather } from '../sim';
 import { elecSetup } from '../../sim/useSim';
 import { diffuseShading } from '../engine';
@@ -21,7 +21,7 @@ function syntheticWeather(lat: number, lon: number): Weather {
 }
 
 describe('rendimiento', () => {
-  const casos: [string, Partial<ModuleSpec>][] = [['entera 72', {}], ['half-cut 144', { ...JINKO_585 }]];
+  const casos: [string, Partial<ModuleSpec>][] = [['entera 72', { ...JINKO_585_ENTERA }], ['half-cut 144', { ...JINKO_585 }]];
   for (const [nombre, mod] of casos) it(`año de 8760 h, 10 módulos, ${nombre}`, () => {
     const p0 = exampleProject(), p = { ...p0, modulo: { ...p0.modulo, ...mod } };
     const { lay } = buildLayout(p), fdiff = diffuseShading(lay), { es } = elecSetup(p, lay);

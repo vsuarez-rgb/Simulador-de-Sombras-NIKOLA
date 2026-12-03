@@ -82,6 +82,7 @@ function useDrag() {
 }
 import { parseFecha, useSim } from '../sim/useSim';
 import { drawModule, drawModuleElec, pct, PX } from '../sim/viz';
+import { moduleImpact } from '../engine/sim';
 import { sunVector } from '../engine/engine';
 import { refDays, sunArc, sunHours } from '../sim/sunpath';
 
@@ -209,7 +210,11 @@ function ModuleMesh({ m, t, idx }: { m: Module; t: Table; idx: number }) {
   // si cambió la cantidad de módulos los resultados ya no se pueden asociar a cada módulo
   const heatMode = mode !== 'instante' && !!R && R.mods.length === nMods;
   const cells = heatMode ? R!.mods[idx]?.cell : instant?.[idx]?.cells ?? null;
-  const panel = heatMode && colorBy === 'panel' ? R!.mods[idx]?.perdElec : undefined;
+  const em = heatMode ? R!.elec?.mods[idx] : undefined, imp = em && em.mpp > 0 ? moduleImpact(em) : null;
+  const panel = !heatMode || colorBy === 'celda' ? undefined
+    : colorBy === 'panel' ? R!.mods[idx]?.perdElec
+      : imp && em!.ref > 0 ? Math.max(0, (colorBy === 'propia' ? imp.propia : imp.costo) / em!.ref) : 0;
+  const arrastra = !!imp?.arrastra && !elecView;
   useEffect(() => {
     if (elecView) drawModuleElec(cv, m, sIdx, isOpt, isEx, idx === selModule);
     else drawModule(cv, m, cells, heatMode, !instant && !heatMode, idx === selModule, panel);
@@ -229,9 +234,14 @@ function ModuleMesh({ m, t, idx }: { m: Module; t: Table; idx: number }) {
           ? <meshBasicMaterial key="flat" map={tex} toneMapped={false} side={THREE.DoubleSide} />
           : <meshStandardMaterial key="lit" map={tex} roughness={0.35} metalness={0.1} side={THREE.DoubleSide} />}
       </mesh>
+      {arrastra && !showLabels && (
+        <Html position={center.clone().addScaledVector(v3(t.n), 0.15)} center style={{ pointerEvents: 'none' }} zIndexRange={[10, 0]}>
+          <div className="lab warnlab" title="Arrastra a su string">⚠</div>
+        </Html>
+      )}
       {showLabels && (
         <Html position={center.clone().addScaledVector(v3(t.n), 0.15)} center style={{ pointerEvents: 'none' }} zIndexRange={[10, 0]}>
-          <div className={'lab' + (idx === selModule ? ' hi' : '')}>{m.id}{elecView ? (isEx ? ' · excluido' : sIdx >= 0 ? ` · ${rs.strings[sIdx].name}${isOpt ? ' · OPT' : ''}` : ' · sin string') : metric !== undefined ? ` · ${pct(metric)}` : ''}</div>
+          <div className={'lab' + (idx === selModule ? ' hi' : '')}>{arrastra ? '⚠ ' : ''}{m.id}{elecView ? (isEx ? ' · excluido' : sIdx >= 0 ? ` · ${rs.strings[sIdx].name}${isOpt ? ' · OPT' : ''}` : ' · sin string') : metric !== undefined ? ` · ${pct(metric)}` : ''}</div>
         </Html>
       )}
     </>
