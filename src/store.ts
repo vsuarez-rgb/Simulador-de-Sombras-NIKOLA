@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { defaultProject, exampleProject, insideBlock, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather } from './engine/project';
+import { defaultProject, exampleProject, insideBlock, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor } from './engine/project';
 import type { RecResult } from './engine/recommend';
 import type { DayResult, YearResult } from './engine/sim';
 
@@ -48,10 +48,25 @@ interface State {
   addVol: (t: VolTipo) => void;
   /** Volumen dibujado en el plano: rectángulo con centro, giro (azimut del frente) y medidas. */
   addVolRect: (t: VolTipo, r: { x: number; y: number; rot: number; ancho: number; fondo: number }) => void;
+  /** Figura dibujada en el plano: polígono en planta (X Este, Y Norte), extruida a 2,5 m. */
+  addVolPoly: (pts: [number, number][]) => void;
+  /** Mueve un volumen (con lo que tiene encima: cuerpos apilados, campos y chimeneas). */
+  moveVol: (id: string, dx: number, dy: number) => void;
+  /** Al soltar un volumen arrastrado: queda apilado sobre el volumen que quedó bajo su centro (o en el suelo). */
+  dropVol: (id: string) => void;
+  /** Paneles: arrastrar campos, o quitar y poner módulos con un clic. */
+  panelTool: 'mover' | 'modulos';
+  toggleModulo: (fieldId: string, key: string) => void;
+  /** Cables entre postes. */
+  addCable: (a: string, b: string) => void;
+  setCable: (id: string, c: Partial<Cable>) => void;
+  removeCable: (id: string) => void;
   /** Carga el proyecto de ejemplo. */
   loadExample: () => void;
   /** En el paso Casa: plano 2D para dibujar o vista 3D. */
   casaView: 'plano' | '3d';
+  /** Herramienta del plano: mover, rectángulo (Cuerpo o Bloque) o figura poligonal. */
+  planTool: 'sel' | 'rect' | 'poly'; planTipo: 'casa' | 'bloque';
   removeVol: (id: string) => void;
   dupVol: (id: string) => void;
   setField: (id: string, f: Partial<Field>) => void;
@@ -96,11 +111,23 @@ function placeVol(p: Project, t: VolTipo, base: Volume | undefined): { x: number
     case 'ampliacion': return at(base.ancho / 2 + tpl.ancho / 2, base.fondo / 2 - tpl.fondo / 2);
     case 'garage': return at(-(base.ancho / 2 + tpl.ancho / 2), base.fondo / 2 - tpl.fondo / 2);
     case 'quincho': return at(0, base.fondo / 2 + 4 + tpl.fondo / 2);
+    case 'bloque': case 'figura': return at(base.ancho / 2 + 2 + tpl.ancho / 2, 0);
     case 'casa': {
       const maxX = Math.max(...p.volumes.map(v => v.x + Math.max(v.ancho, v.fondo) / 2));
       return { x: r2(maxX + 3 + tpl.ancho / 2), y: base.y, rot: base.rot };
     }
   }
+}
+
+/** Lo que se mueve con un volumen: los cuerpos apilados sobre él y lo que va sobre cualquiera de ellos. */
+function ridesGroup(p: Project, id: string) {
+  const ids = stackedOn(p.volumes, id); ids.add(id);
+  const vs = p.volumes.filter(v => ids.has(v.id));
+  return {
+    vol: (v: Volume) => ids.has(v.id),
+    field: (f: Field) => (f.vol ? ids.has(f.vol) : vs.some(v => insideBlock(v, f.x, f.y))),
+    obs: (o: Obstacle) => vs.some(v => insideBlock(v, o.x, o.y)),
+  };
 }
 
 export const useStore = create<State>((set, get) => {
@@ -115,17 +142,14 @@ export const useStore = create<State>((set, get) => {
   const recInputsChanged = (a: Project, b: Project) => a.elec.optimizados !== b.elec.optimizados
     ? JSON.stringify({ ...a, elec: { ...a.elec, optimizados: [] } }) !== JSON.stringify({ ...b, elec: { ...b.elec, optimizados: [] } })
     : a !== b;
-  const touch = (project: Project, clear = false) => {
+  const touch = (project0: Project, clear = false) => {
+    const vols = restack(project0.volumes), project = vols === project0.volumes ? project0 : { ...project0, volumes: vols };
     clearTimeout(saveT); saveT = setTimeout(save, 400);
     const st = get();
     if (clear) set({ project, day: null, yearRes: null, stale: false, rec: null, recStale: false });
     else set({ project, stale: st.stale || !!(st.day || st.yearRes), recStale: st.recStale || (!!st.rec && recInputsChanged(st.project, project)) });
   };
-  /** ¿El objeto va con este volumen? Campos montados en él y objetos (chimeneas) sobre su planta. */
-  const rides = (v: Volume) => ({
-    field: (f: Field) => f.vol === v.id || (!f.vol && insideBlock(v, f.x, f.y)),
-    obs: (o: Obstacle) => insideBlock(v, o.x, o.y),
-  });
+
   return {
     project: load(),
     sel: null, tab: 'casa', mode: 'instante',
@@ -166,12 +190,13 @@ export const useStore = create<State>((set, get) => {
         fields: reroof ? p.fields.map(f => (f.vol === id ? { ...f, ...clean(spotFor(nv, p.site.lat, p.modulo, f.orient)) } : f)) : p.fields,
       });
     },
-    casaView: 'plano',
+    casaView: 'plano', planTool: 'sel', planTipo: 'casa',
     loadExample: () => { const st = get(); st.setProject(exampleProject()); goStep('casa'); },
     addVolRect: (t, r) => {
       const p = get().project, n = p.volumes.filter(v => v.tipo === t).length;
       const v: Volume = { ...VOL_TEMPLATES[t], id: uid(), x: r2(r.x), y: r2(r.y), rot: norm360(r.rot), ancho: r2(r.ancho), fondo: r2(r.fondo) };
       if (n > 0) v.nombre = `${v.nombre} ${n + 1}`;
+      v.sobre = supportFor(p.volumes, v);
       touch({ ...p, volumes: [...p.volumes, v] }); set({ sel: { kind: 'vol', id: v.id } });
     },
     addVol: t => {
@@ -192,8 +217,47 @@ export const useStore = create<State>((set, get) => {
       const p = get().project, o = p.volumes.find(v => v.id === id); if (!o) return;
       const w = toWorld(o, o.ancho + 2, 0, 0);
       const v: Volume = { ...o, id: uid(), nombre: `${o.nombre} (copia)`, x: r2(w[0]), y: r2(-w[2]) };
+      v.sobre = supportFor(p.volumes, v);
       touch({ ...p, volumes: [...p.volumes, v] }); set({ sel: { kind: 'vol', id: v.id } });
     },
+    addVolPoly: pts => {
+      const p = get().project; if (pts.length < 3) return;
+      const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]);
+      const cx = r2((Math.min(...xs) + Math.max(...xs)) / 2), cy = r2((Math.min(...ys) + Math.max(...ys)) / 2);
+      const n = p.volumes.filter(v => v.tipo === 'figura').length;
+      const v: Volume = {
+        ...VOL_TEMPLATES.figura, id: uid(), nombre: n ? `Figura ${n + 1}` : 'Figura', x: cx, y: cy, rot: 0,
+        ancho: r2(Math.max(...xs) - Math.min(...xs)), fondo: r2(Math.max(...ys) - Math.min(...ys)),
+        poly: pts.map(q => [r2(q[0] - cx), r2(q[1] - cy)] as [number, number]),
+      };
+      v.sobre = supportFor(p.volumes, v);
+      touch({ ...p, volumes: [...p.volumes, v] }); set({ sel: { kind: 'vol', id: v.id } });
+    },
+    moveVol: (id, dx, dy) => {
+      const p = get().project; if (!p.volumes.some(v => v.id === id)) return;
+      const r = ridesGroup(p, id), mv = <T extends { x: number; y: number }>(o: T): T => ({ ...o, x: r2(o.x + dx), y: r2(o.y + dy) });
+      touch({
+        ...p, volumes: p.volumes.map(x => (r.vol(x) ? mv(x) : x)),
+        fields: p.fields.map(f => (r.field(f) ? mv(f) : f)),
+        obstacles: p.obstacles.map(o => (r.obs(o) ? mv(o) : o)),
+      });
+    },
+    dropVol: id => {
+      const p = get().project, v = p.volumes.find(x => x.id === id); if (!v) return;
+      const sobre = supportFor(p.volumes, v);
+      if (sobre !== v.sobre) touch({ ...p, volumes: p.volumes.map(x => (x.id === id ? { ...x, sobre } : x)) });
+    },
+    panelTool: 'mover',
+    toggleModulo: (fieldId, key) => {
+      const p = get().project;
+      touch({ ...p, fields: p.fields.map(f => { if (f.id !== fieldId) return f; const q = f.quitados ?? []; return { ...f, quitados: q.includes(key) ? q.filter(k => k !== key) : [...q, key] }; }) });
+    },
+    addCable: (a, b) => {
+      const p = get().project; if (a === b || p.cables.some(c => (c.a === a && c.b === b) || (c.a === b && c.b === a))) return;
+      touch({ ...p, cables: [...p.cables, { id: uid(), a, b, flecha: 0.5, diam: 0.03 }] });
+    },
+    setCable: (id, c) => touch({ ...get().project, cables: get().project.cables.map(x => (x.id === id ? { ...x, ...c } : x)) }),
+    removeCable: id => touch({ ...get().project, cables: get().project.cables.filter(x => x.id !== id) }),
     setField: (id, f) => touch({ ...get().project, fields: get().project.fields.map(x => (x.id === id ? { ...x, ...f } : x)) }),
     addField: (where, volId) => {
       const p = get().project, st = get();
@@ -248,21 +312,13 @@ export const useStore = create<State>((set, get) => {
       if (v && v.id !== f.vol) touch({ ...p, fields: p.fields.map(x => (x.id === id ? { ...x, vol: v.id, montaje: v.techo === 'plano' ? 'inclinada' : x.montaje } : x)) });
       else if (!v && f.vol) touch({ ...p, fields: p.fields.map(x => (x.id === id ? { ...x, vol: undefined, montaje: 'inclinada', altura: 0.6, tilt: Math.max(x.tilt, 15) } : x)) });
     },
-    removeObs: id => { touch({ ...get().project, obstacles: get().project.obstacles.filter(x => x.id !== id) }); set({ sel: null }); },
+    removeObs: id => { const p = get().project; touch({ ...p, obstacles: p.obstacles.filter(x => x.id !== id), cables: p.cables.filter(c => c.a !== id && c.b !== id) }); set({ sel: null }); },
     nudge: 1,
     moveSel: (dx, dy) => {
       const { sel, project: p } = get(); if (!sel) return;
       const mv = <T extends { x: number; y: number }>(o: T): T => ({ ...o, x: r2(o.x + dx), y: r2(o.y + dy) });
-      if (sel.kind === 'vol') {
-        const v = p.volumes.find(x => x.id === sel.id); if (!v) return;
-        // lo que está sobre el techo (campos montados, chimeneas) se mueve con el volumen
-        const r = rides(v);
-        touch({
-          ...p, volumes: p.volumes.map(x => (x.id === v.id ? mv(x) : x)),
-          fields: p.fields.map(f => (r.field(f) ? mv(f) : f)),
-          obstacles: p.obstacles.map(o => (r.obs(o) ? mv(o) : o)),
-        });
-      } else if (sel.kind === 'field') touch({ ...p, fields: p.fields.map(f => (f.id === sel.id ? mv(f) : f)) });
+      if (sel.kind === 'vol') get().moveVol(sel.id, dx, dy);
+      else if (sel.kind === 'field') touch({ ...p, fields: p.fields.map(f => (f.id === sel.id ? mv(f) : f)) });
       else touch({ ...p, obstacles: p.obstacles.map(o => (o.id === sel.id ? mv(o) : o)) });
     },
     rotateSel: d => {
@@ -270,13 +326,13 @@ export const useStore = create<State>((set, get) => {
       if (sel.kind === 'vol') {
         const v = p.volumes.find(x => x.id === sel.id); if (!v) return;
         // gira en sentido horario alrededor de su centro, junto con lo que está sobre su techo
-        const t = d * Math.PI / 180, c = Math.cos(t), s = Math.sin(t), r = rides(v);
+        const t = d * Math.PI / 180, c = Math.cos(t), s = Math.sin(t), r = ridesGroup(p, v.id);
         const rot = <T extends { x: number; y: number }>(o: T): T => {
           const ex = o.x - v.x, ny = o.y - v.y;
           return { ...o, x: r2(v.x + ex * c + ny * s), y: r2(v.y - ex * s + ny * c) };
         };
         touch({
-          ...p, volumes: p.volumes.map(x => (x.id === v.id ? { ...x, rot: norm360(x.rot + d) } : x)),
+          ...p, volumes: p.volumes.map(x => (r.vol(x) ? { ...rot(x), rot: norm360(x.rot + d) } : x)),
           fields: p.fields.map(f => (r.field(f) ? { ...rot(f), azim: f.montaje === 'inclinada' ? norm180(f.azim + d) : f.azim } : f)),
           obstacles: p.obstacles.map(o => (r.obs(o) ? { ...rot(o), rot: norm360(o.rot + d) } : o)),
         });

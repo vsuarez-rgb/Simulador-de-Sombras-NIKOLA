@@ -250,6 +250,8 @@ label.big select{font-size:13px;padding:7px 8px;font-family:var(--tit);font-weig
 .planed .gmaj{stroke:rgba(255,255,255,.12);stroke-width:1}
 .planed .pvol{fill:rgba(250,183,4,.13);stroke:#FAB704;stroke-width:1.5;stroke-linejoin:round}
 .planed .pvol.on{fill:rgba(250,183,4,.3);stroke-width:2.5}
+.planed .pvol.stacked{fill:rgba(126,200,255,.16);stroke:#7ec8ff;stroke-dasharray:5 3}
+.planed .pvol.stacked.on{fill:rgba(126,200,255,.32)}
 .planed .pfront{stroke:#fff;stroke-width:3;stroke-linecap:round}
 .planed .parrow{stroke:#fff;stroke-width:1.5}
 .planed .pname{fill:#fff;font-family:var(--tit);font-size:12px;font-weight:700;pointer-events:none}
@@ -261,6 +263,7 @@ label.big select{font-size:13px;padding:7px 8px;font-family:var(--tit);font-weig
 .planed .pdraw{stroke:#FAB704;stroke-width:3;stroke-linecap:round}
 .planed .pprev{fill:rgba(250,183,4,.22);stroke:#FAB704;stroke-width:2;stroke-dasharray:6 4}
 .planed .ppt{fill:#FAB704;stroke:#072F48;stroke-width:2}
+.planed .ppt.first{fill:#2FA35A;cursor:pointer}
 .planed .psnap{fill:none;stroke:#fff;stroke-width:1.5;pointer-events:none}
 .planed .psnap.corner{stroke:#FAB704;stroke-width:2.5}
 .planed .pnorth{fill:#FAB704}
@@ -283,3 +286,5 @@ label.big select{font-size:13px;padding:7px 8px;font-family:var(--tit);font-weig
 .view.split .planed{right:42%;border-right:2px solid var(--am)}
 .prev3d{position:absolute;top:10px;left:calc(58% + 10px);z-index:30;background:rgba(8,37,55,.85);color:#fff;font-family:var(--tit);font-size:10px;font-weight:600;padding:4px 10px;border-radius:12px;pointer-events:none}
 @media (max-width:1000px){.view.split .v3d{left:0;top:60%}.view.split .planed{right:0;bottom:40%;border-right:0;border-bottom:2px solid var(--am)}.prev3d{left:10px;top:calc(60% + 10px)}}
+.cable{background:var(--azulb);border-radius:7px;padding:5px 8px;margin:4px 0}
+.cablehead{display:flex;align-items:center;font-size:11px;margin-bottom:4px}

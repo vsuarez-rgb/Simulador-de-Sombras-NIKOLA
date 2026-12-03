@@ -16,7 +16,9 @@ export interface Box { type: 'box'; c: V3; h: V3; ex: V3; ez: V3; rot: number; k
 export interface Sph { type: 'sph'; c: V3; r: number; kind: string }
 export interface Cyl { type: 'cyl'; c: [number, number]; r: number; y0: number; y1: number; kind: string }
 export interface Tri { type: 'tri'; a: V3; e1: V3; e2: V3; kind: string; min: V3; max: V3 }
-export type Prim = Box | Sph | Cyl | Tri;
+/** Segmento cilíndrico entre a y b (cables): radio r, sin tapas. */
+export interface Seg { type: 'seg'; a: V3; b: V3; r: number; kind: string }
+export type Prim = Box | Sph | Cyl | Tri | Seg;
 export interface Layout { tables: Table[]; modules: Module[]; prims: Prim[] }
 
 export function boxPrim(c: V3, h: V3, rotDeg: number, kind: string): Box {
@@ -85,6 +87,22 @@ function hitSph(p: V3, s: V3, c: Sph) {
   const b = ox * s[0] + oy * s[1] + oz * s[2], disc = b * b - (ox * ox + oy * oy + oz * oz - c.r * c.r);
   return disc >= 0 && -b + Math.sqrt(disc) > EPS;
 }
+/** Rayo contra un cilindro finito de eje a→b (sin tapas: los cables son delgados). */
+function hitSeg(p: V3, s: V3, c: Seg) {
+  const dx = c.b[0] - c.a[0], dy = c.b[1] - c.a[1], dz = c.b[2] - c.a[2], L = Math.hypot(dx, dy, dz);
+  if (L < 1e-9) return false;
+  const wx = dx / L, wy = dy / L, wz = dz / L, mx = p[0] - c.a[0], my = p[1] - c.a[1], mz = p[2] - c.a[2];
+  const mw = mx * wx + my * wy + mz * wz, sw = s[0] * wx + s[1] * wy + s[2] * wz;
+  const px = mx - mw * wx, py = my - mw * wy, pz = mz - mw * wz, qx = s[0] - sw * wx, qy = s[1] - sw * wy, qz = s[2] - sw * wz;
+  const A = qx * qx + qy * qy + qz * qz, B = 2 * (px * qx + py * qy + pz * qz), C = px * px + py * py + pz * pz - c.r * c.r;
+  let t0: number, t1: number;
+  if (A < 1e-12) { if (C > 0) return false; t0 = -Infinity; t1 = Infinity; }
+  else { const disc = B * B - 4 * A * C; if (disc < 0) return false; const sq = Math.sqrt(disc); t0 = (-B - sq) / (2 * A); t1 = (-B + sq) / (2 * A); }
+  // tramo del rayo cuya proyección cae dentro del segmento
+  if (Math.abs(sw) < 1e-12) { if (mw < 0 || mw > L) return false; }
+  else { let ta = -mw / sw, tb = (L - mw) / sw; if (ta > tb) { const x = ta; ta = tb; tb = x; } t0 = Math.max(t0, ta); t1 = Math.min(t1, tb); }
+  return Math.max(t0, EPS) <= t1;
+}
 function hitCyl(p: V3, s: V3, c: Cyl) {
   const ox = p[0] - c.c[0], oz = p[2] - c.c[1], a = s[0] * s[0] + s[2] * s[2];
   let t0: number, t1: number;
@@ -128,7 +146,7 @@ export function occluded(p: V3, s: V3, lay: Layout, ownTable: number) {
 function occludedBy(p: V3, s: V3, tables: Table[], prims: Prim[], ownTable: number) {
   for (const t of tables) if (t.id !== ownTable && hitTable(p, s, t)) return true;
   for (const pr of prims) {
-    if (pr.type === 'tri' ? hitTri(p, s, pr) : pr.type === 'box' ? hitBox(p, s, pr) : pr.type === 'sph' ? hitSph(p, s, pr) : hitCyl(p, s, pr)) return true;
+    if (pr.type === 'tri' ? hitTri(p, s, pr) : pr.type === 'box' ? hitBox(p, s, pr) : pr.type === 'sph' ? hitSph(p, s, pr) : pr.type === 'seg' ? hitSeg(p, s, pr) : hitCyl(p, s, pr)) return true;
   }
   return false;
 }
@@ -148,6 +166,11 @@ function hullVerts(p: Prim): V3[] {
       return out;
     }
     case 'sph': { const out: V3[] = []; for (const i of [-1, 1]) for (const j of [-1, 1]) for (const k of [-1, 1]) out.push([p.c[0] + i * p.r, p.c[1] + j * p.r, p.c[2] + k * p.r]); return out; }
+    case 'seg': {
+      const out: V3[] = [], lo = [0, 1, 2].map(i => Math.min(p.a[i], p.b[i]) - p.r), hi = [0, 1, 2].map(i => Math.max(p.a[i], p.b[i]) + p.r);
+      for (const x of [lo[0], hi[0]]) for (const y of [lo[1], hi[1]]) for (const z of [lo[2], hi[2]]) out.push([x, y, z]);
+      return out;
+    }
     case 'cyl': { const out: V3[] = []; for (const i of [-1, 1]) for (const y of [p.y0, p.y1]) for (const k of [-1, 1]) out.push([p.c[0] + i * p.r, y, p.c[1] + k * p.r]); return out; }
   }
 }

@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { distanceToHouse, eaveHeight, TILT_RANGES, optimizerOf, uid, umbralKwh, validCeldas, type ElecTool, type ModuleSpec, type ObsType, type RoofType, type TiltRange, type VolTipo } from '../engine/project';
+import { distanceToHouse, isSimple, stackedOn, wallTop, TILT_RANGES, optimizerOf, uid, umbralKwh, validCeldas, type ElecTool, type ModuleSpec, type Obstacle, type ObsType, type RoofType, type TiltRange, type VolTipo } from '../engine/project';
 import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from '../engine/electrical';
 import { OPTIMIZADORES, PANELES, panelById, panelSpec } from '../engine/catalog';
 import { parseWeather, weatherSummary } from '../engine/weather';
@@ -130,11 +130,10 @@ function Sitio() {
   );
 }
 
-const VOL_ADD: [VolTipo, string, string, ReactNode][] = [
-  ['casa', 'Casa', 'Cuerpo principal (1 o más pisos)', ico(<><path d="M3 11l9-7 9 7" /><path d="M5 10v10h14V10" /><path d="M10 20v-5h4v5" /></>)],
-  ['ampliacion', 'Ampliación', 'Cuerpo pegado al costado', ico(<><path d="M2 12l6-5 6 5" /><path d="M3 11v9h10v-9" /><path d="M13 14h8v6h-8" /></>)],
-  ['quincho', 'Quincho', 'Construcción separada', ico(<><path d="M4 11l8-6 8 6" /><path d="M6 11v9M18 11v9" /><path d="M9 20v-4h6v4" /></>)],
-  ['garage', 'Garage / bodega', 'Techo plano, 1 piso', ico(<><rect x="3" y="8" width="18" height="12" rx="1" /><path d="M6 20v-7h12v7M6 16h12" /></>)],
+const VOL_ADD: [VolTipo | 'dibujar', string, string, ReactNode][] = [
+  ['casa', 'Cuerpo', 'Con techo a elegir (1 o más pisos)', ico(<><path d="M3 11l9-7 9 7" /><path d="M5 10v10h14V10" /><path d="M10 20v-5h4v5" /></>)],
+  ['bloque', 'Bloque', 'Caja simple: bodega, estanque, objeto', ico(<><rect x="5" y="8" width="14" height="12" rx="1" /><path d="M5 8l4-4h14l-4 4M19 8l4-4v12l-4 4" /></>)],
+  ['dibujar', 'Figura', 'Dibuja la planta y dale altura', ico(<><path d="M4 18l3-12 7 3 6-4-2 13z" /><circle cx="4" cy="18" r="1.5" /><circle cx="7" cy="6" r="1.5" /><circle cx="18" cy="18" r="1.5" /></>)],
 ];
 
 // ---------- 1. Diseño de la casa ----------
@@ -143,40 +142,63 @@ function Casa() {
   const { setVol, addVol, removeVol, dupVol, set } = useStore.getState();
   const v = sel?.kind === 'vol' ? vs.find(x => x.id === sel.id) : undefined;
   const mounted = v ? fields.filter(f => f.vol === v.id).length : 0;
+  const simple = v ? isSimple(v.tipo) || !!v.poly : false;
+  const above = v ? stackedOn(vs, v.id) : new Set<string>();
+  const apoyos = v ? vs.filter(o => o.id !== v.id && !above.has(o.id)) : [];
+  const nameOf = (id?: string) => vs.find(o => o.id === id)?.nombre;
+  const add = (t: VolTipo | 'dibujar') => {
+    if (t === 'dibujar') { set({ planTool: 'poly', casaView: 'plano', sel: null }); return; }
+    addVol(t);
+  };
   return (
     <>
-      <p className="note">Dibuja cada volumen en el <b>plano del centro</b> con “✏ Dibujar volumen”: clic en las dos esquinas del frente y luego hacia el fondo. También puedes agregar uno con medidas típicas:</p>
+      <p className="note">Dibuja en el <b>plano del centro</b> (Rectángulo o Figura) o agrega uno con medidas típicas. Después <b>arrástralo con el mouse</b> en el plano o en el 3D; si lo sueltas encima de otro, queda apilado.</p>
       <div className="voladd">{VOL_ADD.map(([t, n, d, ic]) => (
-        <button key={t} onClick={() => addVol(t)} title={d}>{ic}<span><b>+ {n}</b>{d}</span></button>))}</div>
+        <button key={t} onClick={() => add(t)} title={d}>{ic}<span><b>+ {n}</b>{d}</span></button>))}</div>
       {vs.length > 1 && <div className="list">{vs.map(x => (
         <button key={x.id} className={'item' + (v?.id === x.id ? ' on' : '')} onClick={() => set({ sel: { kind: 'vol', id: x.id } })}>
-          <b>{x.nombre}</b><span>{x.ancho} × {x.fondo} m · {x.pisos} piso{x.pisos > 1 ? 's' : ''} · techo {ROOF.find(r => r[0] === x.techo)?.[1].toLowerCase()}</span></button>))}</div>}
+          <b>{x.nombre}</b><span>{x.poly ? 'figura' : `${x.ancho} × ${x.fondo} m`} · {(x.pisos * x.altoPiso).toFixed(1)} m de alto{x.sobre ? ` · sobre ${nameOf(x.sobre)}` : ''}</span></button>))}</div>}
       {!v && vs.length > 0 && <p className="note">Elige un volumen en el plano (o en el 3D) para editarlo.</p>}
       {v && <div className="card">
         <label>Nombre<input value={v.nombre} onChange={e => setVol(v.id, { nombre: e.target.value })} /></label>
-        <Row cols={3}>
-          <Num label="Ancho" unit="m" value={v.ancho} min={1} onChange={ancho => setVol(v.id, { ancho })} />
-          <Num label="Fondo" unit="m" value={v.fondo} min={1} onChange={fondo => setVol(v.id, { fondo })} />
-          <Num label="Pisos" value={v.pisos} step={1} min={1} max={30} onChange={pisos => setVol(v.id, { pisos: Math.round(pisos) })} />
-        </Row>
-        <label className="lblsm">Techo</label>
-        <Seg value={v.techo} options={ROOF} onChange={techo => setVol(v.id, { techo })} />
-        {v.techo !== 'plano' && <label>Pendiente: <b className="am">{v.pendiente}°</b>
-          <input type="range" min={5} max={60} step={1} value={v.pendiente} onChange={e => setVol(v.id, { pendiente: +e.target.value })} /></label>}
-        <label className="lblsm">Posición y orientación</label>
-        <Mover target={{ kind: 'vol', id: v.id }} x={v.x} y={v.y} rot={v.rot} rotLabel="El frente mira al" />
-        <div className="quick"><span>Frente al:</span>{([['N', 0], ['E', 90], ['S', 180], ['O', 270]] as [string, number][]).map(([n, a]) => (
-          <button key={n} className={v.rot === a ? 'on' : ''} onClick={() => { useStore.getState().set({ sel: { kind: 'vol', id: v.id } }); useStore.getState().rotateSel(a - v.rot); }}>{n}</button>))}</div>
-        <p className="note">Altura de aleros {eaveHeight(v).toFixed(1)} m.{mounted ? ` Tiene ${mounted} campo(s) de paneles encima: se mueven con él.` : ''}</p>
+        {simple
+          ? <Row cols={3}>
+            {!v.poly && <Num label="Ancho" unit="m" value={v.ancho} min={0.1} onChange={ancho => setVol(v.id, { ancho })} />}
+            {!v.poly && <Num label="Fondo" unit="m" value={v.fondo} min={0.1} onChange={fondo => setVol(v.id, { fondo })} />}
+            <Num label="Alto" unit="m" value={+(v.pisos * v.altoPiso).toFixed(2)} step={0.1} min={0.1} onChange={alto => setVol(v.id, { pisos: 1, altoPiso: alto })} />
+          </Row>
+          : <Row cols={3}>
+            <Num label="Ancho" unit="m" value={v.ancho} min={1} onChange={ancho => setVol(v.id, { ancho })} />
+            <Num label="Fondo" unit="m" value={v.fondo} min={1} onChange={fondo => setVol(v.id, { fondo })} />
+            <Num label="Pisos" value={v.pisos} step={1} min={1} max={30} onChange={pisos => setVol(v.id, { pisos: Math.round(pisos) })} />
+          </Row>}
+        {v.poly && <p className="note">Planta dibujada en el plano ({v.poly.length} vértices, {v.ancho} × {v.fondo} m). Para cambiar la forma, dibújala de nuevo y elimina esta.</p>}
+        {!simple && <>
+          <label className="lblsm">Techo</label>
+          <Seg value={v.techo} options={ROOF} onChange={techo => setVol(v.id, { techo })} />
+          {v.techo !== 'plano' && <label>Pendiente: <b className="am">{v.pendiente}°</b>
+            <input type="range" min={5} max={60} step={1} value={v.pendiente} onChange={e => setVol(v.id, { pendiente: +e.target.value })} /></label>}
+        </>}
+        <label>Apoyado en<select value={v.sobre ?? ''} onChange={e => setVol(v.id, { sobre: e.target.value || undefined })}>
+          <option value="">El suelo</option>{apoyos.map(o => <option key={o.id} value={o.id}>Sobre {o.nombre}</option>)}</select></label>
+        <div className="quick"><span>Girar:</span>
+          <button onClick={() => { set({ sel: { kind: 'vol', id: v.id } }); useStore.getState().rotateSel(-15); }} title="15° antihorario">⟲ 15°</button>
+          <button onClick={() => { set({ sel: { kind: 'vol', id: v.id } }); useStore.getState().rotateSel(15); }} title="15° horario">⟳ 15°</button>
+          {!v.poly && <><span>Frente al:</span>{([['N', 0], ['E', 90], ['S', 180], ['O', 270]] as [string, number][]).map(([n, a]) => (
+            <button key={n} className={v.rot === a ? 'on' : ''} onClick={() => { set({ sel: { kind: 'vol', id: v.id } }); useStore.getState().rotateSel(a - v.rot); }}>{n}</button>))}</>}
+        </div>
+        <p className="note">Base a {(v.z0 ?? 0).toFixed(1)} m · muros hasta {(wallTop(v)).toFixed(1)} m.{mounted ? ` Tiene ${mounted} campo(s) de paneles encima: se mueven con él.` : ''}</p>
         <More>
           <Row cols={3}>
-            <Num label="Alto por piso" unit="m" value={v.altoPiso} min={2} onChange={altoPiso => setVol(v.id, { altoPiso })} />
-            {v.techo !== 'plano' && <Num label="Alero" unit="m" value={v.alero} min={0} max={2} onChange={alero => setVol(v.id, { alero })} />}
-            {v.techo === 'plano' && <Num label="Parapeto" unit="m" value={v.parapeto} min={0} onChange={parapeto => setVol(v.id, { parapeto })} />}
+            {!simple && <Num label="Alto por piso" unit="m" value={v.altoPiso} min={2} onChange={altoPiso => setVol(v.id, { altoPiso })} />}
+            {!simple && v.techo !== 'plano' && <Num label="Alero" unit="m" value={v.alero} min={0} max={2} onChange={alero => setVol(v.id, { alero })} />}
+            {!simple && v.techo === 'plano' && <Num label="Parapeto" unit="m" value={v.parapeto} min={0} onChange={parapeto => setVol(v.id, { parapeto })} />}
           </Row>
+          <label className="lblsm">Mover con flechas</label>
+          <Mover target={{ kind: 'vol', id: v.id }} x={v.x} y={v.y} rot={v.rot} rotLabel="El frente mira al" />
           <Row>
-            <Num label="Centro X (Este)" unit="m" value={v.x} onChange={x => setVol(v.id, { x })} />
-            <Num label="Centro Y (Norte)" unit="m" value={v.y} onChange={y => setVol(v.id, { y })} />
+            <Num label="Centro X (Este)" unit="m" value={v.x} onChange={x => { set({ sel: { kind: 'vol', id: v.id } }); useStore.getState().moveVol(v.id, x - v.x, 0); }} />
+            <Num label="Centro Y (Norte)" unit="m" value={v.y} onChange={y => { set({ sel: { kind: 'vol', id: v.id } }); useStore.getState().moveVol(v.id, 0, y - v.y); }} />
           </Row>
         </More>
         <div className="addrow">
@@ -184,7 +206,7 @@ function Casa() {
           <button className="btn sec sm" onClick={() => removeVol(v.id)}>Eliminar</button>
         </div>
       </div>}
-      <p className="note tip"><span className="tipl">Consejo</span>Una casa de dos pisos con una parte de un piso se arma con dos volúmenes pegados (Casa + Ampliación). Un quincho o una bodega es otro volumen separado. Si los paneles van solo en el suelo, puedes no agregar ninguno.</p>
+      <p className="note tip"><span className="tipl">Consejo</span>Un segundo piso más chico es un Cuerpo apilado sobre otro de techo plano. Un estanque, una bodega o cualquier objeto es un Bloque o una Figura; también proyectan sombra y pueden llevar paneles encima.</p>
     </>
   );
 }
@@ -192,7 +214,7 @@ function Casa() {
 // ---------- 3. Paneles ----------
 function Paneles() {
   const p = useStore(s => s.project), sel = useStore(s => s.sel), { setField, addField, mountField, removeField, setModulo, set } = useStore.getState();
-  const { fieldInfo, lay } = useSim();
+  const { fieldInfo, lay } = useSim(), panelTool = useStore(s => s.panelTool);
   const [roofVol, setRoofVol] = useState('');
   const f = sel?.kind === 'field' ? p.fields.find(x => x.id === sel.id) : undefined;
   const info = f ? fieldInfo.find(i => i.id === f.id) : undefined;
@@ -200,6 +222,10 @@ function Paneles() {
   return (
     <>
       <div className="total"><b>{lay.modules.length}</b> módulos · <b>{kwp.toFixed(2)}</b> kWp</div>
+      <Seg value={panelTool} options={[['mover', '✥ Mover campos'], ['modulos', '▦ Quitar / poner módulos']]} onChange={v => set({ panelTool: v })} />
+      <p className="note">{panelTool === 'mover'
+        ? <><b>Arrastra</b> un campo en el 3D para moverlo; si lo sueltas sobre otro techo, queda montado en ese techo.</>
+        : <><b>Clic en un módulo</b> en el 3D para quitarlo; su lugar queda marcado en amarillo y otro clic lo vuelve a poner.</>}</p>
       <div className="list">
         {p.fields.map((x, i) => {
           const fi = fieldInfo[i], n = lay.modules.filter(m => m.field === i).length;
@@ -234,6 +260,7 @@ function Paneles() {
         <Mover target={{ kind: 'field', id: f.id }} x={f.x} y={f.y} rot={f.montaje === 'inclinada' || info.tilt === 0 ? f.azim : undefined} rotLabel="Miran al" />
         <p className="note">Resultado: inclinación {info.tilt.toFixed(1)}° hacia el {rumbo(info.azim)} ({info.azim.toFixed(0)}°){f.montaje === 'coplanar' && info.tilt > 0 ? ', igual que el faldón' : ''}.</p>
         {info.avisos.map(a => <div key={a} className="warn">⚠ {a}</div>)}
+        {(f.quitados?.length ?? 0) > 0 && <div className="addrow"><button className="btn ter" onClick={() => setField(f.id, { quitados: [] })}>Volver a poner los {f.quitados!.length} módulos quitados</button></div>}
         <More>
           <Row cols={3}>
             <Num label="Centro X" unit="m" value={f.x} onChange={x => setField(f.id, { x })} />
@@ -256,7 +283,7 @@ function Paneles() {
         </div>
       </div>}
       {!f && p.fields.length > 0 && <p className="note">Elige un campo de la lista (o haz clic en él en el 3D) para editarlo.</p>}
-      <p className="note tip"><span className="tipl">Consejo</span><b>Arrastra</b> un campo en el 3D para moverlo; si lo sueltas sobre otro techo queda montado en ese techo. Los módulos que caen sobre una chimenea u otro objeto se quitan solos.</p>
+      <p className="note tip"><span className="tipl">Consejo</span>Los módulos que caen sobre una chimenea u otro objeto se quitan solos. Para esquivar algo puntual (una claraboya, una antena), usa «Quitar / poner módulos».</p>
       <More label="Módulo y medidas">
         <ModuloPicker />
         <Row cols={3}>
@@ -270,6 +297,35 @@ function Paneles() {
 }
 
 // ---------- 4. Sombras del entorno ----------
+/** Cables del poste elegido: conectar con otro poste, comba (flecha) y diámetro. */
+function CablesPoste({ o }: { o: Obstacle }) {
+  const p = useStore(s => s.project), { addCable, setCable, removeCable, addObs, set } = useStore.getState();
+  const mine = p.cables.filter(c => c.a === o.id || c.b === o.id);
+  const otros = p.obstacles.filter(x => x.tipo === 'poste' && x.id !== o.id && !mine.some(c => c.a === x.id || c.b === x.id));
+  const num = (id: string) => p.obstacles.filter(x => x.tipo === 'poste').findIndex(x => x.id === id) + 1;
+  const dist = (id: string) => { const b = p.obstacles.find(x => x.id === id); return b ? Math.hypot(b.x - o.x, b.y - o.y) : 0; };
+  return (
+    <>
+      <label className="lblsm">Cables</label>
+      {mine.map(c => {
+        const other = c.a === o.id ? c.b : c.a;
+        return <div key={c.id} className="cable">
+          <div className="cablehead"><span>Hacia el poste {num(other)} · {dist(other).toFixed(1)} m</span>
+            <button className="x" onClick={() => removeCable(c.id)} title="Quitar cable">✕</button></div>
+          <Row>
+            <Num label="Comba (flecha)" unit="m" value={c.flecha} step={0.1} min={0} max={10} onChange={flecha => setCable(c.id, { flecha })} />
+            <Num label="Diámetro" unit="cm" value={+(c.diam * 100).toFixed(1)} step={0.5} min={0.5} max={30} onChange={v => setCable(c.id, { diam: v / 100 })} />
+          </Row>
+        </div>;
+      })}
+      {otros.length > 0
+        ? <div className="addrow">{otros.map(x => <button key={x.id} className="btn ter" onClick={() => addCable(o.id, x.id)}>+ Cable al poste {num(x.id)} ({dist(x.id).toFixed(1)} m)</button>)}</div>
+        : <div className="addrow"><button className="btn ter" onClick={() => { const id = o.id; addObs('poste'); const n = useStore.getState().project.obstacles; const nuevo = n[n.length - 1]; if (nuevo) { addCable(id, nuevo.id); set({ sel: { kind: 'obs', id: nuevo.id } }); } }}>+ Otro poste con cable</button></div>}
+      {mine.length > 0 && <p className="note">El cable cuelga de la punta de los postes; la comba es cuánto baja al medio. Los cables delgados dan sombras angostas: se calculan, pero su efecto suele ser pequeño.</p>}
+    </>
+  );
+}
+
 function Objetos() {
   const p = useStore(s => s.project), sel = useStore(s => s.sel), { setObs, addObs, removeObs, set } = useStore.getState();
   const o = sel?.kind === 'obs' ? p.obstacles.find(x => x.id === sel.id) : undefined;
@@ -308,6 +364,7 @@ function Objetos() {
             <Num label={o.tipo === 'muro' ? 'Espesor' : 'Fondo'} unit="m" value={o.largo} min={0.05} onChange={largo => setObs(o.id, { largo })} />
           </Row>
         </More>}
+        {o.tipo === 'poste' && <CablesPoste o={o} />}
         <p className="note"><b>Arrastra</b> el objeto en el 3D o usa las flechas. La línea punteada marca la distancia libre a la casa.</p>
         <button className="btn sec sm" onClick={() => removeObs(o.id)}>Eliminar objeto</button>
       </div>}

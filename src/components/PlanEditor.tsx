@@ -1,70 +1,75 @@
-// Editor de planta 2D (paso 1): se dibujan los volúmenes de la casa con líneas.
-// Herramienta "Dibujar": clic donde empieza la fachada, clic donde termina, y clic hacia atrás para el fondo.
-// Arrastrar el fondo desplaza la vista; la rueda hace zoom. Los objetos no se arrastran con el mouse:
-// se mueven y giran desde la ficha del panel lateral.
+// Editor de planta 2D (paso 1): se dibujan y se mueven los volúmenes de la casa.
+// · Seleccionar: clic elige un volumen; arrastrarlo lo mueve (con lo que tiene encima). Si se suelta sobre
+//   otro volumen queda apilado. Arrastrar el fondo desplaza la vista; la rueda hace zoom.
+// · Rectángulo: clic donde empieza la fachada, clic donde termina y clic hacia el fondo (Cuerpo o Bloque).
+// · Figura: clic en cada vértice; se cierra con clic en el primer punto, doble clic o Enter. Se extruye a 2,5 m.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { insideBlock, type Volume, type VolTipo } from '../engine/project';
+import { insideBlock, toWorld, wallTop, type Volume } from '../engine/project';
 import { useSim } from '../sim/useSim';
 import { useStore } from '../store';
 
 type P = [number, number]; // planta: X Este, Y Norte (m)
-const TIPOS: [VolTipo, string][] = [['casa', 'Casa'], ['ampliacion', 'Ampliación'], ['quincho', 'Quincho'], ['garage', 'Garage / bodega']];
 const D2R = Math.PI / 180;
 
-/** Esquinas de un volumen en planta (frente primero). */
-function volCorners(v: Pick<Volume, 'x' | 'y' | 'rot' | 'ancho' | 'fondo'>): P[] {
+/** Contorno de un volumen en planta: polígono de la figura o las 4 esquinas (frente primero). */
+function volOutline(v: Volume): P[] {
+  if (v.poly && v.poly.length >= 3) return v.poly.map(q => { const w = toWorld(v, q[0], 0, -q[1]); return [w[0], -w[2]] as P; });
   const r = v.rot * D2R, ex: P = [Math.cos(r), -Math.sin(r)], ez: P = [-Math.sin(r), -Math.cos(r)], W = v.ancho / 2, D = v.fondo / 2;
   return ([[-W, -D], [W, -D], [W, D], [-W, D]] as P[]).map(([lx, lz]) => [v.x + lx * ex[0] + lz * ez[0], v.y + lx * ex[1] + lz * ez[1]]);
 }
 const sub = (a: P, b: P): P => [a[0] - b[0], a[1] - b[1]];
 const len = (a: P) => Math.hypot(a[0], a[1]);
 const fmt = (m: number) => `${m.toFixed(m < 10 ? 2 : 1)} m`;
+const snap5 = (v: number) => Math.round(v * 20) / 20;
+/** Volumen más alto bajo un punto (el que se ve desde arriba). */
+const topAt = (vs: Volume[], w: P) => vs.filter(v => insideBlock(v, w[0], w[1])).sort((a, b) => wallTop(b) - wallTop(a))[0];
 
 export default function PlanEditor() {
   const vs = useStore(s => s.project.volumes), obstacles = useStore(s => s.project.obstacles), sel = useStore(s => s.sel);
-  const { addVolRect, set } = useStore.getState();
+  const tool = useStore(s => s.planTool), tipo = useStore(s => s.planTipo);
+  const { addVolRect, addVolPoly, moveVol, dropVol, set } = useStore.getState();
+  const setTool = (t: typeof tool) => set({ planTool: t });
   const { fieldInfo } = useSim();
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 800, h: 500 });
   const [view, setView] = useState({ cx: 0, cy: 0, s: 22 }); // centro (m) y escala (px/m)
-  const [tool, setTool] = useState<'sel' | 'draw'>(vs.length ? 'sel' : 'draw');
-  const [tipo, setTipo] = useState<VolTipo>(vs.length ? 'ampliacion' : 'casa');
-  const [pts, setPts] = useState<P[]>([]);           // puntos ya fijados (A, B)
+  const [pts, setPts] = useState<P[]>([]);           // puntos ya fijados
   const [hover, setHover] = useState<{ p: P; corner: boolean } | null>(null);
-  const drag = useRef<{ x: number; y: number; cx: number; cy: number; moved: boolean; id: number } | null>(null);
+  const drag = useRef<{ x: number; y: number; cx: number; cy: number; moved: boolean; id: number; vol?: { id: string; w0: P; o0: P } } | null>(null);
 
   useEffect(() => {
     const ro = new ResizeObserver(e => setSize({ w: e[0].contentRect.width, h: e[0].contentRect.height }));
     if (box.current) ro.observe(box.current); return () => ro.disconnect();
   }, []);
+  useEffect(() => { if (!vs.length && tool === 'sel') set({ planTool: 'rect' }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setPts([]); }, [tool]);
 
   const toS = (p: P): P => [size.w / 2 + (p[0] - view.cx) * view.s, size.h / 2 - (p[1] - view.cy) * view.s];
   const toW = (sx: number, sy: number): P => [view.cx + (sx - size.w / 2) / view.s, view.cy - (sy - size.h / 2) / view.s];
 
   /** Encuadra todos los volúmenes (o el origen si no hay). */
   const fit = () => {
-    const all = vs.flatMap(v => volCorners(v));
+    const all = vs.flatMap(volOutline);
     if (!all.length) { setView({ cx: 0, cy: 0, s: 22 }); return; }
     const xs = all.map(p => p[0]), ys = all.map(p => p[1]);
     const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
     const s = Math.max(4, Math.min(80, Math.min(size.w / (w + 10), size.h / (h + 10))));
     setView({ cx: (Math.max(...xs) + Math.min(...xs)) / 2, cy: (Math.max(...ys) + Math.min(...ys)) / 2, s });
   };
-  // al abrir el plano (o cambiar el tamaño de la ventana) se encuadra lo que hay
   const fitted = useRef(false);
   useEffect(() => { if (!fitted.current && size.w > 100) { fitted.current = true; fit(); } });
 
-  /** Punto con imán: esquinas de volúmenes (10 px), ángulos de 15° para la fachada, grilla de 0,5 m. */
+  /** Punto con imán: vértices de volúmenes y del dibujo (10 px), ángulos de 15° desde el último punto, grilla de 0,5 m. */
   const snap = (sx: number, sy: number): { p: P; corner: boolean } => {
     const w = toW(sx, sy);
-    for (const v of vs) for (const c of volCorners(v)) {
+    for (const c of [...vs.flatMap(volOutline), ...(tool === 'poly' ? pts.slice(0, 1) : [])]) {
       const s = toS(c); if (Math.hypot(s[0] - sx, s[1] - sy) < 10) return { p: c, corner: true };
     }
-    if (pts.length === 1) {
-      // largo redondeado a 0,1 m y dirección con imán cada 15°
-      const d = sub(w, pts[0]), L = Math.round(len(d) * 10) / 10; let az = Math.atan2(d[0], d[1]) / D2R;
+    const last = tool === 'rect' ? (pts.length === 1 ? pts[0] : null) : tool === 'poly' ? pts[pts.length - 1] ?? null : null;
+    if (last) {
+      const d = sub(w, last), L = Math.round(len(d) * 10) / 10; let az = Math.atan2(d[0], d[1]) / D2R;
       const near = Math.round(az / 15) * 15; if (Math.abs(near - az) < 4) az = near;
-      return { p: [pts[0][0] + Math.sin(az * D2R) * L, pts[0][1] + Math.cos(az * D2R) * L], corner: false };
+      return { p: [last[0] + Math.sin(az * D2R) * L, last[1] + Math.cos(az * D2R) * L], corner: false };
     }
     return { p: [Math.round(w[0] * 2) / 2, Math.round(w[1] * 2) / 2], corner: false };
   };
@@ -81,43 +86,62 @@ export default function PlanEditor() {
     return { x: c[0], y: c[1], rot, ancho: L, fondo: D, poly: [A, B, [B[0] + dir[0] * D, B[1] + dir[1] * D], [A[0] + dir[0] * D, A[1] + dir[1] * D]] as P[] };
   };
 
+  const closePoly = () => { if (pts.length >= 3) { addVolPoly(pts); setPts([]); setTool('sel'); } };
   const click = (sx: number, sy: number) => {
     const h = snap(sx, sy);
-    if (tool === 'draw') {
+    if (tool === 'rect') {
       if (pts.length < 2) { if (pts.length === 1 && len(sub(h.p, pts[0])) < 0.3) return; setPts([...pts, h.p]); return; }
       const r = rectFrom(pts[0], pts[1], h.p); if (!r) return;
-      addVolRect(tipo, r); setPts([]); setTool('sel'); setTipo('ampliacion');
+      addVolRect(tipo, r); setPts([]); setTool('sel');
       return;
     }
-    const w = toW(sx, sy), hit = [...vs].reverse().find(v => insideBlock(v, w[0], w[1]));
+    if (tool === 'poly') {
+      if (pts.length >= 3 && len(sub(h.p, pts[0])) < 1e-6) { closePoly(); return; }
+      if (pts.length && len(sub(h.p, pts[pts.length - 1])) < 0.2) return;
+      setPts([...pts, h.p]); return;
+    }
+    const hit = topAt(vs, toW(sx, sy));
     set({ sel: hit ? { kind: 'vol', id: hit.id } : null });
   };
 
-  // teclado: Esc cancela el dibujo, Retroceso borra el último punto
+  // teclado: Esc cancela el dibujo, Retroceso borra el último punto, Enter cierra la figura
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement | null)?.closest('input,select,textarea')) return;
       if (e.key === 'Escape') { if (pts.length) setPts([]); else setTool('sel'); }
       if (e.key === 'Backspace' && pts.length) { e.preventDefault(); setPts(pts.slice(0, -1)); }
+      if (e.key === 'Enter' && tool === 'poly') closePoly();
     };
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
-  }, [pts]);
+  });
 
-  const rel = (e: React.PointerEvent | React.WheelEvent) => { const r = box.current!.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] as P; };
+  const rel = (e: React.PointerEvent | React.WheelEvent | React.MouseEvent) => { const r = box.current!.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] as P; };
   const onDown = (e: React.PointerEvent) => {
     if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 1) return;
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
-    drag.current = { x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy, moved: false, id: e.pointerId };
+    const [sx, sy] = rel(e), w = toW(sx, sy);
+    // en Seleccionar, tomar un volumen lo arrastra (botón izquierdo); si no, se desplaza la vista
+    const v = tool === 'sel' && e.button === 0 ? topAt(vs, w) : undefined;
+    drag.current = { x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy, moved: false, id: e.pointerId, vol: v ? { id: v.id, w0: w, o0: [v.x, v.y] } : undefined };
   };
   const onMove = (e: React.PointerEvent) => {
     const [sx, sy] = rel(e); setHover(snap(sx, sy));
     const d = drag.current; if (!d || d.id !== e.pointerId) return;
     const dx = e.clientX - d.x, dy = e.clientY - d.y;
     if (!d.moved && Math.hypot(dx, dy) < 5) return;
-    d.moved = true; setView(v => ({ ...v, cx: d.cx - dx / v.s, cy: d.cy + dy / v.s })); // arrastrar = desplazar la vista
+    if (!d.moved && d.vol) set({ sel: { kind: 'vol', id: d.vol.id } });
+    d.moved = true;
+    if (d.vol) {
+      const w = toW(sx, sy), cur = useStore.getState().project.volumes.find(v => v.id === d.vol!.id); if (!cur) return;
+      const tx = snap5(d.vol.o0[0] + w[0] - d.vol.w0[0]), ty = snap5(d.vol.o0[1] + w[1] - d.vol.w0[1]);
+      if (tx !== cur.x || ty !== cur.y) moveVol(cur.id, tx - cur.x, ty - cur.y);
+      return;
+    }
+    setView(v => ({ ...v, cx: d.cx - dx / v.s, cy: d.cy + dy / v.s })); // arrastrar el fondo = desplazar la vista
   };
   const onUp = (e: React.PointerEvent) => {
     const d = drag.current; drag.current = null;
+    if (d && d.moved && d.vol) { dropVol(d.vol.id); return; }
     if (d && !d.moved && d.id === e.pointerId && (e.pointerType !== 'mouse' || e.button === 0)) { const [sx, sy] = rel(e); click(sx, sy); }
   };
   const onWheel = (e: React.WheelEvent) => {
@@ -137,52 +161,56 @@ export default function PlanEditor() {
 
   const poly = (ps: P[]) => ps.map(p => toS(p).join(',')).join(' ');
   const selV = sel?.kind === 'vol' ? vs.find(v => v.id === sel.id) : undefined;
-  const preview = tool === 'draw' && pts.length === 2 && hover ? rectFrom(pts[0], pts[1], hover.p) : null;
+  const preview = tool === 'rect' && pts.length === 2 && hover ? rectFrom(pts[0], pts[1], hover.p) : null;
   const scaleM = [1, 2, 5, 10, 20, 50].find(m => m * view.s >= 60) ?? 50;
+  const nameOf = (id?: string) => vs.find(v => v.id === id)?.nombre;
 
   /** Cota de un lado: el texto va por fuera de la figura (lejos de `away`, su centro). */
   const dimLabel = (a: P, b: P, txt: string, away?: P, hi = true) => {
     const sa = toS(a), sb = toS(b), m: P = [(sa[0] + sb[0]) / 2, (sa[1] + sb[1]) / 2], d = sub(sb, sa), L = len(d) || 1;
     let nx = d[1] / L, ny = -d[0] / L;
     if (away) { const c = toS(away); if ((m[0] - c[0]) * nx + (m[1] - c[1]) * ny < 0) { nx = -nx; ny = -ny; } }
-    const off = Math.abs(ny) > 0.7 ? 12 : 30; // en lados verticales el texto necesita más espacio
+    const off = Math.abs(ny) > 0.7 ? 12 : 30;
     return <text x={m[0] + nx * off} y={m[1] + ny * off + 4} className={'dimtxt' + (hi ? ' hi' : '')} textAnchor="middle">{txt}</text>;
   };
   const centroid = (ps: P[]): P => [ps.reduce((s, p) => s + p[0], 0) / ps.length, ps.reduce((s, p) => s + p[1], 0) / ps.length];
 
-  const hint = tool !== 'draw'
-    ? (vs.length ? 'Clic en un volumen para editarlo · arrastra el fondo para moverte · rueda para zoom' : 'Elige “Dibujar volumen” para empezar')
-    : pts.length === 0 ? 'Clic donde EMPIEZA la fachada (el frente) del volumen'
-      : pts.length === 1 ? `Clic donde TERMINA la fachada${hover ? ` · largo ${fmt(len(sub(hover.p, pts[0])))}` : ''} · Esc para cancelar`
-        : `Mueve hacia el fondo y haz clic${preview ? ` · ${fmt(preview.ancho)} × ${fmt(preview.fondo)}` : ''} · Retroceso para corregir`;
+  const hint = tool === 'sel'
+    ? (vs.length ? 'Arrastra un volumen para moverlo (si lo sueltas sobre otro, queda apilado) · arrastra el fondo para desplazarte · rueda para zoom' : 'Elige “Rectángulo” o “Figura” para empezar')
+    : tool === 'poly'
+      ? (pts.length < 3 ? `Clic en cada vértice de la figura${pts.length ? ' · Retroceso borra el último' : ''}` : 'Sigue agregando vértices · clic en el primer punto, doble clic o Enter para cerrar')
+      : pts.length === 0 ? 'Clic donde EMPIEZA la fachada (el frente)'
+        : pts.length === 1 ? `Clic donde TERMINA la fachada${hover ? ` · largo ${fmt(len(sub(hover.p, pts[0])))}` : ''} · Esc para cancelar`
+          : `Mueve hacia el fondo y haz clic${preview ? ` · ${fmt(preview.ancho)} × ${fmt(preview.fondo)}` : ''} · Retroceso para corregir`;
 
+  const sorted = [...vs].sort((a, b) => wallTop(a) - wallTop(b)); // los apilados se dibujan encima
   return (
     <div className="planed" ref={box}>
       <svg width={size.w} height={size.h} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setHover(null)} onWheel={onWheel}
-        style={{ cursor: tool === 'draw' ? 'crosshair' : 'default' }}>
+        onDoubleClick={() => { if (tool === 'poly') closePoly(); }}
+        style={{ cursor: tool !== 'sel' ? 'crosshair' : hover && topAt(vs, hover.p) ? 'grab' : 'default' }}>
         {grid.map((g, i) => { const a = toS(g.a), b = toS(g.b); return <line key={i} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} className={g.major ? 'gmaj' : 'gmin'} />; })}
-        {/* obstáculos como referencia */}
         {obstacles.map(o => { const c = toS([o.x, o.y]); const r = Math.max(3, (o.tipo === 'arbol' ? o.copa / 2 : Math.max(o.ancho, o.largo) / 2) * view.s); return <circle key={o.id} cx={c[0]} cy={c[1]} r={r} className="pobs" />; })}
-        {vs.map(v => {
-          const cs = volCorners(v), on = selV?.id === v.id, c = toS([v.x, v.y]);
+        {sorted.map(v => {
+          const cs = volOutline(v), on = selV?.id === v.id, c = toS(centroid(cs)), rect = !v.poly;
           const fm: P = [(cs[0][0] + cs[1][0]) / 2, (cs[0][1] + cs[1][1]) / 2], r = v.rot * D2R;
           const fa = toS(fm), fb = toS([fm[0] + Math.sin(r) * 1.4, fm[1] + Math.cos(r) * 1.4]);
           return (
             <g key={v.id}>
-              <polygon points={poly(cs)} className={'pvol' + (on ? ' on' : '')} />
-              <line x1={cs.length && toS(cs[0])[0]} y1={toS(cs[0])[1]} x2={toS(cs[1])[0]} y2={toS(cs[1])[1]} className="pfront" />
-              <line x1={fa[0]} y1={fa[1]} x2={fb[0]} y2={fb[1]} className="parrow" markerEnd="url(#pa)" />
+              <polygon points={poly(cs)} className={'pvol' + (on ? ' on' : '') + (v.sobre ? ' stacked' : '')} />
+              {rect && v.techo !== 'plano' && <><line x1={toS(cs[0])[0]} y1={toS(cs[0])[1]} x2={toS(cs[1])[0]} y2={toS(cs[1])[1]} className="pfront" />
+                <line x1={fa[0]} y1={fa[1]} x2={fb[0]} y2={fb[1]} className="parrow" markerEnd="url(#pa)" /></>}
               <text x={c[0]} y={c[1] - 3} className="pname" textAnchor="middle">{v.nombre}</text>
-              <text x={c[0]} y={c[1] + 11} className="psub" textAnchor="middle">{v.pisos} piso{v.pisos > 1 ? 's' : ''} · {v.ancho}×{v.fondo} m</text>
-              {on && <>{dimLabel(cs[0], cs[1], fmt(v.ancho), [v.x, v.y])}{dimLabel(cs[1], cs[2], fmt(v.fondo), [v.x, v.y])}</>}
+              <text x={c[0]} y={c[1] + 11} className="psub" textAnchor="middle">{v.sobre ? `sobre ${nameOf(v.sobre)} · ` : ''}{(v.pisos * v.altoPiso).toFixed(1)} m de alto</text>
+              {on && rect && <>{dimLabel(cs[0], cs[1], fmt(v.ancho), [v.x, v.y])}{dimLabel(cs[1], cs[2], fmt(v.fondo), [v.x, v.y])}</>}
+              {on && !rect && cs.map((a, i) => <g key={i}>{dimLabel(a, cs[(i + 1) % cs.length], fmt(len(sub(cs[(i + 1) % cs.length], a))), centroid(cs))}</g>)}
             </g>
           );
         })}
-        {/* campos de paneles (mesas) */}
         {fieldInfo.map(fi => Array.from({ length: fi.corners.length / 4 }, (_, k) => (
           <polygon key={fi.id + k} points={poly(fi.corners.slice(k * 4, k * 4 + 4).map(c => [c[0], -c[2]] as P))} className="pfield" />)))}
         {/* dibujo en curso */}
-        {tool === 'draw' && pts.length >= 1 && hover && pts.length === 1 && (() => {
+        {tool === 'rect' && pts.length === 1 && hover && (() => {
           const a = toS(pts[0]), b = toS(hover.p);
           return <><line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} className="pdraw" />{dimLabel(pts[0], hover.p, fmt(len(sub(hover.p, pts[0]))))}</>;
         })()}
@@ -191,17 +219,27 @@ export default function PlanEditor() {
           {dimLabel(preview.poly[0], preview.poly[1], `${fmt(preview.ancho)} · frente`, centroid(preview.poly))}
           {dimLabel(preview.poly[1], preview.poly[2], fmt(preview.fondo), centroid(preview.poly))}
         </>}
-        {tool === 'draw' && pts.length === 2 && !preview && (() => { const a = toS(pts[0]), b = toS(pts[1]); return <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} className="pdraw" />; })()}
-        {pts.map((p, i) => { const s = toS(p); return <circle key={i} cx={s[0]} cy={s[1]} r={4} className="ppt" />; })}
-        {tool === 'draw' && hover && (() => { const s = toS(hover.p); return <circle cx={s[0]} cy={s[1]} r={hover.corner ? 7 : 4} className={'psnap' + (hover.corner ? ' corner' : '')} />; })()}
+        {tool === 'rect' && pts.length === 2 && !preview && (() => { const a = toS(pts[0]), b = toS(pts[1]); return <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} className="pdraw" />; })()}
+        {tool === 'poly' && pts.length > 0 && <>
+          <polygon points={poly(hover ? [...pts, hover.p] : pts)} className="pprev" />
+          {hover && dimLabel(pts[pts.length - 1], hover.p, fmt(len(sub(hover.p, pts[pts.length - 1]))))}
+        </>}
+        {pts.map((p, i) => { const s = toS(p); return <circle key={i} cx={s[0]} cy={s[1]} r={i === 0 && tool === 'poly' && pts.length >= 3 ? 7 : 4} className={'ppt' + (i === 0 && tool === 'poly' && pts.length >= 3 ? ' first' : '')} />; })}
+        {tool !== 'sel' && hover && (() => { const s = toS(hover.p); return <circle cx={s[0]} cy={s[1]} r={hover.corner ? 7 : 4} className={'psnap' + (hover.corner ? ' corner' : '')} />; })()}
         <defs><marker id="pa" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#fff" /></marker></defs>
-        {/* norte y escala */}
         <g transform={`translate(${size.w - 34},${70})`}><path d="M0 -18 L7 6 L0 1 L-7 6 Z" className="pnorth" /><text y={20} textAnchor="middle" className="pname">N</text></g>
         <g transform={`translate(16,${size.h - 46})`}><line x1={0} y1={0} x2={scaleM * view.s} y2={0} className="pscale" /><line x1={0} y1={-4} x2={0} y2={4} className="pscale" /><line x1={scaleM * view.s} y1={-4} x2={scaleM * view.s} y2={4} className="pscale" /><text x={scaleM * view.s / 2} y={-6} textAnchor="middle" className="psub">{scaleM} m</text></g>
       </svg>
       <div className="ptools">
-        <div className="seg"><button className={tool === 'sel' ? 'on' : ''} onClick={() => { setTool('sel'); setPts([]); }}>Seleccionar</button><button className={tool === 'draw' ? 'on' : ''} onClick={() => setTool('draw')}>✏ Dibujar volumen</button></div>
-        {tool === 'draw' && <div className="seg">{TIPOS.map(([k, n]) => <button key={k} className={tipo === k ? 'on' : ''} onClick={() => setTipo(k)}>{n}</button>)}</div>}
+        <div className="seg">
+          <button className={tool === 'sel' ? 'on' : ''} onClick={() => setTool('sel')} title="Elegir y arrastrar volúmenes">✥ Mover</button>
+          <button className={tool === 'rect' ? 'on' : ''} onClick={() => setTool('rect')} title="Dibujar un cuerpo rectangular">▭ Rectángulo</button>
+          <button className={tool === 'poly' ? 'on' : ''} onClick={() => setTool('poly')} title="Dibujar una planta con cualquier forma y extruirla">⬠ Figura</button>
+        </div>
+        {tool === 'rect' && <div className="seg">
+          <button className={tipo === 'casa' ? 'on' : ''} onClick={() => set({ planTipo: 'casa' })} title="Con techo a elegir">Cuerpo</button>
+          <button className={tipo === 'bloque' ? 'on' : ''} onClick={() => set({ planTipo: 'bloque' })} title="Caja simple, techo plano">Bloque</button>
+        </div>}
         <span className="sp" />
         <button onClick={fit} title="Encuadrar todo">Encuadrar</button>
         <button onClick={() => zoom(1 / 1.25)} title="Alejar">−</button>
@@ -209,10 +247,10 @@ export default function PlanEditor() {
         <button className="pri" onClick={() => set({ casaView: '3d' })} title="Ver solo el 3D, en grande">Ampliar 3D</button>
       </div>
       <div className="phint">{hint}</div>
-      {!vs.length && tool === 'draw' && pts.length === 0 && <div className="pempty">
+      {!vs.length && tool === 'rect' && pts.length === 0 && <div className="pempty">
         <b>Dibuja la casa</b>
         <span>1. Clic en una esquina del frente · 2. Clic en la otra esquina · 3. Clic hacia el fondo.</span>
-        <span>Después agrega ampliaciones, un segundo cuerpo o un quincho de la misma forma.</span>
+        <span>Con «Figura» dibujas cualquier planta (L, U…) y le das altura. Los cuerpos se apilan arrastrando uno sobre otro.</span>
       </div>}
     </div>
   );
