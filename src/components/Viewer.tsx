@@ -1,5 +1,5 @@
 import { Html, Line, OrbitControls } from '@react-three/drei';
-import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber';
+import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import type { Box, Module, Prim, Table } from '../engine/engine';
@@ -104,7 +104,7 @@ function volumesBox(vs: Volume[]): { cx: number; cy: number; span: number } {
 }
 
 const v3 = (a: number[]) => new THREE.Vector3(a[0], a[1], a[2]);
-export type CamKind = '3d' | 'top' | 'sun';
+export type CamKind = '3d' | 'top' | 'sun' | 'paneles';
 export const camBus: { fn: (k: CamKind) => void } = { fn: () => { } };
 
 // ---------- primitivas ----------
@@ -450,24 +450,66 @@ function Sun() {
 
 function CamRig() {
   const { camera, controls } = useThree() as unknown as { camera: THREE.PerspectiveCamera; controls: { target: THREE.Vector3; update: () => void } | null };
-  const { sun } = useSim();
+  const { sun, lay } = useSim();
   const vs = useStore(s => s.project.volumes);
   useEffect(() => {
     camBus.fn = (k: CamKind) => {
       if (!controls) return;
+      if (k === 'paneles') {
+        // encuadra los campos de paneles: de frente a los módulos (desde donde miran) y algo en alto
+        if (!lay.tables.length) return;
+        const pts = lay.tables.flatMap(t => [t.P, add3(t.P, t.u, t.W), add3(add3(t.P, t.u, t.W), t.v, t.L), add3(t.P, t.v, t.L)]);
+        const box = new THREE.Box3().setFromPoints(pts.map(v3)), c = box.getCenter(new THREE.Vector3()), r = Math.max(4, box.getSize(new THREE.Vector3()).length() / 2);
+        const n = lay.tables.reduce((s, t) => s.add(v3(t.n)), new THREE.Vector3()).normalize();
+        const dir = new THREE.Vector3(n.x, Math.max(0.9, n.y), n.z).normalize();
+        camera.position.copy(c).addScaledVector(dir, r * 2.4);
+        controls.target.copy(c); controls.update(); return;
+      }
       const bx = volumesBox(vs), span = Math.max(bx.span, 14), c = new THREE.Vector3(bx.cx, 2, -bx.cy);
       if (k === 'top') camera.position.set(c.x, span * 2.6, c.z + 0.001); // norte arriba
       else if (k === 'sun') { if (sun.el <= 0) return; camera.position.copy(v3(sun.vec).multiplyScalar(span * 2.4)).add(c); }
       else camera.position.set(c.x + span * 0.4, span * 3.6, c.z + span * 2.6); // desde el sur y en alto: Norte al fondo, se ven los paneles del faldón norte
       controls.target.copy(c); controls.update();
     };
-  }, [camera, controls, vs, sun]);
+  }, [camera, controls, vs, sun, lay]);
   const first = useRef(true);
   useEffect(() => { if (controls && first.current) { first.current = false; camBus.fn('3d'); } }, [controls]);
   // se reencuadra solo cuando se agrega o quita un volumen (editar medidas o techo no mueve la cámara)
   const nVol = vs.length, prevN = useRef(nVol);
   useEffect(() => { if (controls && nVol !== prevN.current) { prevN.current = nVol; camBus.fn('3d'); } }, [controls, nVol]);
   return null;
+}
+
+const add3 = (a: number[], b: number[], k: number) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+
+/**
+ * Tamaño de las etiquetas según la distancia de la cámara al punto que mira: al alejarse se achican
+ * (hasta 40 %) para no tapar los paneles. Se aplica con la variable CSS --labscale.
+ */
+function LabelScale() {
+  const { camera, gl, controls } = useThree() as unknown as { camera: THREE.Camera; gl: THREE.WebGLRenderer; controls: { target: THREE.Vector3 } | null };
+  const last = useRef(0);
+  useFrame(() => {
+    const d = controls ? camera.position.distanceTo(controls.target) : 30;
+    const s = Math.round(Math.max(0.4, Math.min(1, 22 / d)) * 50) / 50;
+    if (s !== last.current) { last.current = s; gl.domElement.parentElement?.parentElement?.style.setProperty('--labscale', String(s)); }
+  });
+  return null;
+}
+
+/** Doble clic sobre una superficie: la vista pasa a girar alrededor de ese punto (la cámara se traslada igual). */
+function useFocus() {
+  const { camera, controls } = useThree() as unknown as { camera: THREE.Camera; controls: { target: THREE.Vector3; update: () => void } | null };
+  return useCallback((e: ThreeEvent<MouseEvent>) => {
+    if (!controls) return;
+    e.stopPropagation();
+    const delta = e.point.clone().sub(controls.target);
+    camera.position.add(delta); controls.target.copy(e.point); controls.update();
+  }, [camera, controls]);
+}
+function Focusable({ children }: { children: React.ReactNode }) {
+  const focus = useFocus();
+  return <group onDoubleClick={focus}>{children}</group>;
 }
 
 function Compass() {
@@ -486,14 +528,20 @@ export default function Viewer() {
       <color attach="background" args={['#cfdbe3']} />
       <hemisphereLight args={['#ffffff', '#8a8a7a', 0.9]} />
       <Sun />
-      <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow><planeGeometry args={[400, 400]} /><meshStandardMaterial color="#d8d2c2" roughness={1} /></mesh>
+      <Focusable>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow><planeGeometry args={[400, 400]} /><meshStandardMaterial color="#d8d2c2" roughness={1} /></mesh>
+        <Volumes />
+        <Fields />
+        <Obstacles />
+        <Cables />
+      </Focusable>
       <gridHelper args={[200, 200, '#b8b2a2', '#c9c3b3']} position={[0, 0.005, 0]} />
       {!showSunPath && <Compass />}
-      <Volumes />
-      <Fields />
-      <Obstacles />
-      <Cables />
-      <OrbitControls makeDefault maxPolarAngle={Math.PI / 2 - 0.02} enableDamping />
+      {/* rueda: zoom hacia el cursor (el centro de giro se mueve con él) · izquierdo: girar · derecho, rueda presionada o Shift: desplazar */}
+      <OrbitControls makeDefault maxPolarAngle={Math.PI / 2 - 0.02} enableDamping dampingFactor={0.12}
+        zoomToCursor zoomSpeed={1.2} panSpeed={1.1} minDistance={1.5} maxDistance={400} screenSpacePanning={false}
+        mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN }} />
+      <LabelScale />
       <CamRig />
     </Canvas>
   );
