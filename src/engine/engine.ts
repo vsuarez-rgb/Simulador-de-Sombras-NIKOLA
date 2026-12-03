@@ -9,7 +9,9 @@ export const mul = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
 export const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
 export interface Table { id: number; field: number; P: V3; u: V3; v: V3; n: V3; W: number; L: number }
-export interface Module { id: string; key: string; field: number; table: number; a0: number; b0: number; mw: number; ml: number; nu: number; nv: number; portrait: boolean }
+export interface Module { id: string; key: string; field: number; table: number; a0: number; b0: number; mw: number; ml: number; nu: number; nv: number; portrait: boolean;
+  /** módulo half-cut: las celdas de la grilla son medias celdas y cada grupo tiene mitad A y B sobre el eje largo */
+  half?: boolean }
 export interface Box { type: 'box'; c: V3; h: V3; ex: V3; ez: V3; rot: number; kind: string }
 export interface Sph { type: 'sph'; c: V3; r: number; kind: string }
 export interface Cyl { type: 'cyl'; c: [number, number]; r: number; y0: number; y1: number; kind: string }
@@ -183,7 +185,10 @@ export function cellPoint(lay: Layout, m: Module, iu: number, iv: number, fu = 0
   const a = m.a0 + (iu + fu) * m.mw / m.nu, b = m.b0 + (iv + fv) * m.ml / m.nv;
   return add(add(add(t.P, mul(t.u, a)), mul(t.v, b)), mul(t.n, 0.005));
 }
+/** Grupo de celdas (diodo bypass 0–2): par de columnas sobre el eje corto del módulo. */
 export const substringOf = (m: Module, iu: number, iv: number) => (m.portrait ? Math.floor(iu / 2) : Math.floor(iv / 2));
+/** Mitad (0 = A, 1 = B) de un módulo half-cut: posición sobre el eje largo. */
+export const halfOf = (m: Module, iu: number, iv: number) => (m.portrait ? (iv >= m.nv / 2 ? 1 : 0) : (iu >= m.nu / 2 ? 1 : 0));
 
 /** Fracción de la difusa isotrópica bloqueada para cada módulo (ponderada por coseno). */
 export function diffuseShading(lay: Layout): number[] {
@@ -272,12 +277,14 @@ export function computeStep(lay: Layout, sv: V3, irr: Irr, fdiff: number[], opts
     const Gbc = Gb + Gcirc;
     const Gdu = Math.max(0, (Giso + Ghor) * (1 - fd) + Gr);
     const Gref = Math.max(0, Gbc + Giso + Ghor + Gr);
-    // Modelo rápido por módulo (3 diodos bypass): corriente de cada substring limitada por su celda más sombreada
-    const Isub = [Infinity, Infinity, Infinity];
+    // Modelo rápido por módulo (3 diodos bypass): corriente de cada substring limitada por su celda más sombreada.
+    // En half-cut, el par de mitades suma sus corrientes: (mín. mitad A + mín. mitad B) / 2, normalizado.
+    const mA = [Infinity, Infinity, Infinity], mB = [Infinity, Infinity, Infinity];
     for (let iv = 0; iv < m.nv; iv++) for (let iu = 0; iu < m.nu; iu++) {
-      const g = Gbc * (1 - cells[iv * m.nu + iu]) + Gdu, s = substringOf(m, iu, iv);
-      if (g < Isub[s]) Isub[s] = g;
+      const g = Gbc * (1 - cells[iv * m.nu + iu]) + Gdu, s = substringOf(m, iu, iv), mm = m.half && halfOf(m, iu, iv) ? mB : mA;
+      if (g < mm[s]) mm[s] = g;
     }
+    const Isub = m.half ? mA.map((a, k) => (a + mB[k]) / 2) : mA;
     let best = 0;
     for (const I of Isub) { let c = 0; for (const J of Isub) if (J >= I - 1e-9) c++; best = Math.max(best, I * c); }
     return { geom: Gb > 0 ? shaded / nc : 0, Gb, Gbc, Gdu, Gref, GdLost: (Giso + Ghor) * fd, Gtot: Gref, Psh: best / 3, cells, Isub };

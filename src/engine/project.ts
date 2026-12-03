@@ -1,4 +1,5 @@
 // Modelo del proyecto y conversión a geometría de cálculo.
+import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from './electrical';
 import { add, boxPrim, D2R, mul, sub, triPrim, type Layout, type Module, type Prim, type Table, type V3 } from './engine';
 
 export type RoofType = 'plano' | 'una_agua' | 'dos_aguas' | 'cuatro_aguas';
@@ -34,7 +35,9 @@ export type ObsType = 'arbol' | 'poste' | 'edificio' | 'muro' | 'chimenea';
 export interface Obstacle { id: string; tipo: ObsType; x: number; y: number; alto: number; ancho: number; largo: number; rot: number; copa: number }
 export interface ModuleSpec {
   largo: number; ancho: number; gap: number;
-  pmax: number; voc: number; isc: number; vmp: number; imp: number; celdas: 60 | 72; gammaP: number; noct: number;
+  pmax: number; voc: number; isc: number; vmp: number; imp: number; gammaP: number; noct: number;
+  /** celdas enteras (60/72) o half-cut (108–144, cuenta medias celdas). Grilla: 6 × celdas/6. */
+  tipo: TipoCelda; celdas: Celdas;
 }
 export type ElecTool = 'string' | 'optimizador' | 'excluir';
 export interface StringCfg { id: string; nombre: string; mppt: number; mods: string[] }
@@ -58,7 +61,7 @@ export interface Project {
 }
 
 export const DEFAULT_MODULE: ModuleSpec = {
-  largo: 2.278, ancho: 1.134, gap: 0.02, pmax: 550, voc: 49.6, isc: 14.0, vmp: 41.6, imp: 13.22, celdas: 72, gammaP: -0.35, noct: 45,
+  largo: 2.278, ancho: 1.134, gap: 0.02, pmax: 550, voc: 49.6, isc: 14.0, vmp: 41.6, imp: 13.22, tipo: 'entera', celdas: 72, gammaP: -0.35, noct: 45,
 };
 export const DEFAULT_ELEC: ElecConfig = {
   mpptMin: 90, mpptMax: 560, nMppt: 2, optEff: 0.99, modo: 'auto', modsPorString: 10, strings: [], optimizados: [], excluidos: [],
@@ -81,7 +84,21 @@ export function migrate(p: Project): Project {
     volumes = h ? legacyBlocks(h).map((b, i) => ({ ...b, id: uid(), nombre: i === 0 ? 'Casa' : `Ala ${i}`, tipo: (i === 0 ? 'casa' : 'ampliacion') as VolTipo })) : [];
   }
   const { house: _old, ...rest } = p; // eslint-disable-line @typescript-eslint/no-unused-vars
-  return { ...rest, volumes, modulo: { ...DEFAULT_MODULE, ...p.modulo }, elec: { ...DEFAULT_ELEC, ...(p.elec ?? {}) }, clima: p.clima ?? null };
+  return { ...rest, volumes, modulo: migrateModule(p.modulo), elec: { ...DEFAULT_ELEC, ...(p.elec ?? {}) }, clima: p.clima ?? null };
+}
+
+/** Módulo guardado: sin `tipo` (proyectos antiguos) se carga como celda entera; celdas inválidas se corrigen. */
+export function migrateModule(m: Partial<ModuleSpec> | undefined): ModuleSpec {
+  const out: ModuleSpec = { ...DEFAULT_MODULE, ...(m ?? {}), tipo: m ? (m.tipo ?? 'entera') : DEFAULT_MODULE.tipo };
+  return { ...out, celdas: validCeldas(out.tipo, out.celdas) };
+}
+/** Celdas válidas para el tipo: si no calza, usa la equivalente (72 ↔ 144, 60 ↔ 120) o la más cercana. */
+export function validCeldas(tipo: TipoCelda, celdas: number): Celdas {
+  const ok = CELDAS_VALIDAS[tipo];
+  if ((ok as number[]).includes(celdas)) return celdas as Celdas;
+  const eq = tipo === 'half' ? celdas * 2 : celdas / 2;
+  if ((ok as number[]).includes(eq)) return eq as Celdas;
+  return ok.reduce((a, b) => (Math.abs(b - celdas) < Math.abs(a - celdas) ? b : a));
 }
 
 /** Proyecto nuevo: vacío, para dibujar la casa desde cero (sin volúmenes, paneles ni obstáculos). */
@@ -365,7 +382,7 @@ export function buildLayout(p: Project): { lay: Layout; fieldInfo: FieldInfo[] }
         modules.push({
           id: `${fi + 1}.${i + 1}${f.enAlto > 1 ? String.fromCharCode(97 + k) : ''}.${c + 1}`,
           key: `${f.id}|${i}|${k}|${c}`,
-          field: fi, table: id, a0: c * (mw + gap), b0: k * (ml + gap), mw, ml, nu, nv, portrait,
+          field: fi, table: id, a0: c * (mw + gap), b0: k * (ml + gap), mw, ml, nu, nv, portrait, half: p.modulo.tipo === 'half',
         });
       }
     }

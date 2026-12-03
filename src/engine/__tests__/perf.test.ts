@@ -2,7 +2,8 @@
 // El límite de 10 s solo se exige con PERF=1 (la máquina de CI puede ser más lenta).
 import { describe, expect, it } from 'vitest';
 import { clearSky, sunPosition } from '../engine';
-import { buildLayout, exampleProject, type Weather } from '../project';
+import { buildLayout, exampleProject, type ModuleSpec, type Weather } from '../project';
+import { JINKO_585 } from './helpers';
 import { simulateYearWeather } from '../sim';
 import { elecSetup } from '../../sim/useSim';
 import { diffuseShading } from '../engine';
@@ -20,13 +21,15 @@ function syntheticWeather(lat: number, lon: number): Weather {
 }
 
 describe('rendimiento', () => {
-  it('año de 8760 h, 10 módulos', () => {
-    const p = exampleProject(), { lay } = buildLayout(p), fdiff = diffuseShading(lay), { es } = elecSetup(p, lay);
+  const casos: [string, Partial<ModuleSpec>][] = [['entera 72', {}], ['half-cut 144', { ...JINKO_585 }]];
+  for (const [nombre, mod] of casos) it(`año de 8760 h, 10 módulos, ${nombre}`, () => {
+    const p0 = exampleProject(), p = { ...p0, modulo: { ...p0.modulo, ...mod } };
+    const { lay } = buildLayout(p), fdiff = diffuseShading(lay), { es } = elecSetup(p, lay);
     const sp = { lat: p.site.lat, lon: p.site.lon, tz: p.site.tz, albedo: 0.2, sub: 2 };
     const t0 = performance.now();
     const r = simulateYearWeather(lay, fdiff, sp, es, syntheticWeather(sp.lat, sp.lon));
     const dt = (performance.now() - t0) / 1000;
-    console.log(`año 8760 h: ${dt.toFixed(2)} s, ${lay.modules.length} módulos, E = ${r.elec?.actual.toFixed(0)} kWh`);
+    console.log(`año 8760 h (${nombre}): ${dt.toFixed(2)} s, ${lay.modules.length} módulos, E = ${r.elec?.actual.toFixed(0)} kWh`);
     expect(r.elec!.actual).toBeGreaterThan(0);
     if (process.env.PERF === '1') expect(dt).toBeLessThan(10);
   }, 120000);

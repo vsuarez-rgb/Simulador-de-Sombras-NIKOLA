@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { distanceToHouse, eaveHeight, TILT_RANGES, uid, type ElecTool, type ObsType, type RoofType, type TiltRange, type VolTipo } from '../engine/project';
+import { distanceToHouse, eaveHeight, TILT_RANGES, uid, validCeldas, type ElecTool, type ObsType, type RoofType, type TiltRange, type VolTipo } from '../engine/project';
+import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from '../engine/electrical';
 import { parseWeather, weatherSummary } from '../engine/weather';
 import { analyzeDay, analyzeYear } from '../sim/analyze';
 import { daySummary, hhmm } from '../sim/sunpath';
@@ -437,14 +438,21 @@ function Electrico() {
         <Row cols={3}>
           <Num label="Vmp" unit="V" value={m.vmp} min={5} onChange={vmp => setModulo({ vmp })} />
           <Num label="Imp" unit="A" value={m.imp} min={0.5} onChange={imp => setModulo({ imp })} />
-          <label>Celdas<select value={m.celdas} onChange={x => setModulo({ celdas: +x.target.value as 60 | 72 })}><option value={60}>60 (120 half-cut)</option><option value={72}>72 (144 half-cut)</option></select></label>
+          <label>Celdas<select value={m.celdas} onChange={x => setModulo({ celdas: +x.target.value as Celdas })}>
+            {CELDAS_VALIDAS[m.tipo].map(n => <option key={n} value={n}>{n}{m.tipo === 'half' ? ' medias' : ''}</option>)}</select></label>
+        </Row>
+        <Row cols={3}>
+          <label>Tipo de celda<select value={m.tipo} onChange={x => { const tipo = x.target.value as TipoCelda; setModulo({ tipo, celdas: validCeldas(tipo, m.celdas) }); }}>
+            <option value="entera">Entera</option><option value="half">Half-cut</option></select></label>
         </Row>
         <Row cols={3}>
           <Num label="Coef. Pmax" unit="%/°C" value={m.gammaP} step={0.01} onChange={gammaP => setModulo({ gammaP })} />
           <Num label="NOCT" unit="°C" value={m.noct} step={1} onChange={noct => setModulo({ noct })} />
           <Num label="Efic. optim." unit="%" value={+(e.optEff * 100).toFixed(1)} step={0.1} min={90} max={100} onChange={v => setElec({ optEff: v / 100 })} />
         </Row>
-        <p className="note">Vmp×Imp = {(m.vmp * m.imp).toFixed(0)} W{Math.abs(m.vmp * m.imp - m.pmax) > m.pmax * 0.03 ? ' ⚠ no coincide con Pmax' : ''}. Half-cut se modela como celdas completas equivalentes (resultado conservador).</p>
+        <p className="note">Vmp×Imp = {(m.vmp * m.imp).toFixed(0)} W{Math.abs(m.vmp * m.imp - m.pmax) > m.pmax * 0.03 ? ' ⚠ no coincide con Pmax' : ''}. {m.tipo === 'half'
+          ? `Half-cut: grilla 6 × ${m.celdas / 6} medias celdas; cada diodo bypass cubre las dos mitades del grupo en paralelo.`
+          : `Celda entera: grilla 6 × ${m.celdas / 6}.`}</p>
       </More>
       <p className="note tip"><span className="tipl">Consejo</span>Después de cambiar strings u optimizadores, vuelve a simular (botón abajo) para comparar la energía recuperada.</p>
     </>
