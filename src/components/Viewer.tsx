@@ -486,6 +486,45 @@ const add3 = (a: number[], b: number[], k: number) => [a[0] + b[0] * k, a[1] + b
  * Tamaño de las etiquetas según la distancia de la cámara al punto que mira: al alejarse se achican
  * (hasta 40 %) para no tapar los paneles. Se aplica con la variable CSS --labscale.
  */
+/**
+ * Zoom con la rueda hacia lo que está bajo el cursor (un panel, un techo o el suelo): la cámara y el
+ * centro de giro avanzan juntos hacia ese punto, así después se gira alrededor de lo que se acercó.
+ * Al alejar retroceden desde el mismo punto. Reemplaza al zoom del OrbitControls, que con la cámara
+ * poco inclinada vuelve a mirar al centro anterior.
+ */
+function WheelZoom() {
+  const { camera, gl, scene, controls } = useThree() as unknown as {
+    camera: THREE.PerspectiveCamera; gl: THREE.WebGLRenderer; scene: THREE.Scene; controls: { target: THREE.Vector3; update: () => void } | null;
+  };
+  useEffect(() => {
+    const el = gl.domElement, rc = new THREE.Raycaster(), ndc = new THREE.Vector2(), ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const onWheel = (e: WheelEvent) => {
+      if (!controls) return;
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      rc.setFromCamera(ndc, camera);
+      // punto bajo el cursor: la primera malla visible (sin líneas ni la bóveda del sol); si no, el suelo
+      const hit = rc.intersectObjects(scene.children, true).find(h => (h.object as THREE.Mesh).isMesh && h.object.visible && h.distance > 0.05 && h.object.type === 'Mesh');
+      const P = hit?.point ?? rc.ray.intersectPlane(ground, new THREE.Vector3()) ?? rc.ray.at(camera.position.distanceTo(controls.target), new THREE.Vector3());
+      const dist = camera.position.distanceTo(P);
+      // paso según la fuerza del giro de la rueda (ruedas y touchpads dan deltas muy distintos)
+      const mag = Math.min(1, Math.abs(e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY) / 100);
+      let k = e.deltaY < 0 ? 0.22 * mag : -0.28 * mag;
+      if (k > 0 && dist * (1 - k) < 1) k = Math.max(0, 1 - 1 / dist);        // no atravesar lo que se mira
+      if (k < 0 && camera.position.distanceTo(controls.target) > 400) return; // tope al alejar
+      if (!k) return;
+      camera.position.lerp(P, k);
+      controls.target.lerp(P, k);
+      if (controls.target.y < 0) controls.target.y = 0;
+      controls.update();
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [camera, gl, scene, controls]);
+  return null;
+}
+
 function LabelScale() {
   const { camera, gl, controls } = useThree() as unknown as { camera: THREE.Camera; gl: THREE.WebGLRenderer; controls: { target: THREE.Vector3 } | null };
   const last = useRef(0);
@@ -539,8 +578,9 @@ export default function Viewer() {
       {!showSunPath && <Compass />}
       {/* rueda: zoom hacia el cursor (el centro de giro se mueve con él) · izquierdo: girar · derecho, rueda presionada o Shift: desplazar */}
       <OrbitControls makeDefault maxPolarAngle={Math.PI / 2 - 0.02} enableDamping dampingFactor={0.12}
-        zoomToCursor zoomSpeed={1.2} panSpeed={1.1} minDistance={1.5} maxDistance={400} screenSpacePanning={false}
+        enableZoom={false} panSpeed={1.1} minDistance={1} maxDistance={400} screenSpacePanning={false}
         mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN }} />
+      <WheelZoom />
       <LabelScale />
       <CamRig />
     </Canvas>
