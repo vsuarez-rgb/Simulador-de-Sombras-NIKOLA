@@ -94,7 +94,7 @@ main.nores>.res{display:none}
 .timebar input[type=range]{flex:1;min-width:120px}
 .timebar .hr{font-family:var(--tit);font-weight:600;color:var(--am);min-width:42px}
 .play{background:var(--am);color:var(--azul);border:0;border-radius:50%;width:26px;height:26px;cursor:pointer;font-size:11px;flex:none}
-.lab{font-family:var(--tit);font-size:10px;font-weight:600;color:#fff;background:rgba(8,37,55,.8);padding:1px 5px;border-radius:4px;white-space:nowrap;user-select:none}
+.lab{font-family:var(--tit);font-size:10px;font-weight:600;color:#fff;background:rgba(8,37,55,.8);padding:1px 5px;border-radius:4px;white-space:nowrap;user-select:none;transform:scale(var(--labscale,1));transform-origin:center}
 .lab.warnlab{color:var(--am);font-size:14px;padding:0 4px}
 .lab.hi{background:var(--am);color:var(--azul)}
 .lab.hora{background:rgba(250,183,4,.92);color:var(--azul);font-size:9px;padding:0 4px}
@@ -288,3 +288,4 @@ label.big select{font-size:13px;padding:7px 8px;font-family:var(--tit);font-weig
 @media (max-width:1000px){.view.split .v3d{left:0;top:60%}.view.split .planed{right:0;bottom:40%;border-right:0;border-bottom:2px solid var(--am)}.prev3d{left:10px;top:calc(60% + 10px)}}
 .cable{background:var(--azulb);border-radius:7px;padding:5px 8px;margin:4px 0}
 .cablehead{display:flex;align-items:center;font-size:11px;margin-bottom:4px}
+.camhelp{align-self:center;font-size:11px;color:#082537;background:rgba(255,255,255,.7);padding:3px 7px;border-radius:5px;cursor:help;white-space:nowrap}

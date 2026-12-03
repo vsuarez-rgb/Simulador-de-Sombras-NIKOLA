@@ -84,6 +84,8 @@ function ViewButtons() {
       <button onClick={() => camBus.fn('3d')}>Vista 3D</button>
       <button onClick={() => camBus.fn('top')}>Planta</button>
       <button onClick={() => camBus.fn('sun')}>Desde el sol</button>
+      <button onClick={() => camBus.fn('paneles')} title="Encuadra los campos de paneles">Ver paneles</button>
+      <span className="camhelp" title={'Rueda: acercar/alejar hacia donde apunta el mouse\nClic izquierdo + arrastrar: girar\nClic derecho, rueda presionada o Shift + arrastrar: desplazarse\nDoble clic sobre algo: girar alrededor de ese punto'}>ⓘ Controles</span>
       <button className={showLabels ? 'on' : ''} onClick={() => set({ showLabels: !showLabels })}>Etiquetas</button>
       <button className={showDims ? 'on' : ''} onClick={() => set({ showDims: !showDims })}>Cotas</button>
       <button className={showSunPath ? 'on' : ''} onClick={() => set({ showSunPath: !showSunPath })} title="Arcos del sol: día elegido, solsticios y equinoccio">Trayectoria solar</button>
