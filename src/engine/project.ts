@@ -1,4 +1,5 @@
 // Modelo del proyecto y conversión a geometría de cálculo.
+import { PANEL_DEFAULT, panelById, panelSpec } from './catalog';
 import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from './electrical';
 import { add, boxPrim, D2R, mul, sub, triPrim, type Layout, type Module, type Prim, type Table, type V3 } from './engine';
 
@@ -38,6 +39,10 @@ export interface ModuleSpec {
   pmax: number; voc: number; isc: number; vmp: number; imp: number; gammaP: number; noct: number;
   /** celdas enteras (60/72) o half-cut (108–144, cuenta medias celdas). Grilla: 6 × celdas/6. */
   tipo: TipoCelda; celdas: Celdas;
+  /** coeficiente de Voc (%/°C) y bifacialidad (0 = monofacial; por ahora solo se guarda) */
+  betaVoc: number; bifacial: number;
+  /** id del catálogo, 'custom' (datos a mano) o 'legacy' (proyecto antiguo sin tipo de celda) */
+  modelo: string;
 }
 export type ElecTool = 'string' | 'optimizador' | 'excluir';
 export interface StringCfg { id: string; nombre: string; mppt: number; mods: string[] }
@@ -60,9 +65,8 @@ export interface Project {
   fields: Field[]; obstacles: Obstacle[]; elec: ElecConfig; clima?: Weather | null;
 }
 
-export const DEFAULT_MODULE: ModuleSpec = {
-  largo: 2.278, ancho: 1.134, gap: 0.02, pmax: 550, voc: 49.6, isc: 14.0, vmp: 41.6, imp: 13.22, tipo: 'entera', celdas: 72, gammaP: -0.35, noct: 45,
-};
+/** Módulo por defecto: Jinko 585 (half-cut 144) del catálogo. */
+export const DEFAULT_MODULE: ModuleSpec = panelSpec(panelById(PANEL_DEFAULT)!, 0.02);
 export const DEFAULT_ELEC: ElecConfig = {
   mpptMin: 90, mpptMax: 560, nMppt: 2, optEff: 0.99, modo: 'auto', modsPorString: 10, strings: [], optimizados: [], excluidos: [],
 };
@@ -89,7 +93,8 @@ export function migrate(p: Project): Project {
 
 /** Módulo guardado: sin `tipo` (proyectos antiguos) se carga como celda entera; celdas inválidas se corrigen. */
 export function migrateModule(m: Partial<ModuleSpec> | undefined): ModuleSpec {
-  const out: ModuleSpec = { ...DEFAULT_MODULE, ...(m ?? {}), tipo: m ? (m.tipo ?? 'entera') : DEFAULT_MODULE.tipo };
+  if (!m) return DEFAULT_MODULE;
+  const out: ModuleSpec = { ...DEFAULT_MODULE, ...m, tipo: m.tipo ?? 'entera', modelo: m.modelo ?? (m.tipo ? 'custom' : 'legacy') };
   return { ...out, celdas: validCeldas(out.tipo, out.celdas) };
 }
 /** Celdas válidas para el tipo: si no calza, usa la equivalente (72 ↔ 144, 60 ↔ 120) o la más cercana. */
