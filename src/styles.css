@@ -36,6 +36,7 @@ label{display:flex;flex-direction:column;gap:2px;font-size:10px;color:var(--txt2
 label.mb{margin-bottom:6px}
 label.check{flex-direction:row;align-items:center;gap:6px;margin-bottom:8px;font-size:11px}
 label.check input{width:auto}
+label.seglbl{margin:8px 0 4px;cursor:help}
 .lblsm{font-size:10px;color:var(--txt2);margin:4px 0}
 .unit{color:var(--txt3)}
 input,select{background:var(--azul);color:#fff;border:1px solid var(--linea);border-radius:5px;padding:4px 6px;font:inherit;font-size:11px;width:100%}
@@ -147,6 +148,8 @@ th[title]{cursor:help}
 table.scen td{text-align:right}
 table.scen td:first-child{text-align:left}
 table.scen tr.act td{color:var(--am);font-weight:600}
+table.scen td.na{color:var(--txt2);font-style:italic;text-align:center}
+table.scen tr.rec td{color:#7fd39a;font-weight:600}
 .rec{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--azulb);border-radius:7px;padding:5px 8px;margin:4px 0;font-size:11px}
 .rec .btn{flex:none}
 

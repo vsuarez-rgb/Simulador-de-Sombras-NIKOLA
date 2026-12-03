@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { distanceToHouse, eaveHeight, TILT_RANGES, uid, validCeldas, type ElecTool, type ModuleSpec, type ObsType, type RoofType, type TiltRange, type VolTipo } from '../engine/project';
+import { distanceToHouse, eaveHeight, TILT_RANGES, optimizerOf, uid, umbralKwh, validCeldas, type ElecTool, type ModuleSpec, type ObsType, type RoofType, type TiltRange, type VolTipo } from '../engine/project';
 import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from '../engine/electrical';
-import { PANELES, panelById, panelSpec } from '../engine/catalog';
+import { OPTIMIZADORES, PANELES, panelById, panelSpec } from '../engine/catalog';
 import { parseWeather, weatherSummary } from '../engine/weather';
 import { analyzeDay, analyzeYear } from '../sim/analyze';
 import { daySummary, hhmm } from '../sim/sunpath';
@@ -438,6 +438,41 @@ function FichaModulo() {
   );
 }
 
+/** Optimizador: modelo, datos, compatibilidad con el panel y umbral de la recomendación. */
+function OptimizadorCfg() {
+  const e = useStore(s => s.project.elec), { setElec } = useStore.getState(), { rs } = useSim(), c = rs.compat;
+  const gen = e.optModelo === 'generico', o = optimizerOf(e), u = e.umbral, setU = (x: Partial<typeof u>) => setElec({ umbral: { ...u, ...x } });
+  return (
+    <>
+      <Row cols={2}>
+        <label>Modelo<select value={e.optModelo} onChange={x => setElec({ optModelo: x.target.value })}>
+          {OPTIMIZADORES.map(o => <option key={o.id} value={o.id}>{o.nombre}</option>)}</select></label>
+        <Num label="Eficiencia η" unit="%" value={+(e.optEff * 100).toFixed(1)} step={0.1} min={90} max={100} onChange={v => setElec({ optEff: v / 100 })} />
+      </Row>
+      {gen ? <Row cols={3}>
+        <Num label="P nominal" unit="W" value={e.optGen.pnom} step={10} min={50} onChange={pnom => setElec({ optGen: { ...e.optGen, pnom } })} />
+        <Num label="Isc máx." unit="A" value={e.optGen.iscMax} step={0.1} min={1} onChange={iscMax => setElec({ optGen: { ...e.optGen, iscMax } })} />
+        <Num label="Vin máx." unit="V" value={e.optGen.vinMax} step={1} min={10} onChange={vinMax => setElec({ optGen: { ...e.optGen, vinMax } })} />
+      </Row> : <p className="note">{o.pnom} W nominal (+{Math.round(o.tolP * 100)} %, tope {Math.round(o.pnom * (1 + o.tolP))} W) · Isc máx. {String(o.iscMax).replace('.', ',')} A · Vin máx. {o.vinMax} V.</p>}
+      {c.nivel === 'ok' && <p className="note">✓ Compatible con el panel elegido.</p>}
+      {c.nivel !== 'ok' && c.motivos.map(m => <div key={m} className="warn">⚠ {c.nivel === 'bloqueado' ? 'No se puede asignar: ' : 'Al límite: '}{m}</div>)}
+      {c.notas.map(n => <p key={n} className="note">{n}</p>)}
+      <label className="seglbl">Umbral de la recomendación</label>
+      <Seg value={u.modo} options={[['auto', 'Automático'], ['kwh', 'kWh/año'], ['economico', 'Económico']]} onChange={modo => setU({ modo })} />
+      {u.modo === 'auto' && <p className="note">Se recomienda un optimizador si recupera al menos el 3 % de la energía anual sin sombra de un módulo.</p>}
+      {u.modo === 'kwh' && <Row><Num label="Ganancia mínima" unit="kWh/año" value={u.kwh} step={1} min={0} onChange={kwh => setU({ kwh })} /></Row>}
+      {u.modo === 'economico' && <>
+        <Row cols={3}>
+          <Num label="Costo optim." unit="CLP" value={u.costo} step={1000} min={0} onChange={costo => setU({ costo })} />
+          <Num label="Tarifa" unit="CLP/kWh" value={u.tarifa} step={1} min={1} onChange={tarifa => setU({ tarifa })} />
+          <Num label="Años" value={u.anios} step={1} min={1} max={40} onChange={anios => setU({ anios: Math.round(anios) })} />
+        </Row>
+        <p className="note">Umbral = costo ÷ (tarifa × años) = {umbralKwh(u, 0).toFixed(1)} kWh/año por optimizador.</p>
+      </>}
+    </>
+  );
+}
+
 function Electrico() {
   const p = useStore(s => s.project), tool = useStore(s => s.tool), active = useStore(s => s.activeString);
   const { setElec, set } = useStore.getState(), { rs, lay } = useSim();
@@ -471,22 +506,21 @@ function Electrico() {
       </>}
       <H3>Clic en un módulo del 3D para…</H3>
       <Seg value={tool} options={TOOLS} onChange={t => set({ tool: t })} />
-      <p className="note">{tool === 'string' ? (e.modo === 'manual' ? 'Agregarlo o quitarlo del string activo (en el orden de conexión).' : 'Cambia a modo Manual para armar los strings a mano.') : tool === 'optimizador' ? 'Ponerle o quitarle un optimizador (marcado en amarillo).' : 'Sacarlo del sistema (queda en gris; sigue dando sombra).'}</p>
+      <p className="note">{tool === 'string' ? (e.modo === 'manual' ? 'Agregarlo o quitarlo del string activo (en el orden de conexión).' : 'Cambia a modo Manual para armar los strings a mano.') : tool === 'optimizador' ? (rs.compat.nivel === 'bloqueado' ? 'Este panel no admite el optimizador elegido (ver «Optimizador» abajo): solo se pueden quitar los ya asignados.' : 'Ponerle o quitarle un optimizador (marcado en amarillo).') : 'Sacarlo del sistema (queda en gris; sigue dando sombra).'}</p>
       <H3>Inversor</H3>
       <Row cols={3}>
         <Num label="MPPT mín." unit="V" value={e.mpptMin} step={5} min={0} onChange={mpptMin => setElec({ mpptMin })} />
         <Num label="MPPT máx." unit="V" value={e.mpptMax} step={5} min={10} onChange={mpptMax => setElec({ mpptMax })} />
         <Num label="N° MPPT" value={e.nMppt} step={1} min={1} max={12} onChange={v => setElec({ nMppt: Math.round(v) })} />
       </Row>
+      <label className="seglbl" title="Sí: el inversor encuentra el máximo absoluto de la curva P(V). No: parte desde el MPP del string sin sombra y sube hasta el máximo local más cercano (puede quedar atrapado con sombras parciales).">Búsqueda global del MPPT ⓘ</label>
+      <Seg value={e.mpptGlobal ? 'si' : 'no'} options={[['si', 'Sí'], ['no', 'No']]} onChange={v => setElec({ mpptGlobal: v === 'si' })} />
       <More label="Ficha técnica del módulo">
         <ModuloPicker />
         <FichaModulo />
       </More>
-      <More label="Optimizador">
-        <Row cols={3}>
-          <Num label="Efic. optim." unit="%" value={+(e.optEff * 100).toFixed(1)} step={0.1} min={90} max={100} onChange={v => setElec({ optEff: v / 100 })} />
-        </Row>
-      </More>
+      <H3>Optimizador</H3>
+      <OptimizadorCfg />
       <p className="note tip"><span className="tipl">Consejo</span>Después de cambiar strings u optimizadores, vuelve a simular (botón abajo) para comparar la energía recuperada.</p>
     </>
   );

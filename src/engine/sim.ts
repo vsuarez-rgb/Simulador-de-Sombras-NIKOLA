@@ -15,7 +15,7 @@ export interface ElecResult {
 export interface DayResult { kind: 'dia'; mods: ModSummary[]; prof: DayProfile[]; elec: ElecResult | null }
 export interface YearResult { kind: 'anio'; mods: ModSummary[]; months: MonthStat[]; fuente: string; elec: ElecResult | null }
 
-interface Step { sv: V3; el: number; irr: Irr; doy: number; ta: number; w: number; month: number; h: number }
+export interface Step { sv: V3; el: number; irr: Irr; doy: number; ta: number; w: number; month: number; h: number }
 
 function newElec(lay: Layout, es: ElecSetup | null): ElecResult | null {
   if (!es) return null;
@@ -27,7 +27,7 @@ function newElec(lay: Layout, es: ElecSetup | null): ElecResult | null {
 }
 
 /** Recorre los pasos de tiempo, acumula sombra por módulo y energía por escenario eléctrico. */
-function run(lay: Layout, fdiff: number[], sp: SimParams, steps: Step[], es: ElecSetup | null, marginal: boolean, onProgress?: (f: number) => void) {
+export function run(lay: Layout, fdiff: number[], sp: SimParams, steps: Step[], es: ElecSetup | null, marginal: boolean, onProgress?: (f: number) => void) {
   const acc = newAcc(lay), months: { acc: ReturnType<typeof newAcc>; ref: number; act: number; kwh: number }[] = [];
   for (let m = 0; m < 12; m++) months.push({ acc: newAcc(lay), ref: 0, act: 0, kwh: 0 });
   const E = newElec(lay, es), prof: DayProfile[] = [];
@@ -76,18 +76,16 @@ export function simulateDay(lay: Layout, fdiff: number[], sp: SimParams, es: Ele
   return { kind: 'dia', mods: r.mods, prof: r.prof, elec: r.elec };
 }
 
-/** Año con cielo despejado: 3 días representativos por mes, paso 15 min. */
-export function simulateYearClear(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup | null, y: number, onProgress?: (f: number) => void): YearResult {
+/** Pasos del año reducido con cielo despejado: 3 días representativos por mes, paso 15 min (pesos en horas del año). */
+export function reducedYearSteps(sp: SimParams, y: number): Step[] {
   const dim = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31], steps: Step[] = [];
   for (let mo = 1; mo <= 12; mo++) for (const dd of [5, 15, 25]) for (let h = 0; h < 24; h += 0.25) {
     const s = clearStep(sp, y, mo, dd, h + 0.125, (0.25 * dim[mo - 1]) / 3); if (s) steps.push(s);
   }
-  const r = run(lay, fdiff, sp, steps, es, true, onProgress);
-  return { kind: 'anio', mods: r.mods, months: r.months, fuente: 'Cielo despejado', elec: r.elec };
+  return steps;
 }
-
-/** Año con clima horario real (TMY de Explorador Solar, PVGIS, EPW...). 8760 horas. */
-export function simulateYearWeather(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup | null, w: Weather, onProgress?: (f: number) => void): YearResult {
+/** Año con clima horario: pasos con sol sobre el horizonte. */
+export function weatherSteps(sp: SimParams, w: Weather): Step[] {
   const steps: Step[] = [];
   for (let i = 0; i < w.ghi.length; i++) {
     if (w.ghi[i] <= 0) continue;
@@ -95,7 +93,18 @@ export function simulateYearWeather(lay: Layout, fdiff: number[], sp: SimParams,
     if (pos.el <= 0.5) continue;
     steps.push({ sv: sunVector(pos.el, pos.az), el: pos.el, irr: { ghi: w.ghi[i], dni: w.dni[i], dhi: w.dhi[i] }, doy: dayOfYear(2023, w.m[i], w.d[i]), ta: w.ta[i], w: 1, month: w.m[i], h: w.h[i] });
   }
-  const r = run(lay, fdiff, sp, steps, es, true, onProgress);
+  return steps;
+}
+
+/** Año con cielo despejado: 3 días representativos por mes, paso 15 min. */
+export function simulateYearClear(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup | null, y: number, onProgress?: (f: number) => void): YearResult {
+  const r = run(lay, fdiff, sp, reducedYearSteps(sp, y), es, true, onProgress);
+  return { kind: 'anio', mods: r.mods, months: r.months, fuente: 'Cielo despejado', elec: r.elec };
+}
+
+/** Año con clima horario real (TMY de Explorador Solar, PVGIS, EPW...). 8760 horas. */
+export function simulateYearWeather(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup | null, w: Weather, onProgress?: (f: number) => void): YearResult {
+  const r = run(lay, fdiff, sp, weatherSteps(sp, w), es, true, onProgress);
   return { kind: 'anio', mods: r.mods, months: r.months, fuente: `${w.fuente} · ${w.nombre}`, elec: r.elec };
 }
 

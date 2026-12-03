@@ -1,12 +1,14 @@
 /// <reference lib="webworker" />
 import type { Layout } from './engine';
 import type { ElecSetup } from './electrical';
-import type { Weather } from './project';
+import type { Umbral, Weather } from './project';
+import { recommend } from './recommend';
 import { simulateDay, simulateYearClear, simulateYearWeather, type SimParams } from './sim';
 
 type Msg =
   | { job: 'dia'; lay: Layout; fdiff: number[]; sp: SimParams; es: ElecSetup | null; y: number; m: number; d: number }
-  | { job: 'anio'; lay: Layout; fdiff: number[]; sp: SimParams; es: ElecSetup | null; y: number; clima: Weather | null };
+  | { job: 'anio'; lay: Layout; fdiff: number[]; sp: SimParams; es: ElecSetup | null; y: number; clima: Weather | null }
+  | { job: 'recomendar'; lay: Layout; fdiff: number[]; sp: SimParams; es: ElecSetup; y: number; clima: Weather | null; umbral: Umbral };
 
 self.onmessage = (e: MessageEvent<Msg>) => {
   const q = e.data;
@@ -14,6 +16,7 @@ self.onmessage = (e: MessageEvent<Msg>) => {
   try {
     const result = q.job === 'dia'
       ? simulateDay(q.lay, q.fdiff, q.sp, q.es, q.y, q.m, q.d)
+      : q.job === 'recomendar' ? recommend(q.lay, q.fdiff, q.sp, q.es, q.y, q.umbral, q.clima, progress)
       : q.clima ? simulateYearWeather(q.lay, q.fdiff, q.sp, q.es, q.clima, progress) : simulateYearClear(q.lay, q.fdiff, q.sp, q.es, q.y, progress);
     self.postMessage({ type: 'done', result });
   } catch (err) {

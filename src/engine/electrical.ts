@@ -270,13 +270,13 @@ type Mpp = { p: number; i: number };
  * Calcula todos los escenarios eléctricos de un instante (potencias en W).
  * `optSet` reemplaza a es.optimized (lo usa la búsqueda de la recomendación).
  */
-export function electricalStep(lay: Layout, res: ModStep[], es: ElecSetup, withMarginal: boolean, optSet?: Set<number>): StepElec {
+export function electricalStep(lay: Layout, res: ModStep[], es: ElecSetup, withMarginal: boolean | 'opt', optSet?: Set<number>): StepElec {
   const c = es.cell, N = lay.modules.length, opt = optSet ?? new Set(es.optimized), eta = es.optEff, optPmax = es.optPmax ?? Infinity;
   const modMppEach = new Float64Array(N), modRef = new Float64Array(N), removeGain = new Float64Array(N), optGain = new Float64Array(N), unshadeGain = new Float64Array(N);
   const refMpp: { p: number; i: number; v: number }[] = res.map(r => uniformMpp(r.Gref, c));
   for (let i = 0; i < N; i++) modRef[i] = refMpp[i].p;
   const out: StepElec = { ref: 0, modMpp: 0, actual: 0, noOpt: 0, allOpt: 0, strings: [], modMppEach, modRef, removeGain, optGain, unshadeGain };
-  const byMppt = new Map<number, { cur: Curve; noopt: Curve; s: number }[]>();
+  const byMppt = new Map<number, { cur: Curve; noopt: Curve; all: Curve; s: number }[]>();
   const sInfo: { grid: number[]; Vm: Float64Array[]; mpp: Mpp[]; mods: number[]; vref: number }[] = [];
   // optimizador tipo buck: entrega su MPP (limitado a optPmax) × η si la corriente del string ≥ su Impp
   const optV = (I: number, m: Mpp, v: number) => (I >= m.i && I > 0 ? (Math.min(m.p, optPmax) * eta) / I : v * eta);
@@ -298,7 +298,8 @@ export function electricalStep(lay: Layout, res: ModStep[], es: ElecSetup, withM
     st.mods.forEach((mi, j) => { modMppEach[mi] = mpp[j].p; });
     const curV = grid.map((I, k) => st.mods.reduce((s, mi, j) => s + (opt.has(mi) ? optV(I, mpp[j], Vm[j][k]) : Vm[j][k]), 0));
     const nooV = grid.map((_, k) => Vm.reduce((s, v) => s + v[k], 0));
-    const entry = { cur: { I: grid, V: curV }, noopt: { I: grid, V: nooV }, s: si };
+    const allV = withMarginal === 'opt' ? nooV : grid.map((I, k) => Vm.reduce((s, v, j) => s + optV(I, mpp[j], v[k]), 0));
+    const entry = { cur: { I: grid, V: curV }, noopt: { I: grid, V: nooV }, all: { I: grid, V: allV }, s: si };
     if (!byMppt.has(st.mppt)) byMppt.set(st.mppt, []);
     byMppt.get(st.mppt)!.push(entry);
     sInfo.push({ grid, Vm, mpp, mods: st.mods, vref: st.mods.reduce((s, mi) => s + refMpp[mi].v, 0) });
@@ -310,6 +311,7 @@ export function electricalStep(lay: Layout, res: ModStep[], es: ElecSetup, withM
     const a = mpptPower(list.map(e => e.cur), o);
     const b = mpptPower(list.map(e => e.noopt), o);
     out.actual += a.p; out.noOpt += b.p;
+    if (withMarginal !== 'opt') out.allOpt += mpptPower(list.map(e => e.all), o).p;
     list.forEach((e, j) => { out.strings[e.s].actual = a.parts[j] ?? 0; out.strings[e.s].v = a.v; });
     if (!withMarginal) continue;
     // análisis marginal por módulo: sacarlo, ponerle optimizador o quitarle la sombra (con los demás strings del MPPT en paralelo)
@@ -320,8 +322,9 @@ export function electricalStep(lay: Layout, res: ModStep[], es: ElecSetup, withM
       mods.forEach((mi, j) => {
         const own = (k: number) => (opt.has(mi) ? optV(grid[k], mpp[j], Vm[j][k]) : Vm[j][k]);
         const Vrm = grid.map((_, k) => e.cur.V[k] - own(k));
-        removeGain[mi] += gain(q, Vrm);
         if (!opt.has(mi)) optGain[mi] += gain(q, grid.map((I, k) => Vrm[k] + optV(I, mpp[j], Vm[j][k])));
+        if (withMarginal === 'opt') return;
+        removeGain[mi] += gain(q, Vrm);
         if (mpp[j].p < modRef[mi] * (1 - 1e-4)) {
           const G = res[mi].Gref, rm = refMpp[mi];
           unshadeGain[mi] += gain(q, grid.map((I, k) => { const vu = uniformV(I, G, c); return Vrm[k] + (opt.has(mi) ? optV(I, rm, vu) : vu); }));
@@ -330,7 +333,6 @@ export function electricalStep(lay: Layout, res: ModStep[], es: ElecSetup, withM
     });
   }
   for (const st of out.strings) { out.ref += st.ref; out.modMpp += st.modMpp; }
-  out.allOpt = out.modMpp * eta;
   return out;
 }
 

@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { clearSky, computeStep, dayOfYear, diffuseShading, sunPosition, sunVector, type Layout, type ModStep } from '../engine/engine';
-import { buildLayout, resolveStrings, type FieldInfo, type Project, type ResolvedStrings } from '../engine/project';
+import { buildLayout, optimizerOf, resolveStrings, type FieldInfo, type Project, type ResolvedStrings } from '../engine/project';
 import { fitCell, type ElecSetup } from '../engine/electrical';
 import { useStore } from '../store';
 
@@ -41,9 +41,10 @@ export function useSimState(): SimCtx {
 }
 
 export function elecSetup(p: Project, lay: Layout): { rs: ResolvedStrings; es: ElecSetup } {
-  const rs = resolveStrings(p, lay), e = p.elec;
+  const rs = resolveStrings(p, lay), e = p.elec, o = optimizerOf(e);
   return {
     rs,
-    es: { cell: fitCell(p.modulo), strings: rs.strings, optimized: rs.optimized, mpptMin: e.mpptMin, mpptMax: e.mpptMax, optEff: e.optEff, gammaP: p.modulo.gammaP, noct: p.modulo.noct },
+    es: { cell: fitCell(p.modulo), strings: rs.strings, optimized: rs.optimized, mpptMin: e.mpptMin, mpptMax: e.mpptMax, optEff: e.optEff, gammaP: p.modulo.gammaP, noct: p.modulo.noct,
+      mpptGlobal: e.mpptGlobal, optPmax: o.pnom * (1 + o.tolP) },
   };
 }
