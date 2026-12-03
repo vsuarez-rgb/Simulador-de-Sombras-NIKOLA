@@ -3,7 +3,7 @@ import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import type { Box, Module, Prim, Table } from '../engine/engine';
-import { distanceToHouse, obstaclePrims, surfaceHeight, volumePrims, type Volume } from '../engine/project';
+import { cablePoints, distanceToHouse, obstaclePrims, surfaceHeight, volumePrims, wallTop, type Volume } from '../engine/project';
 import { DESIGN_STEPS, useStore, type Sel, type Tab } from '../store';
 
 /**
@@ -17,8 +17,8 @@ function pick(sel: Sel, tab: Tab, extra: { selModule?: number } = {}) {
 }
 
 // ---------- arrastre (campos en Paneles, objetos en Sombras) ----------
-type DragTarget = { kind: 'field'; id: string } | { kind: 'obs'; id: string };
-const TAB_OF = { field: 'paneles', obs: 'objetos' } as const;
+type DragTarget = { kind: 'field'; id: string } | { kind: 'obs'; id: string } | { kind: 'vol'; id: string };
+const TAB_OF = { field: 'paneles', obs: 'objetos', vol: 'casa' } as const;
 const snap5 = (v: number) => Math.round(v * 20) / 20; // 0,05 m
 
 /**
@@ -32,7 +32,8 @@ function useDrag() {
   const start = useCallback((t: DragTarget) => (e: ThreeEvent<PointerEvent>) => {
     const st = useStore.getState();
     if (st.tab !== TAB_OF[t.kind] || (e.pointerType === 'mouse' && e.button !== 0)) return;
-    const o = t.kind === 'field' ? st.project.fields.find(x => x.id === t.id) : st.project.obstacles.find(x => x.id === t.id);
+    if (t.kind === 'field' && st.panelTool === 'modulos') return;
+    const o = t.kind === 'field' ? st.project.fields.find(x => x.id === t.id) : t.kind === 'vol' ? st.project.volumes.find(x => x.id === t.id) : st.project.obstacles.find(x => x.id === t.id);
     if (!o) return;
     e.stopPropagation();
     const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -e.point.y);
@@ -50,7 +51,9 @@ function useDrag() {
     const apply = () => {
       raf = 0; if (!pending) return;
       const s2 = useStore.getState();
-      if (t.kind === 'field') s2.setField(t.id, { x: pending[0], y: pending[1] }); else s2.setObs(t.id, { x: pending[0], y: pending[1] });
+      if (t.kind === 'field') s2.setField(t.id, { x: pending[0], y: pending[1] });
+      else if (t.kind === 'vol') { const v = s2.project.volumes.find(x => x.id === t.id); if (v) s2.moveVol(t.id, pending[0] - v.x, pending[1] - v.y); }
+      else s2.setObs(t.id, { x: pending[0], y: pending[1] });
       pending = null;
     };
     const move = (ev: PointerEvent) => {
@@ -70,12 +73,16 @@ function useDrag() {
       if (controls) controls.enabled = true;
       gl.domElement.style.cursor = '';
       if (dragging && t.kind === 'field') useStore.getState().dropField(t.id);
+      if (dragging && t.kind === 'vol') useStore.getState().dropVol(t.id);
     };
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
   }, [camera, gl, controls]);
   // cursor "mano" sobre lo que se puede arrastrar en el paso actual
   const hover = useCallback((kind: DragTarget['kind']) => ({
-    onPointerOver: (e: ThreeEvent<PointerEvent>) => { if (useStore.getState().tab === TAB_OF[kind]) { e.stopPropagation(); gl.domElement.style.cursor = 'grab'; } },
+    onPointerOver: (e: ThreeEvent<PointerEvent>) => {
+      const st = useStore.getState();
+      if (st.tab === TAB_OF[kind] && !(kind === 'field' && st.panelTool === 'modulos')) { e.stopPropagation(); gl.domElement.style.cursor = 'grab'; }
+    },
     onPointerOut: () => { if (gl.domElement.style.cursor === 'grab') gl.domElement.style.cursor = ''; },
   }), [gl]);
   return { start, hover };
@@ -136,7 +143,7 @@ function PrimMesh({ p, selected, onClick, ev }: { p: Prim; selected?: boolean; o
   return null;
 }
 
-function TriMesh({ tris, material, onClick }: { tris: Prim[]; material: THREE.Material; onClick?: ClickFn }) {
+function TriMesh({ tris, material, onClick, ev }: { tris: Prim[]; material: THREE.Material; onClick?: ClickFn; ev?: MeshEv }) {
   const geo = useMemo(() => {
     const pos: number[] = [];
     for (const t of tris) if (t.type === 'tri') {
@@ -146,27 +153,32 @@ function TriMesh({ tris, material, onClick }: { tris: Prim[]; material: THREE.Ma
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); return g;
   }, [tris]);
   useEffect(() => () => geo.dispose(), [geo]);
-  return <mesh geometry={geo} material={material} castShadow receiveShadow onClick={onClick} />;
+  return <mesh geometry={geo} material={material} castShadow receiveShadow onClick={onClick} {...ev} />;
 }
 
 // ---------- volúmenes (casa, ampliaciones, quincho…) ----------
 function VolumeMesh({ v, others }: { v: Volume; others: Volume[] }) {
-  const selected = useStore(s => s.tab === 'casa' && s.sel?.kind === 'vol' && s.sel.id === v.id);
+  const selected = useStore(s => s.tab === 'casa' && s.sel?.kind === 'vol' && s.sel.id === v.id), drag = useDrag();
+  const ev = { onPointerDown: drag.start({ kind: 'vol', id: v.id }), ...drag.hover('vol') };
   const prims = useMemo(() => volumePrims(v, others), [v, others]);
   const click = (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); pick({ kind: 'vol', id: v.id }, 'casa'); };
   const roofMat = useMemo(() => {
     const m = MAT.techo.clone(); if (selected) { m.emissive = SEL_EMISSIVE; m.emissiveIntensity = 0.2; } return m;
   }, [selected]);
   const wallTris = prims.filter(p => p.type === 'tri' && p.kind === 'muros'), roofTris = prims.filter(p => p.type === 'tri' && p.kind === 'techo');
+  const slabTris = prims.filter(p => p.type === 'tri' && p.kind === 'losa');
+  const slabMat = useMemo(() => { const m = MAT.techoPlano.clone(); m.side = THREE.DoubleSide; if (selected) { m.emissive = SEL_EMISSIVE; m.emissiveIntensity = 0.2; } return m; }, [selected]);
+  const wallMat = useMemo(() => { if (!selected) return MAT.muros; const m = MAT.muros.clone(); m.side = THREE.DoubleSide; m.emissive = SEL_EMISSIVE; m.emissiveIntensity = 0.12; return m; }, [selected]);
   return (
     <group>
-      {prims.filter(p => p.type === 'box').map((p, i) => <PrimMesh key={i} p={p} selected={selected} onClick={click} />)}
-      {roofTris.length > 0 && <TriMesh tris={roofTris} material={roofMat} onClick={click} />}
-      {wallTris.length > 0 && <TriMesh tris={wallTris} material={MAT.muros} onClick={click} />}
+      {prims.filter(p => p.type === 'box').map((p, i) => <PrimMesh key={i} p={p} selected={selected} onClick={click} ev={ev} />)}
+      {roofTris.length > 0 && <TriMesh tris={roofTris} material={roofMat} onClick={click} ev={ev} />}
+      {wallTris.length > 0 && <TriMesh tris={wallTris} material={v.poly ? wallMat : MAT.muros} onClick={click} ev={ev} />}
+      {slabTris.length > 0 && <TriMesh tris={slabTris} material={slabMat} onClick={click} ev={ev} />}
       {/* losa del techo plano: se gira igual que la caja de muros (−rot en Y) */}
-      {v.techo === 'plano' && prims.filter((p): p is Box => p.type === 'box' && p.kind === 'muros').map((b, i) => (
-        <group key={i} position={[b.c[0], b.h[1] * 2 + 0.01, b.c[2]]} rotation={[0, -b.rot * Math.PI / 180, 0]}>
-          <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow material={selected ? roofMat : MAT.techoPlano} onClick={click}><planeGeometry args={[b.h[0] * 2, b.h[2] * 2]} /></mesh>
+      {v.techo === 'plano' && !v.poly && prims.filter((p): p is Box => p.type === 'box' && p.kind === 'muros').map((b, i) => (
+        <group key={i} position={[b.c[0], b.c[1] + b.h[1] + 0.01, b.c[2]]} rotation={[0, -b.rot * Math.PI / 180, 0]}>
+          <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow material={selected ? roofMat : MAT.techoPlano} onClick={click} {...ev}><planeGeometry args={[b.h[0] * 2, b.h[2] * 2]} /></mesh>
         </group>
       ))}
     </group>
@@ -179,7 +191,7 @@ function Volumes() {
       {vs.map(v => <VolumeMesh key={v.id} v={v} others={vs.filter(o => o.id !== v.id)} />)}
       {/* nombres de los volúmenes en el paso de diseño, si hay más de uno */}
       {showLabels && tab === 'casa' && vs.length > 1 && vs.map(v => (
-        <Html key={v.id} position={[v.x, v.pisos * v.altoPiso + 2.2, -v.y]} center style={{ pointerEvents: 'none' }} zIndexRange={[8, 0]}>
+        <Html key={v.id} position={[v.x, wallTop(v) + (v.techo === 'plano' || v.poly ? 0.8 : 2.2), -v.y]} center style={{ pointerEvents: 'none' }} zIndexRange={[8, 0]}>
           <div className="lab vol">{v.nombre}</div>
         </Html>
       ))}
@@ -228,6 +240,8 @@ function ModuleMesh({ m, t, idx }: { m: Module; t: Table; idx: number }) {
       <mesh geometry={geo} castShadow onClick={e => {
         e.stopPropagation();
         if (elecView) { clickElec(m.key); set({ selModule: idx }); return; }
+        const st = useStore.getState();
+        if (st.tab === 'paneles' && st.panelTool === 'modulos' && fieldId) { st.toggleModulo(fieldId, m.key); st.set({ sel: { kind: 'field', id: fieldId } }); return; }
         pick({ kind: 'field', id: fieldId }, 'paneles', { selModule: idx });
       }} {...(fieldId && !elecView ? { onPointerDown: drag.start({ kind: 'field', id: fieldId }), ...drag.hover('field') } : {})}>
         {flat
@@ -281,6 +295,53 @@ function Fields() {
         );
       })}
       {lay.modules.map((m, i) => <ModuleMesh key={`${m.field}-${m.id}-${m.table}`} m={m} t={lay.tables[m.table]} idx={i} />)}
+      <EmptySlots />
+    </group>
+  );
+}
+
+/** Lugares de módulos quitados a mano: en Paneles se ven como un contorno y un clic los vuelve a poner. */
+function EmptySlots() {
+  const { fieldInfo } = useSim();
+  const tab = useStore(s => s.tab), tool = useStore(s => s.panelTool), fields = useStore(s => s.project.fields);
+  const geos = useMemo(() => fieldInfo.flatMap(fi => fi.vacios.map(v => {
+    const [a, b, c, d] = v.corners, pos = [a, b, c, a, c, d].flatMap(p => [p[0], p[1] + 0.01, p[2]]);
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const line = [a, b, c, d, a].map(p => new THREE.Vector3(p[0], p[1] + 0.015, p[2]));
+    return { key: v.key, fieldId: fi.id, g, line };
+  })), [fieldInfo]);
+  useEffect(() => () => geos.forEach(x => x.g.dispose()), [geos]);
+  if (tab !== 'paneles') return null;
+  return (
+    <group>
+      {geos.map(x => fields.some(f => f.id === x.fieldId) && (
+        <group key={x.key}>
+          <mesh geometry={x.g} onClick={e => { if (tool !== 'modulos') return; e.stopPropagation(); useStore.getState().toggleModulo(x.fieldId, x.key); }}>
+            <meshBasicMaterial color="#FAB704" transparent opacity={tool === 'modulos' ? 0.22 : 0.08} side={THREE.DoubleSide} depthWrite={false} />
+          </mesh>
+          <Line points={x.line} color="#FAB704" lineWidth={1.5} dashed dashSize={0.15} gapSize={0.1} />
+        </group>
+      ))}
+    </group>
+  );
+}
+
+// ---------- cables entre postes ----------
+function Cables() {
+  const project = useStore(s => s.project), sel = useStore(s => s.sel);
+  const curves = useMemo(() => project.cables.map(c => {
+    const pts = cablePoints(project, c, 24); if (!pts) return null;
+    return { c, curve: new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3(p[0], p[1], p[2]))) };
+  }).filter((x): x is NonNullable<typeof x> => !!x), [project]);
+  return (
+    <group>
+      {curves.map(({ c, curve }) => {
+        const on = sel?.kind === 'obs' && (sel.id === c.a || sel.id === c.b);
+        return <mesh key={c.id} castShadow onClick={e => { e.stopPropagation(); pick({ kind: 'obs', id: c.a }, 'objetos'); }}>
+          <tubeGeometry args={[curve, 48, Math.max(0.02, c.diam / 2), 6, false]} />
+          <meshStandardMaterial color={on ? '#FAB704' : '#2b2f33'} roughness={0.7} />
+        </mesh>;
+      })}
     </group>
   );
 }
@@ -431,6 +492,7 @@ export default function Viewer() {
       <Volumes />
       <Fields />
       <Obstacles />
+      <Cables />
       <OrbitControls makeDefault maxPolarAngle={Math.PI / 2 - 0.02} enableDamping />
       <CamRig />
     </Canvas>

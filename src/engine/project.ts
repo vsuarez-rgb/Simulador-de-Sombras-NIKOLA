@@ -11,10 +11,18 @@ export interface Block {
   ancho: number; fondo: number;  // ancho a lo largo del frente, fondo perpendicular
   pisos: number; altoPiso: number;
   techo: RoofType; pendiente: number; alero: number; parapeto: number;
+  /** cota de la base (m): 0 en el suelo; si el volumen está apilado, la altura de los muros del de abajo */
+  z0?: number;
+  /** figura: planta poligonal (coordenadas locales, m) extruida a la altura de los muros, con techo plano */
+  poly?: [number, number][];
 }
-export type VolTipo = 'casa' | 'ampliacion' | 'quincho' | 'garage';
+export type VolTipo = 'casa' | 'ampliacion' | 'quincho' | 'garage' | 'bloque' | 'figura';
 /** Un volumen del diseño: la casa se arma con uno o varios (dos pisos + un piso, quincho separado, etc.). */
-export interface Volume extends Block { id: string; nombre: string; tipo: VolTipo }
+export interface Volume extends Block {
+  id: string; nombre: string; tipo: VolTipo;
+  /** volumen sobre el que está apilado (su cota z0 se calcula sola) */
+  sobre?: string;
+}
 /** Formato anterior (una sola casa, con alas opcionales); solo se usa para migrar proyectos guardados. */
 export interface House extends Block {
   enabled: boolean;
@@ -28,6 +36,8 @@ export interface Field {
   x: number; y: number;          // centro del campo en planta
   montaje: Mount; rango: TiltRange; tilt: number; azim: number;
   filas: number; mods: number; enAlto: number; orient: 'V' | 'H';
+  /** módulos quitados a mano (claves de módulo): su lugar queda vacío */
+  quitados?: string[];
   pitch: number; altura: number; // pitch (planta) entre filas para bases inclinadas; altura del borde inferior sobre la superficie
   /** Volumen sobre cuyo techo va montado el campo (si no, va en el suelo o donde caiga). */
   vol?: string;
@@ -70,7 +80,11 @@ export interface Project {
   /** @deprecated formato anterior, se convierte a `volumes` al cargar. */
   house?: House;
   fields: Field[]; obstacles: Obstacle[]; elec: ElecConfig; clima?: Weather | null;
+  /** cables entre postes */
+  cables: Cable[];
 }
+/** Cable colgado entre las puntas de dos postes, con comba (flecha) en metros. */
+export interface Cable { id: string; a: string; b: string; flecha: number; diam: number }
 
 /** Módulo por defecto: Jinko 585 (half-cut 144) del catálogo. */
 export const DEFAULT_MODULE: ModuleSpec = panelSpec(panelById(PANEL_DEFAULT)!, 0.02);
@@ -102,7 +116,11 @@ export const VOL_TEMPLATES: Record<VolTipo, Omit<Volume, 'id' | 'x' | 'y' | 'rot
   ampliacion: { nombre: 'Ampliación', tipo: 'ampliacion', ancho: 5, fondo: 5, pisos: 1, altoPiso: 2.5, techo: 'una_agua', pendiente: 12, alero: 0.3, parapeto: 0.5 },
   quincho: { nombre: 'Quincho', tipo: 'quincho', ancho: 5, fondo: 4, pisos: 1, altoPiso: 2.6, techo: 'dos_aguas', pendiente: 20, alero: 0.4, parapeto: 0.5 },
   garage: { nombre: 'Garage / bodega', tipo: 'garage', ancho: 6, fondo: 3.5, pisos: 1, altoPiso: 2.6, techo: 'plano', pendiente: 5, alero: 0, parapeto: 0.3 },
+  bloque: { nombre: 'Bloque', tipo: 'bloque', ancho: 2, fondo: 2, pisos: 1, altoPiso: 2, techo: 'plano', pendiente: 5, alero: 0, parapeto: 0 },
+  figura: { nombre: 'Figura', tipo: 'figura', ancho: 4, fondo: 4, pisos: 1, altoPiso: 2.5, techo: 'plano', pendiente: 5, alero: 0, parapeto: 0 },
 };
+/** Tipos cuyo techo es siempre plano y cuya altura se edita como un solo valor. */
+export const isSimple = (t: VolTipo) => t === 'bloque' || t === 'figura';
 
 /** Completa proyectos guardados con versiones anteriores (la casa única con alas pasa a volúmenes). */
 export function migrate(p: Project): Project {
@@ -112,7 +130,7 @@ export function migrate(p: Project): Project {
     volumes = h ? legacyBlocks(h).map((b, i) => ({ ...b, id: uid(), nombre: i === 0 ? 'Casa' : `Ala ${i}`, tipo: (i === 0 ? 'casa' : 'ampliacion') as VolTipo })) : [];
   }
   const { house: _old, ...rest } = p; // eslint-disable-line @typescript-eslint/no-unused-vars
-  return { ...rest, volumes, modulo: migrateModule(p.modulo), elec: { ...DEFAULT_ELEC, ...(p.elec ?? {}), umbral: { ...DEFAULT_ELEC.umbral, ...(p.elec?.umbral ?? {}) }, optGen: { ...DEFAULT_ELEC.optGen, ...(p.elec?.optGen ?? {}) } }, clima: p.clima ?? null };
+  return { ...rest, volumes: restack(volumes), cables: p.cables ?? [], modulo: migrateModule(p.modulo), elec: { ...DEFAULT_ELEC, ...(p.elec ?? {}), umbral: { ...DEFAULT_ELEC.umbral, ...(p.elec?.umbral ?? {}) }, optGen: { ...DEFAULT_ELEC.optGen, ...(p.elec?.optGen ?? {}) } }, clima: p.clima ?? null };
 }
 
 /** Módulo guardado: sin `tipo` (proyectos antiguos) se carga como celda entera; celdas inválidas se corrigen. */
@@ -137,7 +155,7 @@ export function defaultProject(): Project {
     site: { nombre: 'Santiago', lat: -33.45, lon: -70.66, tz: -3, albedo: 0.2 },
     modulo: DEFAULT_MODULE,
     elec: DEFAULT_ELEC, clima: null,
-    volumes: [], fields: [], obstacles: [],
+    volumes: [], fields: [], obstacles: [], cables: [],
   };
 }
 
@@ -160,6 +178,69 @@ export function exampleProject(): Project {
 
 // ---------- Volúmenes (casa, ampliaciones, quincho…) ----------
 export const eaveHeight = (h: Block) => h.pisos * h.altoPiso;
+/** Cota de la base y de lo alto de los muros (absolutas). */
+export const baseOf = (h: Block) => h.z0 ?? 0;
+export const wallTop = (h: Block) => baseOf(h) + eaveHeight(h);
+
+/** Recalcula la cota z0 de cada volumen según la cadena «sobre» (ignora ciclos y apoyos que ya no existen). */
+export function restack(vs: Volume[]): Volume[] {
+  const byId = new Map(vs.map(v => [v.id, v])), memo = new Map<string, number>();
+  const z = (v: Volume, seen: Set<string>): number => {
+    if (memo.has(v.id)) return memo.get(v.id)!;
+    const sup = v.sobre ? byId.get(v.sobre) : undefined;
+    const r = sup && !seen.has(sup.id) ? z(sup, new Set([...seen, v.id])) + eaveHeight(sup) : 0;
+    memo.set(v.id, r); return r;
+  };
+  let changed = false;
+  const out = vs.map(v => { const z0 = Math.round(z(v, new Set([v.id])) * 1000) / 1000, sobre = v.sobre && byId.has(v.sobre) ? v.sobre : undefined; if (z0 !== (v.z0 ?? 0) || sobre !== v.sobre) changed = true; return z0 !== (v.z0 ?? 0) || sobre !== v.sobre ? { ...v, z0, sobre } : v; });
+  return changed ? out : vs;
+}
+/** Volúmenes apilados (directa o indirectamente) sobre v. */
+export function stackedOn(vs: Volume[], id: string): Set<string> {
+  const out = new Set<string>(); let grew = true;
+  while (grew) { grew = false; for (const v of vs) if (v.sobre && (v.sobre === id || out.has(v.sobre)) && !out.has(v.id)) { out.add(v.id); grew = true; } }
+  return out;
+}
+/** Apoyo para un volumen según dónde quedó su centro: el volumen más alto que lo contiene (sin contar los que van sobre él). */
+export function supportFor(vs: Volume[], v: Volume): string | undefined {
+  const above = stackedOn(vs, v.id);
+  let best: Volume | undefined;
+  for (const o of vs) if (o.id !== v.id && !above.has(o.id) && insideBlock(o, v.x, v.y) && (!best || wallTop(o) > wallTop(best))) best = o;
+  return best?.id;
+}
+/** Planta local de una figura: polígono en sentido antihorario. */
+function polyOf(h: Block): [number, number][] | null {
+  if (!h.poly || h.poly.length < 3) return null;
+  let a = 0; for (let i = 0; i < h.poly.length; i++) { const p = h.poly[i], q = h.poly[(i + 1) % h.poly.length]; a += p[0] * q[1] - q[0] * p[1]; }
+  return a >= 0 ? h.poly : [...h.poly].reverse();
+}
+function inPoly(poly: [number, number][], x: number, y: number) {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+/** Triangulación por recorte de orejas de un polígono simple antihorario (índices). */
+export function triangulate(poly: [number, number][]): [number, number, number][] {
+  const idx = poly.map((_, i) => i), out: [number, number, number][] = [];
+  const cross = (a: number[], b: number[], c: number[]) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  let guard = 0;
+  while (idx.length > 3 && guard++ < 1000) {
+    let cut = false;
+    for (let k = 0; k < idx.length; k++) {
+      const i0 = idx[(k + idx.length - 1) % idx.length], i1 = idx[k], i2 = idx[(k + 1) % idx.length];
+      const a = poly[i0], b = poly[i1], c = poly[i2];
+      if (cross(a, b, c) <= 1e-12) continue;
+      if (idx.some(j => j !== i0 && j !== i1 && j !== i2 && cross(a, b, poly[j]) >= 0 && cross(b, c, poly[j]) >= 0 && cross(c, a, poly[j]) >= 0)) continue;
+      out.push([i0, i1, i2]); idx.splice(k, 1); cut = true; break;
+    }
+    if (!cut) break; // polígono degenerado: se corta en abanico lo que queda
+  }
+  for (let k = 1; k + 1 < idx.length; k++) out.push([idx[0], idx[k], idx[k + 1]]);
+  return out;
+}
 function houseAxes(h: Block) {
   const r = h.rot * D2R;
   // el frente mira al azimut rot. Local x: a lo largo del frente; local z: hacia atrás.
@@ -196,14 +277,17 @@ function legacyBlocks(h: House): Block[] {
 
 /** ¿El punto de planta cae dentro de los muros del volumen? */
 export function insideBlock(b: Block, x: number, yN: number, margin = 0) {
-  const { lx, lz } = toLocal(b, x, yN);
+  const { lx, lz } = toLocal(b, x, yN), pl = polyOf(b);
+  if (pl) return inPoly(pl, lx, -lz);
   return Math.abs(lx) <= b.ancho / 2 - margin && Math.abs(lz) <= b.fondo / 2 - margin;
 }
 /** Altura del techo de un volumen en un punto de planta; null si el punto no está sobre ese techo. */
 export function blockRoofHeight(h: Block, x: number, yN: number): number | null {
   const { lx, lz } = toLocal(h, x, yN), { Wh, Dh, o } = halfDims(h);
   if (Math.abs(lx) > Wh || Math.abs(lz) > Dh) return null;
-  const H = eaveHeight(h), tp = Math.tan(h.pendiente * D2R), H0 = H - o * tp;
+  const pl = polyOf(h);
+  if (pl) return inPoly(pl, lx, -lz) ? wallTop(h) : null;
+  const z0 = baseOf(h), H = z0 + eaveHeight(h), tp = Math.tan(h.pendiente * D2R), H0 = H - o * tp;
   switch (h.techo) {
     case 'plano': return H;
     case 'una_agua': return H0 + (lz + Dh) * tp;
@@ -233,6 +317,7 @@ export function volumeFace(v: Volume, x: number, yN: number, named = true) {
 }
 function blockFace(h: Block, x: number, yN: number): { tilt: number; azim: number; nombre: string } {
   const { lx, lz } = toLocal(h, x, yN), { Wh, Dh } = halfDims(h), az = (d: number) => ((h.rot + d) % 360 + 360) % 360;
+  if (polyOf(h)) return { tilt: 0, azim: h.rot, nombre: 'techo plano' };
   switch (h.techo) {
     case 'plano': return { tilt: 0, azim: h.rot, nombre: 'techo plano' };
     case 'una_agua': return { tilt: h.pendiente, azim: az(0), nombre: 'faldón único' };
@@ -268,6 +353,31 @@ const insideAny = (bs: Block[], x: number, yN: number) => bs.some(b => insideBlo
 
 /** Geometría de un volumen; `others` sirve para no dibujar parapetos dentro de un volumen vecino. */
 export function volumePrims(h: Block, others: Block[] = []): Prim[] {
+  const z0 = baseOf(h), pl = polyOf(h);
+  if (pl) return figuraPrims(h, pl);
+  return z0 ? flatPrims(h, others).map(p => shiftPrim(p, z0)) : flatPrims(h, others);
+}
+/** Prisma de una figura: muros y losa como triángulos (la losa usa kind «losa»). */
+function figuraPrims(h: Block, pl: [number, number][]): Prim[] {
+  const y0 = baseOf(h), y1 = wallTop(h), P = (q: [number, number], y: number) => toWorld(h, q[0], y, -q[1]), out: Prim[] = [];
+  for (let i = 0; i < pl.length; i++) {
+    const a = pl[i], b = pl[(i + 1) % pl.length];
+    out.push(triPrim(P(a, y0), P(b, y0), P(b, y1), 'muros'), triPrim(P(a, y0), P(b, y1), P(a, y1), 'muros'));
+  }
+  for (const [i, j, k] of triangulate(pl)) out.push(triPrim(P(pl[i], y1), P(pl[j], y1), P(pl[k], y1), 'losa'));
+  return out;
+}
+/** Sube una primitiva dy metros. */
+function shiftPrim(p: Prim, dy: number): Prim {
+  switch (p.type) {
+    case 'box': return { ...p, c: [p.c[0], p.c[1] + dy, p.c[2]] };
+    case 'tri': return { ...p, a: [p.a[0], p.a[1] + dy, p.a[2]], min: [p.min[0], p.min[1] + dy, p.min[2]], max: [p.max[0], p.max[1] + dy, p.max[2]] };
+    case 'sph': return { ...p, c: [p.c[0], p.c[1] + dy, p.c[2]] };
+    case 'cyl': return { ...p, y0: p.y0 + dy, y1: p.y1 + dy };
+    case 'seg': return { ...p, a: [p.a[0], p.a[1] + dy, p.a[2]], b: [p.b[0], p.b[1] + dy, p.b[2]] };
+  }
+}
+function flatPrims(h: Block, others: Block[]): Prim[] {
   const H = eaveHeight(h), tp = Math.tan(h.pendiente * D2R), { Wh, Dh, o } = halfDims(h), H0 = H - o * tp;
   const W2 = h.ancho / 2, D2 = h.fondo / 2;
   const P = (lx: number, y: number, lz: number) => toWorld(h, lx, y, lz);
@@ -334,7 +444,11 @@ export function fieldOrientation(p: Project, f: Field) {
   return { tilt: f.tilt, azim: f.azim, superficie: face ? face.nombre : 'suelo' };
 }
 
-export interface FieldInfo { id: string; superficie: string; tilt: number; azim: number; avisos: string[]; corners: V3[] }
+export interface FieldInfo {
+  id: string; superficie: string; tilt: number; azim: number; avisos: string[]; corners: V3[];
+  /** lugares de módulos quitados a mano: clave y sus 4 esquinas (para volver a ponerlos) */
+  vacios: { key: string; corners: V3[] }[];
+}
 
 /** Zona de exclusión de un objeto: polígono en planta (X Este, Y Norte) y rango de alturas. */
 interface Keepout { poly: [number, number][]; y0: number; y1: number }
@@ -386,7 +500,7 @@ export function buildLayout(p: Project): { lay: Layout; fieldInfo: FieldInfo[] }
     const pitch = coplanar ? (L + 0.05) * Math.cos(beta) : f.pitch;
     const depth = (f.filas - 1) * pitch + L * Math.cos(beta);
     const center: V3 = [f.x, 0, -f.y];
-    const avisos: string[] = [], corners: V3[] = [];
+    const avisos: string[] = [], corners: V3[] = [], vacios: FieldInfo['vacios'] = [], quitados = new Set(f.quitados ?? []);
     let omitted = 0;
     let onRoof = 0, offRoof = 0;
     for (let i = 0; i < f.filas; i++) {
@@ -408,9 +522,11 @@ export function buildLayout(p: Project): { lay: Layout; fieldInfo: FieldInfo[] }
         const a0 = c * (mw + gap), b0 = k * (ml + gap);
         const mc = [[a0, b0], [a0 + mw, b0], [a0 + mw, b0 + ml], [a0, b0 + ml]].map(([a, b]) => add(add(P, mul(u, a)), mul(v, b)));
         if (keepouts.some(ko => moduleHits(mc, ko))) { omitted++; continue; }
+        const key = `${f.id}|${i}|${k}|${c}`;
+        if (quitados.has(key)) { vacios.push({ key, corners: mc }); continue; }
         modules.push({
           id: `${fi + 1}.${i + 1}${f.enAlto > 1 ? String.fromCharCode(97 + k) : ''}.${c + 1}`,
-          key: `${f.id}|${i}|${k}|${c}`,
+          key,
           field: fi, table: id, a0: c * (mw + gap), b0: k * (ml + gap), mw, ml, nu, nv, portrait, half: p.modulo.tipo === 'half',
         });
       }
@@ -429,11 +545,13 @@ export function buildLayout(p: Project): { lay: Layout; fieldInfo: FieldInfo[] }
       if (f.filas > 1 && f.pitch < L * Math.cos(beta) + 0.05) avisos.push('Pitch menor que la proyección de la mesa (filas se traslapan)');
       else if (f.filas > 1 && f.pitch < shadowFree * 0.8) avisos.push('Pitch corto: habrá sombra entre filas en invierno');
     }
-    fieldInfo.push({ id: f.id, superficie: o.superficie, tilt: o.tilt, azim: o.azim, avisos, corners });
+    if (vacios.length) avisos.push(`${vacios.length} módulo(s) quitado(s) a mano`);
+    fieldInfo.push({ id: f.id, superficie: o.superficie, tilt: o.tilt, azim: o.azim, avisos, corners, vacios });
   });
 
   const prims: Prim[] = [...housePrims(p.volumes)];
   for (const ob of p.obstacles) prims.push(...obstaclePrims(p, ob));
+  for (const c of p.cables ?? []) prims.push(...cablePrims(p, c));
   return { lay: { tables, modules, prims }, fieldInfo };
 }
 
@@ -450,6 +568,24 @@ export function obstaclePrims(p: Project, ob: Obstacle): Prim[] {
     case 'poste':
       return [{ type: 'cyl', c: [x, z], r: Math.max(0.05, ob.ancho / 2), y0, y1: y0 + ob.alto, kind: 'poste' }];
   }
+}
+
+/** Puntos del cable (parábola entre las puntas de los postes, flecha f al medio). */
+export function cablePoints(p: Project, c: Cable, n = 12): V3[] | null {
+  const A = p.obstacles.find(o => o.id === c.a), B = p.obstacles.find(o => o.id === c.b);
+  if (!A || !B || A.id === B.id) return null;
+  const ya = obstacleBase(p, A) + A.alto, yb = obstacleBase(p, B) + B.alto, out: V3[] = [];
+  for (let k = 0; k <= n; k++) {
+    const t = k / n;
+    out.push([A.x + (B.x - A.x) * t, ya + (yb - ya) * t - 4 * c.flecha * t * (1 - t), -(A.y + (B.y - A.y) * t)]);
+  }
+  return out;
+}
+/** Cable como segmentos cilíndricos (para la sombra). */
+export function cablePrims(p: Project, c: Cable): Prim[] {
+  const pts = cablePoints(p, c); if (!pts) return [];
+  const r = Math.max(0.002, c.diam / 2);
+  return pts.slice(1).map((b, i) => ({ type: 'seg', a: pts[i], b, r, kind: 'cable' }));
 }
 
 // ---------- Distancias (planta) ----------
