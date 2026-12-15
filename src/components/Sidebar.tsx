@@ -227,7 +227,7 @@ function Paneles() {
       <div className="total"><b>{lay.modules.length}</b> módulos · <b>{kwp.toFixed(2)}</b> kWp</div>
       <Seg value={panelTool} options={[['mover', '✥ Mover campos'], ['modulos', '▦ Quitar / poner módulos']]} onChange={v => set({ panelTool: v })} />
       <p className="note">{panelTool === 'mover'
-        ? <><b>Arrastra</b> un campo en el 3D para moverlo; si lo sueltas sobre otro techo, queda montado en ese techo. <b>Clic en un techo o en el suelo</b> para elegir dónde va el próximo campo.</>
+        ? <><b>Arrastra</b> un campo en el 3D para moverlo: si va en un techo, no puede salir de él. Para cambiarlo de techo o pasarlo al suelo, usa «Va montado sobre». <b>Clic en un techo o en el suelo</b> para elegir dónde va el próximo campo.</>
         : <><b>Clic en un módulo</b> en el 3D para quitarlo; su lugar queda marcado en amarillo y otro clic lo vuelve a poner.</>}</p>
       <div className="list">
         {p.fields.map((x, i) => {

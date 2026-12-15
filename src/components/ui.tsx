@@ -13,7 +13,9 @@ export function Num({ label, value, onChange, step = 0.1, min, max, unit }: {
           let v = parseFloat(e.target.value); if (!isFinite(v)) return;
           if (min != null) v = Math.max(min, v); if (max != null) v = Math.min(max, v);
           onChange(v);
-        }} />
+        }}
+        // si el valor se limitó (p. ej. un campo que no puede salir del techo), al salir se muestra el real
+        onBlur={() => { if (parseFloat(txt) !== value) setTxt(String(+value.toFixed(3))); }} />
     </label>
   );
 }

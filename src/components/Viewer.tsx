@@ -24,7 +24,8 @@ const snap5 = (v: number) => Math.round(v * 20) / 20; // 0,05 m
 /**
  * Arrastre con mouse o dedo: el puntero se proyecta sobre un plano horizontal a la altura del punto
  * tomado y se mueve el objeto en planta (snap 0,05 m). Solo funciona en el paso del objeto; bajo 4 px
- * de movimiento es un clic. Al soltar un campo, se monta sobre el techo que quedó debajo.
+ * de movimiento es un clic. Un campo montado en un techo no puede salir de él; uno del suelo se monta
+ * sobre el techo donde se suelte.
  */
 function useDrag() {
   const camera = useThree(s => s.camera), gl = useThree(s => s.gl);

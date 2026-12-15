@@ -1,7 +1,7 @@
 // Acciones del store para el diseño: mover y apilar volúmenes, figuras, módulos quitados y cables.
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useStore } from '../../store';
-import { defaultProject, VOL_TEMPLATES, type Project } from '../project';
+import { buildLayout, defaultProject, insideBlock, VOL_TEMPLATES, type Project } from '../project';
 
 const S = () => useStore.getState();
 const proyecto = (): Project => ({
@@ -59,6 +59,55 @@ describe('store · diseño', () => {
     expect(S().project.fields[0].quitados).toEqual(['f|0|0|1']);
     S().toggleModulo('f', 'f|0|0|1');
     expect(S().project.fields[0].quitados).toEqual([]);
+  });
+  describe('un campo montado no sale de su techo', () => {
+    const F = () => S().project.fields[0], bloqueados = () => buildLayout(S().project).fieldInfo[0].bloqueados;
+    const con = (techo: 'plano' | 'una_agua' | 'dos_aguas' | 'cuatro_aguas', rot: number, f: object = {}) => {
+      const p = proyecto(), coplanar = techo !== 'plano';
+      S().setProject({ ...p, obstacles: [], volumes: [{ ...p.volumes[0], ancho: 14, fondo: 10, techo, rot }, p.volumes[2]], fields: [{ ...p.fields[0], montaje: coplanar ? 'coplanar' : 'inclinada', altura: 0.12, ...f }] });
+    };
+    for (const techo of ['plano', 'una_agua', 'dos_aguas'] as const) for (const rot of [0, 30, 90, 200]) it(`${techo}, casa a ${rot}°: en cualquier dirección todos los módulos caben`, () => {
+      con(techo, rot);
+      for (let a = 0; a < 360; a += 15) {
+        S().setField('f', { x: 40 * Math.cos(a * Math.PI / 180), y: 40 * Math.sin(a * Math.PI / 180) }); S().dropField('f');
+        expect(F().vol).toBe('A'); expect(bloqueados()).toEqual([]);
+      }
+    });
+    it('cuatro aguas: sigue en su techo', () => {
+      con('cuatro_aguas', 20);
+      for (const [x, y] of [[40, 0], [0, 40], [-40, 0], [0, -40]]) { S().setField('f', { x, y }); S().dropField('f'); expect(F().vol).toBe('A'); expect(insideBlock(S().project.volumes[0], F().x, F().y)).toBe(true); }
+    });
+    it('pasa entero al otro faldón, sin quedar sobre la cumbrera', () => {
+      con('dos_aguas', 0);
+      S().setField('f', { x: 0, y: 0.1 }); const a = F().y; expect(bloqueados()).toEqual([]);
+      S().setField('f', { x: 0, y: -0.1 }); expect(bloqueados()).toEqual([]);
+      expect(a * F().y).toBeLessThan(0);
+    });
+    it('no se cambia a otro techo al soltarlo encima, y con las flechas tampoco sale', () => {
+      con('plano', 0);
+      S().setField('f', { x: 20, y: 0 }); S().dropField('f'); expect(F().vol).toBe('A');
+      S().set({ sel: { kind: 'field', id: 'f' } });
+      for (let i = 0; i < 30; i++) S().moveSel(1, 0);
+      expect(bloqueados()).toEqual([]);
+    });
+    it('al agregar módulos junto al borde, el campo se corre hacia adentro', () => {
+      con('plano', 0, { x: 5, y: 0 }); S().setField('f', { mods: 8 });
+      expect(F().x).toBeLessThan(5); expect(bloqueados()).toEqual([]);
+    });
+    it('figura en L: no entra al hueco', () => {
+      const p = proyecto();
+      S().setProject({ ...p, volumes: [], fields: [] });
+      S().addVolPoly([[0, 0], [12, 0], [12, 5], [5, 5], [5, 12], [0, 12]]);
+      const v = S().project.volumes[0];
+      S().setProject({ ...S().project, fields: [{ ...p.fields[0], vol: v.id, x: 2.5, y: 2.5 }] });
+      for (let i = 0; i < 40; i++) S().setField('f', { x: 2.5 + i * 0.25, y: 2.5 + i * 0.25 });
+      expect(bloqueados()).toEqual([]);
+    });
+    it('en el suelo se mueve libre y al soltarlo sobre un techo queda montado', () => {
+      con('plano', 0, { vol: undefined, x: 0, y: 20 });
+      S().setField('f', { x: -30, y: 25 }); S().dropField('f'); expect([F().x, F().y, F().vol]).toEqual([-30, 25, undefined]);
+      S().setField('f', { x: 6.5, y: 0 }); S().dropField('f'); expect(F().vol).toBe('A'); expect(bloqueados()).toEqual([]);
+    });
   });
   it('cables: no se duplican y se borran con su poste', () => {
     S().addCable('p1', 'p2'); S().addCable('p2', 'p1');

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { defaultProject, exampleProject, insideBlock, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor } from './engine/project';
+import { defaultProject, exampleProject, fieldVolume, insideBlock, keepOnRoof, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor } from './engine/project';
 import type { RecResult } from './engine/recommend';
 import type { DayResult, YearResult } from './engine/sim';
 
@@ -71,6 +71,7 @@ interface State {
   planTool: 'sel' | 'rect' | 'poly'; planTipo: 'casa' | 'bloque';
   removeVol: (id: string) => void;
   dupVol: (id: string) => void;
+  /** Cambia un campo; si va en un techo, su posición se limita a ese techo. */
   setField: (id: string, f: Partial<Field>) => void;
   /** Campo nuevo sobre el techo de un volumen (en el faldón que mira al ecuador) o en el suelo. */
   addField: (where: 'techo' | 'suelo', volId?: string, at?: [number, number]) => void;
@@ -79,7 +80,7 @@ interface State {
   removeField: (id: string) => void;
   setObs: (id: string, o: Partial<Obstacle>) => void;
   addObs: (t: ObsType) => void;
-  /** Al soltar un campo arrastrado: se monta sobre el techo que quedó bajo su centro (o pasa al suelo). */
+  /** Al soltar un campo del suelo sobre un techo, queda montado en él. Uno ya montado no cambia de techo al arrastrarlo. */
   dropField: (id: string) => void;
   removeObs: (id: string) => void;
   /** Tamaño del paso de los botones mover/girar: 0 fino, 1 normal, 2 grande. */
@@ -93,6 +94,8 @@ interface State {
 
 export const NUDGE: [number, number][] = [[0.1, 1], [0.5, 5], [1, 15]];
 const r2 = (v: number) => Math.round(v * 100) / 100;
+/** Cambios de un campo que obligan a revisar que siga dentro de su techo. */
+const FIELD_GEOM: (keyof Field)[] = ['x', 'y', 'filas', 'mods', 'enAlto', 'orient', 'montaje', 'tilt', 'azim', 'pitch'];
 const norm360 = (a: number) => r2(((a % 360) + 360) % 360);
 const norm180 = (a: number) => { const v = norm360(a); return v > 180 ? r2(v - 360) : v; };
 
@@ -260,7 +263,14 @@ export const useStore = create<State>((set, get) => {
     },
     setCable: (id, c) => touch({ ...get().project, cables: get().project.cables.map(x => (x.id === id ? { ...x, ...c } : x)) }),
     removeCable: id => touch({ ...get().project, cables: get().project.cables.filter(x => x.id !== id) }),
-    setField: (id, f) => touch({ ...get().project, fields: get().project.fields.map(x => (x.id === id ? { ...x, ...f } : x)) }),
+    setField: (id, f) => {
+      const p = get().project, mueve = FIELD_GEOM.some(k => k in f);
+      touch({ ...p, fields: p.fields.map(x => {
+        if (x.id !== id) return x;
+        const { x: nx = x.x, y: ny = x.y, ...rest } = f, n = { ...x, ...rest };
+        return { ...n, ...(mueve ? keepOnRoof(p, n, nx, ny) : {}) };
+      }) });
+    },
     addField: (where, volId, at) => {
       const p = get().project, st = get();
       const v = where === 'techo'
@@ -310,9 +320,10 @@ export const useStore = create<State>((set, get) => {
     },
     dropField: id => {
       const p = get().project, f = p.fields.find(x => x.id === id); if (!f) return;
-      const v = volumeAt(p, f.x, f.y);
-      if (v && v.id !== f.vol) touch({ ...p, fields: p.fields.map(x => (x.id === id ? { ...x, vol: v.id, montaje: v.techo === 'plano' ? 'inclinada' : x.montaje } : x)) });
-      else if (!v && f.vol) touch({ ...p, fields: p.fields.map(x => (x.id === id ? { ...x, vol: undefined, montaje: 'inclinada', altura: 0.6, tilt: Math.max(x.tilt, 15) } : x)) });
+      if (fieldVolume(p, f)) return;
+      const v = volumeAt(p, f.x, f.y); if (!v) return;
+      const n: Field = { ...f, vol: v.id, montaje: v.techo === 'plano' ? 'inclinada' : f.montaje };
+      touch({ ...p, fields: p.fields.map(x => (x.id === id ? { ...n, ...keepOnRoof(p, n) } : x)) });
     },
     removeObs: id => { const p = get().project; touch({ ...p, obstacles: p.obstacles.filter(x => x.id !== id), cables: p.cables.filter(c => c.a !== id && c.b !== id) }); set({ sel: null }); },
     nudge: 1,
@@ -320,7 +331,7 @@ export const useStore = create<State>((set, get) => {
       const { sel, project: p } = get(); if (!sel) return;
       const mv = <T extends { x: number; y: number }>(o: T): T => ({ ...o, x: r2(o.x + dx), y: r2(o.y + dy) });
       if (sel.kind === 'vol') get().moveVol(sel.id, dx, dy);
-      else if (sel.kind === 'field') touch({ ...p, fields: p.fields.map(f => (f.id === sel.id ? mv(f) : f)) });
+      else if (sel.kind === 'field') { const f = p.fields.find(q => q.id === sel.id); if (f) get().setField(f.id, { x: r2(f.x + dx), y: r2(f.y + dy) }); }
       else touch({ ...p, obstacles: p.obstacles.map(o => (o.id === sel.id ? mv(o) : o)) });
     },
     rotateSel: d => {
@@ -338,7 +349,7 @@ export const useStore = create<State>((set, get) => {
           fields: p.fields.map(f => (r.field(f) ? { ...rot(f), azim: f.montaje === 'inclinada' ? norm180(f.azim + d) : f.azim } : f)),
           obstacles: p.obstacles.map(o => (r.obs(o) ? { ...rot(o), rot: norm360(o.rot + d) } : o)),
         });
-      } else if (sel.kind === 'field') touch({ ...p, fields: p.fields.map(f => (f.id === sel.id ? { ...f, azim: norm180(f.azim + d) } : f)) });
+      } else if (sel.kind === 'field') { const f = p.fields.find(q => q.id === sel.id); if (f) get().setField(f.id, { azim: norm180(f.azim + d) }); }
       else touch({ ...p, obstacles: p.obstacles.map(o => (o.id === sel.id ? { ...o, rot: norm360(o.rot + d) } : o)) });
     },
     set: s => set(s as Partial<State>),

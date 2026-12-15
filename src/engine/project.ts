@@ -444,6 +444,41 @@ export function fieldOrientation(p: Project, f: Field) {
   return { tilt: f.tilt, azim: f.azim, superficie: face ? face.nombre : 'suelo' };
 }
 
+/**
+ * Posición permitida más cercana a (x, yN) para un campo montado en un techo: no puede salir de él ni,
+ * si va pegado al techo, cruzar la cumbrera (el faldón es el que queda bajo el punto pedido, así que al
+ * arrastrarlo más allá de la cumbrera pasa entero al otro). Si el campo es más grande que el faldón,
+ * queda centrado en ese sentido. Los campos en el suelo no se limitan.
+ */
+export function keepOnRoof(p: Project, f: Field, x = f.x, yN = f.y): { x: number; y: number } {
+  const v = fieldVolume(p, f); if (!v) return { x, y: yN };
+  const M = 0.02; // holgura al borde (m), mayor que el redondeo de la posición
+  const { Wh, Dh } = halfDims(v), clamp = (a: number, lo: number, hi: number) => (lo > hi ? (lo + hi) / 2 : Math.min(hi, Math.max(lo, a)));
+  const plan = (lx: number, lz: number) => { const w = toWorld(v, lx, 0, lz); return { x: Math.round(w[0] * 100) / 100, y: Math.round(-w[2] * 100) / 100 }; };
+  const want = toLocal(v, x, yN), lx = clamp(want.lx, M - Wh, Wh - M), lz = clamp(want.lz, M - Dh, Dh - M), c0 = plan(lx, lz);
+  // medidas del campo en planta, con la orientación que toma en ese faldón
+  const o = fieldOrientation(p, { ...f, ...c0 }), cosB = Math.cos(o.tilt * D2R), { largo, ancho, gap } = p.modulo;
+  const mw = f.orient === 'V' ? ancho : largo, ml = f.orient === 'V' ? largo : ancho;
+  const W = f.mods * mw + (f.mods - 1) * gap, L = f.enAlto * ml + (f.enAlto - 1) * gap;
+  const depth = (f.filas - 1) * (f.montaje === 'coplanar' ? (L + 0.05) * cosB : f.pitch) + L * cosB;
+  const d = (o.azim - v.rot) * D2R, C = Math.abs(Math.cos(d)), S = Math.abs(Math.sin(d));
+  const hx = (C * W + S * depth) / 2 + M, hz = (S * W + C * depth) / 2 + M;
+  let x0 = -Wh, x1 = Wh, z0 = -Dh, z1 = Dh;
+  if (f.montaje === 'coplanar' && !polyOf(v) && (v.techo === 'dos_aguas' || v.techo === 'cuatro_aguas')) {
+    const lado = Math.round((((o.azim - v.rot) % 360) + 360) % 360 / 90) % 4; // 0 frontal, 1 derecho, 2 trasero, 3 izquierdo
+    if (lado === 0) z1 = 0; else if (lado === 2) z0 = 0; else if (lado === 1) x0 = 0; else x1 = 0;
+  }
+  const to = plan(clamp(lx, x0 + hx, x1 - hx), clamp(lz, z0 + hz, z1 - hz)), pl = polyOf(v);
+  if (!pl) return to;
+  // planta irregular: las esquinas del campo deben quedar dentro; si no, se desliza por un solo eje
+  const ux = [Math.cos(o.azim * D2R), -Math.sin(o.azim * D2R)], uy = [-ux[1], ux[0]];
+  const fits = (q: { x: number; y: number }) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].every(([a, b]) =>
+    blockRoofHeight(v, q.x + (a * W * ux[0] + b * depth * uy[0]) / 2, q.y + (a * W * ux[1] + b * depth * uy[1]) / 2) != null);
+  const cur = { x: f.x, y: f.y };
+  if (fits(cur)) return [to, { x: to.x, y: cur.y }, { x: cur.x, y: to.y }].find(fits) ?? cur;
+  return blockRoofHeight(v, to.x, to.y) != null ? to : cur;
+}
+
 export interface FieldInfo {
   id: string; superficie: string; tilt: number; azim: number; avisos: string[]; corners: V3[];
   /** lugares de módulos quitados a mano: clave y sus 4 esquinas (para volver a ponerlos) */
