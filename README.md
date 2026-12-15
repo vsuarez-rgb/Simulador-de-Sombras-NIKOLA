@@ -1,4 +1,4 @@
-# Simulador de Sombras FV · Nikola (v0.3)
+# Simulador de Sombras FV · Nikola 
 
 Simulador web de sombras por panel para instalaciones fijas (techo, suelo y carport).
 
