@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import Logo from './components/Logo';
 import PlanEditor from './components/PlanEditor';
 import Results, { rowsToCsv, useRows } from './components/Results';
+import Resizer from './components/Resizer';
 import Sidebar from './components/Sidebar';
 import { Seg } from './components/ui';
 import Viewer, { camBus } from './components/Viewer';
@@ -102,8 +103,8 @@ const PASOS: [string, string][] = [
   ['Lugar', 'Elige la ciudad: el recorrido del sol depende de dónde estás.'],
   ['Sombras', 'Árboles, vecinos, postes y chimeneas que pueden tapar el sol.'],
   ['Paneles', 'Campos de paneles sobre los techos o el suelo, arrastrables.'],
-  ['Simular', 'Calcula la pérdida de energía por sombra en el año.'],
-  ['Eléctrico', 'Strings y optimizadores para recuperar energía.'],
+  ['Eléctrico', 'Inversor, strings y optimizadores.'],
+  ['Simular', 'Calcula la energía del año y cuánto se pierde por sombra.'],
 ];
 function Welcome() {
   const intro = useStore(s => s.intro), set = useStore(s => s.set);
@@ -164,14 +165,16 @@ function Header() {
 export default function App() {
   const sim = useSimState();
   const hideSide = useStore(s => s.hideSide), hideRes = useStore(s => s.hideRes);
+  const sideW = useStore(s => s.sideW), resH = useStore(s => s.resH);
   // paso 1: el centro muestra el plano para dibujar la casa (con opción de ver en 3D) y se ocultan los resultados
   const tab = useStore(s => s.tab), casaView = useStore(s => s.casaView), plano = tab === 'casa' && casaView === 'plano';
   return (
     <SimContext.Provider value={sim}>
       <Header />
       <Welcome />
-      <div className={'app' + (hideSide ? ' noside' : '')}>
+      <div className={'app' + (hideSide ? ' noside' : '')} style={{ '--side-px': `${sideW}px`, '--res-px': `${resH}px` } as CSSProperties}>
         <Sidebar />
+        {!hideSide && <Resizer kind="side" />}
         <main className={hideRes || tab === 'casa' ? 'nores' : ''}>
           <div className={'view' + (plano ? ' split' : '')}>
             <div className="v3d"><Viewer /></div>
@@ -180,6 +183,7 @@ export default function App() {
               : <><ViewButtons /><SunInfo /><TimeBar /><Legend /></>}
           </div>
           <Results />
+          {!(hideRes || tab === 'casa') && <Resizer kind="res" />}
         </main>
       </div>
     </SimContext.Provider>

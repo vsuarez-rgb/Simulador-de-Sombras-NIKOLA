@@ -93,8 +93,8 @@ const STEP_INFO: Record<Tab,{ t: string; short: string; d: string }> = {
   sitio: { t: 'Ubicación', short: 'Lugar', d: 'Elige la ciudad del proyecto. La trayectoria del sol (3D y diagrama) cambia con la ubicación y el mes.' },
   objetos: { t: 'Sombras del entorno', short: 'Sombras', d: 'Agrega lo que puede dar sombra (árboles, vecinos, postes, muros, chimeneas) y arrástralo en el 3D a su lugar. Es opcional.' },
   paneles: { t: 'Paneles', short: 'Paneles', d: 'Agrega campos de paneles sobre los techos o el suelo y arrástralos en el 3D. Los módulos que chocan con un objeto se quitan solos.' },
-  simular: { t: 'Simular', short: 'Simular', d: 'Calcula cuánto pierden los paneles por sombra en un día o en el año completo.' },
-  electrico: { t: 'Eléctrico', short: 'Eléctrico', d: 'Ajusta inversor, strings y optimizadores, y compara cuánta energía se recupera.' },
+  simular: { t: 'Simular', short: 'Simular', d: 'Último paso: calcula la energía y cuánto se pierde por sombra en un día o en el año completo.' },
+  electrico: { t: 'Eléctrico', short: 'Eléctrico', d: 'Revisa el inversor y los strings (ya vienen asignados) y, si quieres, agrega optimizadores. Después, simula.' },
 };
 
 // ---------- 2. Ubicación ----------
@@ -418,7 +418,7 @@ function Simular() {
   const W = ok ? R!.mods.reduce((s, r) => s + r.Gtot, 0) || 1 : 1;
   const perd = ok ? R!.mods.reduce((s, r) => s + r.perdElec * r.Gtot, 0) / W : 0;
   const sombra = ok ? R!.mods.reduce((s, r) => s + r.sombraDirecta * r.Gtot, 0) / W : 0;
-  if (!sim.lay.modules.length) return <div className="warn">⚠ Primero agrega paneles en el paso 3.</div>;
+  if (!sim.lay.modules.length) return <div className="warn">⚠ Primero agrega paneles en el paso Paneles.</div>;
   return (
     <>
       <H3>¿Qué quieres simular?</H3>
@@ -439,7 +439,7 @@ function Simular() {
       {error && <div className="warn">⚠ {error}</div>}
       {ok && <div className="card result">
         <div className="eff"><span>Pérdida de energía por sombra {periodo === 'anio' ? 'en el año' : 'en el día'}</span><b className="xl">{pct(perd)}</b></div>
-        <p className="note">Sombra directa sobre los paneles: {pct(sombra)}. El detalle por módulo está abajo y el color de cada panel en el 3D.</p>
+        <p className="note">Sombra directa sobre los paneles: {pct(sombra)}. El detalle por módulo está abajo y el color de cada panel en el 3D. En «Con / sin un panel» ves si un panel ayuda o perjudica.</p>
         {stale && <div className="warn">⚠ Cambiaste algo después de simular: vuelve a simular.</div>}
       </div>}
       <More label="Precisión del cálculo">
@@ -594,7 +594,7 @@ function Electrico() {
       </More>
       <H3>Optimizador</H3>
       <OptimizadorCfg />
-      <p className="note tip"><span className="tipl">Consejo</span>Después de cambiar strings u optimizadores, vuelve a simular (botón abajo) para comparar la energía recuperada.</p>
+      <p className="note tip"><span className="tipl">Consejo</span>Si no sabes dónde poner optimizadores, simula primero: en los resultados, «Strings y optimizadores» recomienda dónde conviene.</p>
     </>
   );
 }

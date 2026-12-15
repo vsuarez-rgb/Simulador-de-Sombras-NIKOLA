@@ -4,6 +4,7 @@ import { analyzeDay, analyzeRec, analyzeYear } from '../sim/analyze';
 import { useSim } from '../sim/useSim';
 import { heat, pct } from '../sim/viz';
 import { DESIGN_STEPS, useStore, type Mode } from '../store';
+import CompararPanel from './CompararPanel';
 import SunChart from './SunChart';
 import { Seg } from './ui';
 
@@ -68,8 +69,8 @@ export function rowsToCsv(mode: Mode, rows: RowT[]) {
 function Chart() {
   const mode = useStore(s => s.mode), day = useStore(s => s.day), yearRes = useStore(s => s.yearRes), hora = useStore(s => s.hora), fecha = useStore(s => s.fecha);
   const ref = useRef<HTMLCanvasElement>(null);
-  const [w, setW] = useState(400);
-  useEffect(() => { const ro = new ResizeObserver(e => setW(e[0].contentRect.width)); if (ref.current) ro.observe(ref.current); return () => ro.disconnect(); }, []);
+  const [w, setW] = useState(400), [alto, setAlto] = useState(160);
+  useEffect(() => { const ro = new ResizeObserver(e => { setW(e[0].contentRect.width); setAlto(e[0].contentRect.height); }); if (ref.current) ro.observe(ref.current); return () => ro.disconnect(); }, []);
   const title = mode === 'anio' && yearRes ? `PÉRDIDA POR SOMBRA MENSUAL (% de la energía sin sombra) · ${yearRes.fuente}` : day ? `PÉRDIDA POR SOMBRA HORA A HORA · ${fecha}` : 'PERFIL DIARIO';
   useEffect(() => {
     const cv = ref.current; if (!cv) return;
@@ -80,7 +81,7 @@ function Chart() {
     let xs: (number | string)[], bars = false, src: Perdidas[];
     if (mode === 'anio' && yearRes) { bars = true; xs = ['E', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D']; src = yearRes.months; }
     else if (day) { xs = day.prof.map(p => p.h); src = day.prof; }
-    else { g.fillStyle = 'rgba(255,255,255,.62)'; g.fillText('Simula el día o el año (paso 5) para ver los gráficos.', L, h / 2); return; }
+    else { g.fillStyle = 'rgba(255,255,255,.62)'; g.fillText('Simula el día o el año (paso Simular) para ver los gráficos.', L, h / 2); return; }
     const series = CADENA.map(c => ({ n: c.corto, c: c.color, v: src.map(p => Math.max(0, p[c.k])) }));
     const tops = src.map((_, i) => series.reduce((s, x) => s + x.v[i], 0));
     const ymax = Math.max(0.05, ...tops) * 1.1, nice = [0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1].find(x => x >= ymax) ?? 1;
@@ -115,7 +116,7 @@ function Chart() {
     }
     g.textAlign = 'left'; let lx = L;
     series.forEach(s => { g.fillStyle = s.c; g.fillRect(lx, 4, 10, 10); g.fillStyle = '#fff'; g.fillText(s.n, lx + 14, 13); lx += g.measureText(s.n).width + 34; });
-  }, [w, mode, day, yearRes, hora]);
+  }, [w, alto, mode, day, yearRes, hora]);
   return <><div className="lbl">{title}</div><canvas ref={ref} className="chart" /></>;
 }
 
@@ -139,7 +140,7 @@ export default function Results() {
   const { lay, fdiff, es } = useSim();
   const mode = useStore(s => s.mode), set = useStore(s => s.set), busy = useStore(s => s.busy), error = useStore(s => s.error), stale = useStore(s => s.stale);
   const selModule = useStore(s => s.selModule), tab = useStore(s => s.tab), yearRes = useStore(s => s.yearRes), day = useStore(s => s.day);
-  const { rows, have } = useRows();
+  const { rows, have } = useRows(), resH = useStore(s => s.resH);
   const [sort, setSort] = useState<{ k: keyof RowT; d: number } | null>(null);
   const list = useMemo(() => {
     if (!sort) return rows;
@@ -164,7 +165,7 @@ export default function Results() {
   // En los pasos de diseño (1–4) solo se muestra el diagrama solar; los resultados aparecen al simular.
   if (DESIGN_STEPS.includes(tab)) return (
     <section className="res solo">
-      <div className="col"><div className="tabs"><span className="lbl">Diagrama solar · trayectorias del sol y lo que lo tapa</span><BigSunChart /></div><SunChart height={168} /></div>
+      <div className="col"><div className="tabs"><span className="lbl">Diagrama solar · trayectorias del sol y lo que lo tapa</span><BigSunChart /></div><SunChart height={Math.max(168, resH - 62)} /></div>
     </section>
   );
   const run = () => (mode === 'anio' ? analyzeYear(ctx) : analyzeDay(ctx));
@@ -199,14 +200,15 @@ export default function Results() {
 
 const kwh = (x: number) => (x >= 100 ? x.toFixed(0) : x.toFixed(1));
 function RightPanel({ elec, periodo }: { elec: ElecResult | null; periodo: string }) {
-  const [tab, setTab] = useState<'grafico' | 'strings' | 'solar'>('grafico');
+  const [tab, setTab] = useState<'grafico' | 'panel' | 'strings' | 'solar'>('grafico');
+  const resH = useStore(s => s.resH);
   return (
     <>
       <div className="tabs">
-        <Seg value={tab} options={[['grafico', 'Gráfico'], ['strings', 'Strings y optimizadores'], ['solar', 'Diagrama solar']]} onChange={setTab} />
+        <Seg value={tab} options={[['grafico', 'Gráfico'], ['panel', 'Con / sin un panel'], ['strings', 'Strings y optimizadores'], ['solar', 'Diagrama solar']]} onChange={setTab} />
         {tab === 'solar' && <BigSunChart />}
       </div>
-      {tab === 'solar' ? <SunChart /> : tab === 'grafico' ? <><Chart /><Detail /></> : <ElecPanel elec={elec} periodo={periodo} />}
+      {tab === 'solar' ? <SunChart height={Math.max(170, resH - 60)} /> : tab === 'panel' ? <CompararPanel elec={elec} periodo={periodo} /> : tab === 'grafico' ? <><Chart /><Detail /></> : <ElecPanel elec={elec} periodo={periodo} />}
     </>
   );
 }

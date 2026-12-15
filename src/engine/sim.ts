@@ -130,6 +130,14 @@ export function simulateYearWeather(lay: Layout, fdiff: number[], sp: SimParams,
   return { kind: 'anio', mods: r.mods, months: r.months, fuente: `${w.fuente} · ${w.nombre}`, elec: r.elec };
 }
 
+/** Energía de toda la instalación (kWh del período) con y sin un módulo, y con optimizador en él. */
+export interface PanelCompare { con: number; sin: number; opt: number; aporte: number; ref: number; /** aporte / energía del módulo sin sombra */ frac: number }
+/** null si el módulo no está en un string. «Sin» deja los demás módulos en sus mismos strings. */
+export function comparePanel(e: ElecResult, i: number): PanelCompare | null {
+  const m = e.mods[i]; if (!m || !(m.mpp > 0) || !(m.ref > 0)) return null;
+  return { con: e.actual, sin: e.actual + m.removeGain, opt: e.actual + m.optGain, aporte: -m.removeGain, ref: m.ref, frac: -m.removeGain / m.ref };
+}
+
 /** Impacto de la sombra de un módulo sobre su string/MPPT (kWh del período). */
 export interface ModImpact {
   /** lo que pierde el módulo solo, en su propio MPP, frente a sin sombra */

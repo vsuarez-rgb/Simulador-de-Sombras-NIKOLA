@@ -7,12 +7,20 @@ export type Sel = { kind: 'vol'; id: string } | { kind: 'field'; id: string } | 
 export type Mode = 'instante' | 'dia' | 'anio';
 export type Tab = 'sitio' | 'casa' | 'paneles' | 'objetos' | 'simular' | 'electrico';
 /** Pasos del asistente, en orden: primero se diseña la casa. Los cuatro primeros son de diseño (sin resultados en pantalla). */
-export const STEPS: Tab[] = ['casa', 'sitio', 'objetos', 'paneles', 'simular', 'electrico'];
+export const STEPS: Tab[] = ['casa', 'sitio', 'objetos', 'paneles', 'electrico', 'simular'];
 export const DESIGN_STEPS: Tab[] = STEPS.slice(0, 4);
 export type Clima = 'despejado' | 'archivo' | 'pvgis';
 export type ColorBy = 'celda' | 'panel' | 'propia' | 'costo';
 
 const KEY = 'nikola-sombras-v2';
+/** Tamaño (px) de la barra lateral y del panel de resultados: límites y valor original. */
+export const PANEL_SIZE = { side: { min: 240, max: 640, def: 280 }, res: { min: 110, max: 900, def: 230 } };
+type PanelKind = keyof typeof PANEL_SIZE;
+const sizeKey = (k: PanelKind) => `nikola-sombras-${k}`;
+function loadSize(k: PanelKind): number {
+  const { min, max, def } = PANEL_SIZE[k];
+  try { const v = Number(localStorage.getItem(sizeKey(k))); return v >= min && v <= max ? v : def; } catch { return def; }
+}
 function load(): Project {
   try { const s = localStorage.getItem(KEY); if (s) { const p = JSON.parse(s); if (p.version === 2) return migrate(p); } } catch { /* sin almacenamiento */ }
   return defaultProject();
@@ -25,6 +33,9 @@ interface State {
   fecha: string; hora: number; sub: number; clima: Clima; tool: ElecTool; activeString: string | null;
   showLabels: boolean; showDims: boolean; showSunPath: boolean; selModule: number;
   hideSide: boolean; hideRes: boolean;
+  /** Ancho de la barra lateral y alto de los resultados (px); se recuerdan en este navegador. */
+  sideW: number; resH: number;
+  setPanelSize: (k: PanelKind, px: number) => void;
   /** Pantalla de bienvenida (se muestra la primera vez). */
   intro: boolean;
   /** Mapa de calor de Día/Año: detalle por celda, o un color por panel (pérdida eléctrica, pérdida propia o costo en el string). */
@@ -168,6 +179,8 @@ export const useStore = create<State>((set, get) => {
     sel: null, tab: 'casa', mode: 'instante',
     fecha: `${year}-06-21`, hora: 15, sub: 2, clima: 'despejado', tool: 'string', activeString: null,
     showLabels: true, showDims: true, showSunPath: (() => { try { return localStorage.getItem('nikola-sombras-sol') === '1'; } catch { return false; } })(), selModule: -1,
+    sideW: loadSize('side'), resH: loadSize('res'),
+    setPanelSize: (k, px) => { set(k === 'side' ? { sideW: px } : { resH: px }); try { localStorage.setItem(sizeKey(k), String(px)); } catch { /* */ } },
     hideSide: false, hideRes: false, intro: (() => { try { return !localStorage.getItem('nikola-sombras-intro'); } catch { return false; } })(), colorBy: 'celda', stale: false, rec: null, recStale: false,
     day: null, yearRes: null, busy: null, error: null, pvgisCache: null,
     resetStorage: () => { clearTimeout(saveT); saveT = undefined; try { localStorage.removeItem(KEY); } catch { /* */ } },
