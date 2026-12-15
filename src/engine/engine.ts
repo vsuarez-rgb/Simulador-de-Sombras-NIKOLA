@@ -271,7 +271,8 @@ export interface StepOpts { albedo?: number; sub?: number; doy?: number; el?: nu
  *  - cells: fracción sombreada de cada celda (0..1)
  *  - Gbc: componente "direccional" (directa + circunsolar) que se sombrea celda a celda
  *  - Gdu: componente uniforme (difusa isotrópica + horizonte, ya descontado el cielo bloqueado, + albedo)
- *  - Gref: irradiancia total sin ninguna sombra
+ *  - Gref: irradiancia total sin ninguna sombra (Gtot es la misma)
+ *  - Psh: irradiancia equivalente; la pérdida eléctrica del módulo es 1 − Psh/Gtot
  */
 export interface ModStep { geom: number; Gb: number; Gbc: number; Gdu: number; Gref: number; GdLost: number; Gtot: number; Psh: number; cells: Float32Array; Isub: number[] }
 export function computeStep(lay: Layout, sv: V3, irr: Irr, fdiff: number[], opts: StepOpts = {}): ModStep[] {
@@ -317,7 +318,9 @@ export function computeStep(lay: Layout, sv: V3, irr: Irr, fdiff: number[], opts
     const Gbc = Gb + Gcirc;
     const Gdu = Math.max(0, (Giso + Ghor) * (1 - fd) + Gr);
     const Gref = Math.max(0, Gbc + Giso + Ghor + Gr);
-    // Modelo rápido por módulo (3 diodos bypass): corriente de cada substring limitada por su celda más sombreada.
+    // Modelo rápido por módulo (3 diodos bypass), solo de RESPALDO: exagera las sombras parciales de celda porque supone
+    // que el módulo trabaja en Isc. applyModuleLoss (electrical.ts) reemplaza este Psh por el de la curva I-V cuando hay
+    // parámetros de celda; Isub se sigue mostrando en el detalle del módulo. Corriente de cada substring limitada por su celda más sombreada.
     // En half-cut, el par de mitades suma sus corrientes: (mín. mitad A + mín. mitad B) / 2, normalizado.
     const mA = [Infinity, Infinity, Infinity], mB = [Infinity, Infinity, Infinity];
     for (let iv = 0; iv < m.nv; iv++) for (let iu = 0; iu < m.nu; iu++) {

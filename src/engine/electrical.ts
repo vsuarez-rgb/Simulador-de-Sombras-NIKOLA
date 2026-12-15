@@ -354,6 +354,43 @@ export function electricalStep(lay: Layout, res: ModStep[], es: ElecSetup, withM
   return out;
 }
 
+// ---------- pérdida eléctrica por módulo ----------
+const hasShade = (r: ModStep) => { for (let i = 0; i < r.cells.length; i++) if (r.cells[i]) return true; return false; };
+/** El modelo de celda es utilizable (la ficha tiene Voc, Isc, Vmp, Imp y número de celdas). */
+const validCell = (c: CellModel | null | undefined): c is CellModel => !!c && [c.a, c.I0, c.Rs, c.isc, c.nSer, c.perSub].every(Number.isFinite) && c.I0 > 0 && c.isc > 0 && c.nSer > 0;
+/** MPP (W) de un módulo con su sombra celda a celda, con las mismas curvas I-V y rejilla que usan los strings. */
+export function shadedModuleMpp(lay: Layout, mi: number, r: ModStep, c: CellModel): number {
+  const { subs } = moduleSubstrings(lay, mi, r, c);
+  const imax = Math.max(0.01, (c.isc * r.Gref) / 1000 * c.nPar, ...subs.map(s => s.imax));
+  let best = 0;
+  for (const I of currentGrid([subs], imax)) best = Math.max(best, I * vModule(I, subs));
+  return best;
+}
+/**
+ * Irradiancia equivalente del módulo, Psh = Gtot · Pmpp_sombra / Pmpp_ref, de modo que 1 − ΣPsh/ΣGtot es su pérdida
+ * eléctrica en cualquier período. mppString es el MPP ya calculado por electricalStep en el mismo instante.
+ */
+export function modulePsh(lay: Layout, mi: number, r: ModStep, c: CellModel, mppString?: number): number {
+  const ref = uniformMpp(r.Gref, c).p;
+  if (!(ref > 0)) return r.Gtot;
+  // Sin sombra directa no hace falta la curva: todas las celdas reciben lo mismo. Sin difusa bloqueada Psh = Gtot;
+  // si la hay, se usa el MPP uniforme a la irradiancia recibida (así no salta al aparecer la primera sombra).
+  if (!hasShade(r)) { const g = r.Gbc + r.Gdu; return g >= r.Gref * (1 - 1e-9) ? r.Gtot : r.Gtot * uniformMpp(g, c).p / ref; }
+  return r.Gtot * Math.min(1, (mppString ?? shadedModuleMpp(lay, mi, r, c)) / ref);
+}
+/**
+ * Reemplaza en cada módulo el Psh de la fórmula rápida de computeStep por el de su curva I-V.
+ * Si faltan los parámetros de celda se conserva la fórmula rápida como respaldo.
+ * el y strings: resultado eléctrico del mismo instante, para no calcular dos veces el MPP de los módulos con string.
+ */
+export function applyModuleLoss(lay: Layout, res: ModStep[], c: CellModel | null | undefined, el?: StepElec, strings: StringDef[] = []): ModStep[] {
+  if (!validCell(c)) return res;
+  const known = new Map<number, number>();
+  if (el) for (const s of strings) for (const mi of s.mods) known.set(mi, el.modMppEach[mi]);
+  res.forEach((r, mi) => { r.Psh = modulePsh(lay, mi, r, c, known.get(mi)); });
+  return res;
+}
+
 /** Temperatura de celda (modelo NOCT). */
 export const cellTemp = (es: ElecSetup, ta: number, gpoa: number) => ta + ((es.noct - 20) / 800) * gpoa;
 /** Factor de temperatura sobre la potencia (γ Pmax). */

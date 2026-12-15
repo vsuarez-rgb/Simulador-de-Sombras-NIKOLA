@@ -1,5 +1,5 @@
 import { accumulate, arrayStats, clearSky, computeStep, dayOfYear, newAcc, summarize, sunPosition, sunVector, type Irr, type Layout, type ModSummary, type V3 } from './engine';
-import { electricalStep, tempFactor, voltFactor, type ElecSetup } from './electrical';
+import { applyModuleLoss, electricalStep, tempFactor, voltFactor, type ElecSetup, type StepElec } from './electrical';
 import type { Weather } from './project';
 
 export interface SimParams { lat: number; lon: number; tz: number; albedo: number; sub: number }
@@ -43,11 +43,11 @@ export function run(lay: Layout, fdiff: number[], sp: SimParams, steps: Step[], 
   const every = Math.max(1, Math.floor(steps.length / 50));
   steps.forEach((st, k) => {
     const res = computeStep(lay, st.sv, st.irr, fdiff, { albedo: sp.albedo, sub: sp.sub, doy: st.doy, el: st.el });
-    accumulate(acc, res, st.w); accumulate(months[st.month - 1].acc, res, st.w);
-    let ch = zero();
+    let ch = zero(), step: StepElec | undefined;
     if (es && E) {
       const gAvg = res.reduce((s, r) => s + r.Gref, 0) / Math.max(1, res.length), tf = tempFactor(es, st.ta, gAvg), w = (st.w * tf) / 1000;
       const el = electricalStep(lay, res, es, marginal, undefined, voltFactor(es, st.ta, gAvg));
+      step = el;
       E.ref += el.ref * w; E.irr += el.irr * w; E.modMpp += el.modMpp * w; E.free += el.free * w; E.actual += el.actual * w; E.noOpt += el.noOpt * w; E.allOpt += el.allOpt * w;
       el.strings.forEach((s, i) => {
         const S = E.strings[i]; S.actual += s.actual * w; S.modMpp += s.modMpp * w; S.irr += s.irr * w; S.ref += s.ref * w;
@@ -59,6 +59,9 @@ export function run(lay: Layout, fdiff: number[], sp: SimParams, steps: Step[], 
       ch = { ref: el.ref * w, irr: el.irr * w, mod: el.modMpp * w, free: el.free * w, act: el.actual * w };
       const mc = months[st.month - 1].c; (Object.keys(ch) as (keyof Chain)[]).forEach(q => { mc[q] += ch[q]; });
     }
+    // después de electricalStep, para reutilizar el MPP de los módulos con string
+    applyModuleLoss(lay, res, es?.cell, step, es?.strings);
+    accumulate(acc, res, st.w); accumulate(months[st.month - 1].acc, res, st.w);
     if (st.w <= 0.1) { const a = arrayStats(res); prof.push({ h: st.h, sombra: a.sombra, poa: a.poa, ...perdidas(ch) }); }
     if (onProgress && k % every === 0) onProgress(k / steps.length);
   });
@@ -68,7 +71,7 @@ export function run(lay: Layout, fdiff: number[], sp: SimParams, steps: Step[], 
     return { sombra: gb > 0 ? gbs / gb : 0, kwh: mo.c.act, ...perdidas(mo.c) };
   });
   const mods = summarize(acc);
-  // con modelo eléctrico, la pérdida eléctrica de cada módulo sale de su curva IV (la misma de los strings)
+  // módulos con string: misma curva IV, ponderada por energía (con temperatura) para que coincida con "Pérdida propia"
   if (E && es) {
     const enString = new Set(es.strings.flatMap(s => s.mods));
     mods.forEach((m, i) => { const em = E.mods[i]; if (em.ref > 0 && enString.has(i)) m.perdElec = Math.max(0, 1 - em.mpp / em.ref); });

@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { clearSky, computeStep, dayOfYear, diffuseShading, sunPosition, sunVector, type Layout, type ModStep } from '../engine/engine';
 import { buildLayout, optimizerOf, resolveStrings, type FieldInfo, type Project, type ResolvedStrings } from '../engine/project';
-import { fitCell, type ElecSetup } from '../engine/electrical';
+import { applyModuleLoss, fitCell, type ElecSetup } from '../engine/electrical';
 import { useStore } from '../store';
 
 export interface SimCtx {
@@ -34,8 +34,9 @@ export function useSimState(): SimCtx {
   const instant = useMemo(() => {
     if (sun.el <= 0 || fdiff.length !== lay.modules.length) return null;
     const { y, m, d } = parseFecha(fecha);
-    return computeStep(lay, sun.vec, sun.irr, fdiff, { albedo: project.site.albedo, sub, doy: dayOfYear(y, m, d), el: sun.el });
-  }, [lay, fdiff, sun, sub, project.site.albedo, fecha]);
+    const res = computeStep(lay, sun.vec, sun.irr, fdiff, { albedo: project.site.albedo, sub, doy: dayOfYear(y, m, d), el: sun.el });
+    return applyModuleLoss(lay, res, fitCell(project.modulo));
+  }, [lay, fdiff, sun, sub, project.site.albedo, project.modulo, fecha]);
   const { rs, es } = useMemo(() => elecSetup(project, lay), [project, lay]);
   return { lay, fieldInfo, fdiff, sun, instant, rs, es };
 }
