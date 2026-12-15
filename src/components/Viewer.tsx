@@ -229,7 +229,7 @@ function ModuleMesh({ m, t, idx }: { m: Module; t: Table; idx: number }) {
   // si cambió la cantidad de módulos los resultados ya no se pueden asociar a cada módulo
   const heatMode = mode !== 'instante' && !!R && R.mods.length === nMods;
   const cells = heatMode ? R!.mods[idx]?.cell : instant?.[idx]?.cells ?? null;
-  const em = heatMode ? R!.elec?.mods[idx] : undefined, imp = em && em.mpp > 0 ? moduleImpact(em) : null;
+  const em = heatMode ? R!.elec?.mods[idx] : undefined, imp = em && em.s >= 0 ? moduleImpact(em) : null;
   const panel = !heatMode || colorBy === 'celda' ? undefined
     : colorBy === 'panel' ? R!.mods[idx]?.perdElec
       : imp && em!.ref > 0 ? Math.max(0, (colorBy === 'propia' ? imp.propia : imp.costo) / em!.ref) : 0;

@@ -320,3 +320,14 @@ label.big select{font-size:13px;padding:7px 8px;font-family:var(--tit);font-weig
 .cmprow .track{height:16px;background:var(--azulb);border-radius:4px;overflow:hidden}
 .cmprow .fill{height:100%;border-radius:4px}
 .fill.con{background:var(--am)}.fill.sin{background:#8aa0ae}.fill.opt{background:#2FA35A}
+.cmp .flujo{width:auto;margin:8px 0 4px;min-width:min(100%,420px)}
+.cmp .flujo td:last-child{text-align:right;white-space:nowrap;font-family:var(--tit);font-weight:600}
+.cmp .flujo td{text-align:left}
+.cmp .flujo tr.tot td{border-top:1px solid var(--am);color:var(--am)}
+.cmp .flujo .up{color:#7fd39a}.cmp .flujo .down{color:#ff9d8f}
+td.sindato{color:var(--txt3);font-style:italic;font-size:10px}
+td.sindato[title]{min-width:112px}
+/* desglose de la pérdida total */
+.desg{display:grid;gap:3px;margin:6px 0;font-size:11px}
+.desg div{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid var(--linea);padding-bottom:2px}
+.desg b{font-family:var(--tit)}

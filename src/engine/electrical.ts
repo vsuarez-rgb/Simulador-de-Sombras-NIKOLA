@@ -355,7 +355,8 @@ export function electricalStep(lay: Layout, res: ModStep[], es: ElecSetup, withM
 }
 
 // ---------- pérdida eléctrica por módulo ----------
-const hasShade = (r: ModStep) => { for (let i = 0; i < r.cells.length; i++) if (r.cells[i]) return true; return false; };
+/** Alguna celda del módulo tiene sombra directa. */
+export const hasShade = (r: ModStep) => { for (let i = 0; i < r.cells.length; i++) if (r.cells[i]) return true; return false; };
 /** El modelo de celda es utilizable (la ficha tiene Voc, Isc, Vmp, Imp y número de celdas). */
 const validCell = (c: CellModel | null | undefined): c is CellModel => !!c && [c.a, c.I0, c.Rs, c.isc, c.nSer, c.perSub].every(Number.isFinite) && c.I0 > 0 && c.isc > 0 && c.nSer > 0;
 /** MPP (W) de un módulo con su sombra celda a celda, con las mismas curvas I-V y rejilla que usan los strings. */

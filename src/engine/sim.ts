@@ -1,5 +1,5 @@
 import { accumulate, arrayStats, clearSky, computeStep, dayOfYear, newAcc, summarize, sunPosition, sunVector, type Irr, type Layout, type ModSummary, type V3 } from './engine';
-import { applyModuleLoss, electricalStep, tempFactor, voltFactor, type ElecSetup, type StepElec } from './electrical';
+import { applyModuleLoss, electricalStep, hasShade, tempFactor, uniformMpp, voltFactor, type ElecSetup, type StepElec } from './electrical';
 import type { Weather } from './project';
 
 export interface SimParams { lat: number; lon: number; tz: number; albedo: number; sub: number }
@@ -16,8 +16,24 @@ export interface ElecResult {
   ref: number; irr: number; modMpp: number; free: number; actual: number; noOpt: number; allOpt: number;
   strings: { name: string; n: number; mppt: number; actual: number; modMpp: number; irr: number; ref: number; vmpMax: number }[];
   /** por módulo (kWh): MPP propio, referencia sin sombra, cambio al sacarlo (−aporte neto), ganancia con optimizador y sin sombra */
-  mods: { mpp: number; ref: number; removeGain: number; optGain: number; unshadeGain: number }[];
+  mods: ElecMod[];
 }
+export interface ElecMod {
+  mpp: number; ref: number; removeGain: number; optGain: number; unshadeGain: number;
+  /** string del módulo (−1 = sin string: no entra en la energía) */
+  s: number;
+  /** al sacarlo, su string queda bajo el mínimo del MPPT (o ya lo estaba): removeGain no mide el aporte del módulo */
+  fuera: boolean;
+  /** aporte separado por instante: sin sombra directa, y con sombra directa lo que suma y lo que resta (kWh; sol + suma − resta = aporte) */
+  sol: number; suma: number; resta: number;
+  /** horas del período con y sin sombra directa en el módulo */
+  hSol: number; hSombra: number;
+}
+/**
+ * Al sacar un módulo de un string de n, ¿queda bajo el voltaje mínimo del MPPT? Con Vmp de ficha (25 °C), igual que el
+ * aviso de strings cortos. Un string que ya está bajo el mínimo también cuenta.
+ */
+export const quedaBajoMppt = (n: number, vmp: number, mpptMin: number) => (n > 1 ? n - 1 : n) * vmp < mpptMin;
 export interface DayResult { kind: 'dia'; mods: ModSummary[]; prof: DayProfile[]; elec: ElecResult | null }
 export interface YearResult { kind: 'anio'; mods: ModSummary[]; months: MonthStat[]; fuente: string; elec: ElecResult | null }
 
@@ -25,10 +41,14 @@ export interface Step { sv: V3; el: number; irr: Irr; doy: number; ta: number; w
 
 function newElec(lay: Layout, es: ElecSetup | null): ElecResult | null {
   if (!es) return null;
+  const vmp = uniformMpp(1000, es.cell).v;
   return {
     ref: 0, irr: 0, modMpp: 0, free: 0, actual: 0, noOpt: 0, allOpt: 0,
     strings: es.strings.map(s => ({ name: s.name, n: s.mods.length, mppt: s.mppt, actual: 0, modMpp: 0, irr: 0, ref: 0, vmpMax: 0 })),
-    mods: lay.modules.map(() => ({ mpp: 0, ref: 0, removeGain: 0, optGain: 0, unshadeGain: 0 })),
+    mods: lay.modules.map((_, i) => {
+      const s = es.strings.findIndex(x => x.mods.includes(i));
+      return { mpp: 0, ref: 0, removeGain: 0, optGain: 0, unshadeGain: 0, s, fuera: s >= 0 && quedaBajoMppt(es.strings[s].mods.length, vmp, es.mpptMin), sol: 0, suma: 0, resta: 0, hSol: 0, hSombra: 0 };
+    }),
   };
 }
 
@@ -55,6 +75,8 @@ export function run(lay: Layout, fdiff: number[], sp: SimParams, steps: Step[], 
       });
       for (let i = 0; i < lay.modules.length; i++) {
         const M = E.mods[i]; M.mpp += el.modMppEach[i] * w; M.ref += el.modRef[i] * w; M.removeGain += el.removeGain[i] * w; M.optGain += el.optGain[i] * w; M.unshadeGain += el.unshadeGain[i] * w;
+        const ap = -el.removeGain[i] * w;
+        if (hasShade(res[i])) { M.hSombra += st.w; if (ap >= 0) M.suma += ap; else M.resta -= ap; } else { M.hSol += st.w; M.sol += ap; }
       }
       ch = { ref: el.ref * w, irr: el.irr * w, mod: el.modMpp * w, free: el.free * w, act: el.actual * w };
       const mc = months[st.month - 1].c; (Object.keys(ch) as (keyof Chain)[]).forEach(q => { mc[q] += ch[q]; });
@@ -138,6 +160,11 @@ export function comparePanel(e: ElecResult, i: number): PanelCompare | null {
   return { con: e.actual, sin: e.actual + m.removeGain, opt: e.actual + m.optGain, aporte: -m.removeGain, ref: m.ref, frac: -m.removeGain / m.ref };
 }
 
+/** Pérdida total por sombra (1 − actual / sin sombra) y su desglose; solo cuenta los módulos en strings. null si no hay ninguno. */
+export function perdidaTotal(e: ElecResult): (Perdidas & { total: number }) | null {
+  return e.ref > 0 ? { total: 1 - e.actual / e.ref, ...perdidas({ ref: e.ref, irr: e.irr, mod: e.modMpp, free: e.free, act: e.actual }) } : null;
+}
+
 /** Impacto de la sombra de un módulo sobre su string/MPPT (kWh del período). */
 export interface ModImpact {
   /** lo que pierde el módulo solo, en su propio MPP, frente a sin sombra */
@@ -149,7 +176,7 @@ export interface ModImpact {
   /** el costo en el string supera a la pérdida propia: el módulo arrastra a los demás */
   arrastra: boolean;
 }
-export function moduleImpact(m: ElecResult['mods'][number]): ModImpact {
+export function moduleImpact(m: Pick<ElecMod, 'mpp' | 'ref' | 'removeGain' | 'optGain' | 'unshadeGain'>): ModImpact {
   const propia = Math.max(0, m.ref - m.mpp), costo = m.unshadeGain - propia, aporte = -m.removeGain;
   // umbral de 0,5 % de la energía sin sombra del módulo para no marcar diferencias de redondeo
   return { propia, costo, aporte, arrastra: costo > propia && costo > 0.005 * m.ref };

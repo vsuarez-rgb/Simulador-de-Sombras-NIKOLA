@@ -6,6 +6,7 @@ import { parseWeather, weatherSummary } from '../engine/weather';
 import { analyzeDay, analyzeYear } from '../sim/analyze';
 import { daySummary, hhmm } from '../sim/sunpath';
 import { STRING_COLORS, pct } from '../sim/viz';
+import { perdidaTotal } from '../engine/sim';
 import { goStep, NUDGE, panelTargetOf, STEPS, useStore, type Clima, type Sel, type Tab } from '../store';
 import { parseFecha, useSim } from '../sim/useSim';
 import { H3, Num, Row, Seg } from './ui';
@@ -416,7 +417,10 @@ function Simular() {
   const [periodo, setPeriodo] = useState<'dia' | 'anio'>(mode === 'dia' ? 'dia' : 'anio');
   const R = periodo === 'dia' ? day : yearRes, ok = !!R && R.mods.length === sim.lay.modules.length;
   const W = ok ? R!.mods.reduce((s, r) => s + r.Gtot, 0) || 1 : 1;
-  const perd = ok ? R!.mods.reduce((s, r) => s + r.perdElec * r.Gtot, 0) / W : 0;
+  const el = ok ? R!.elec : null, pt = el && perdidaTotal(el), per = periodo === 'anio' ? 'en el año' : 'en el día';
+  // los módulos sin string no entran en la pérdida total: se informan aparte, con su pérdida propia
+  const sueltos = el ? R!.mods.map((r, i) => ({ r, i })).filter(x => el.mods[x.i].s < 0) : [], wS = sueltos.reduce((s, x) => s + x.r.Gtot, 0) || 1;
+  const perdS = sueltos.reduce((s, x) => s + x.r.perdElec * x.r.Gtot, 0) / wS;
   const sombra = ok ? R!.mods.reduce((s, r) => s + r.sombraDirecta * r.Gtot, 0) / W : 0;
   if (!sim.lay.modules.length) return <div className="warn">⚠ Primero agrega paneles en el paso Paneles.</div>;
   return (
@@ -438,8 +442,16 @@ function Simular() {
       {busy != null && <div className="prog"><div style={{ width: `${Math.round(busy * 100)}%` }} /></div>}
       {error && <div className="warn">⚠ {error}</div>}
       {ok && <div className="card result">
-        <div className="eff"><span>Pérdida de energía por sombra {periodo === 'anio' ? 'en el año' : 'en el día'}</span><b className="xl">{pct(perd)}</b></div>
-        <p className="note">Sombra directa sobre los paneles: {pct(sombra)}. El detalle por módulo está abajo y el color de cada panel en el 3D. En «Con / sin un panel» ves si un panel ayuda o perjudica.</p>
+        {pt ? <>
+          <div className="eff" title="1 − energía con sombra / energía sin sombra, de los paneles que están en strings"><span>Pérdida total de energía por sombra {per}</span><b className="xl">{pct(pt.total)}</b></div>
+          <div className="desg">
+            <div title="Luz directa y difusa que no llega a los paneles"><span>Irradiancia</span><b>{pct(pt.irr)}</b></div>
+            <div title="Sombra desigual dentro de cada panel (diodos bypass)"><span>Eléctrica del módulo</span><b>{pct(pt.mod)}</b></div>
+            <div title="Desajuste entre los paneles del string y ventana de voltaje del MPPT"><span>String + MPPT</span><b>{pct(pt.str + pt.win)}</b></div>
+          </div>
+        </> : <div className="warn">⚠ Ningún panel está en un string: no hay energía que comparar. Asígnalos en el paso Eléctrico.</div>}
+        {sueltos.length > 0 && <div className="warn">⚠ {sueltos.length} módulo(s) sin string, fuera de esta cifra: {sueltos.slice(0, 6).map(x => sim.lay.modules[x.i].id).join(', ')}{sueltos.length > 6 ? '…' : ''}. Cada uno por separado perdería {pct(perdS)} en promedio.</div>}
+        <p className="note">Sombra directa: {pct(sombra)}. Es la parte de la luz directa que queda tapada, no la pérdida de energía. El detalle por módulo está abajo y el color de cada panel en el 3D. En «Con / sin un panel» ves si un panel ayuda o perjudica.</p>
         {stale && <div className="warn">⚠ Cambiaste algo después de simular: vuelve a simular.</div>}
       </div>}
       <More label="Precisión del cálculo">

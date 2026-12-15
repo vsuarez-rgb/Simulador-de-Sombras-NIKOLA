@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { moduleImpact, perdidas, type ElecResult, type Perdidas } from '../engine/sim';
+import { moduleImpact, perdidas, perdidaTotal, type ElecResult, type Perdidas } from '../engine/sim';
 import { analyzeDay, analyzeRec, analyzeYear } from '../sim/analyze';
 import { useSim } from '../sim/useSim';
 import { heat, pct } from '../sim/viz';
@@ -36,8 +36,10 @@ const COLS: Record<Mode, Col[]> = {
   dia: [{ k: 'a', t: 'Sombra directa' }, { k: 'b', t: 'Pérdida irradiancia' }, { k: 'c', t: 'Pérdida eléctrica' }, ...IMPACTO],
   anio: [{ k: 'a', t: 'Sombra directa' }, { k: 'b', t: 'Pérdida irradiancia' }, { k: 'c', t: 'Pérdida eléctrica' }, ...IMPACTO],
 };
+const SIN_STRING = 'sin string', FUERA = 'string fuera de ventana MPPT';
+const TIP_FUERA = 'Al sacar este módulo, su string queda bajo el voltaje mínimo del MPPT (o ya lo está): la diferencia de energía mide la caída del string completo, no el aporte del módulo.';
 /** a–c: fracciones; d–f: kWh del período (NaN si el módulo no está en un string o no hay análisis eléctrico). */
-interface RowT { i: number; id: string; a: number; b: number; c: number; d: number; e: number; f: number; arrastra: boolean }
+interface RowT { i: number; id: string; a: number; b: number; c: number; d: number; e: number; f: number; arrastra: boolean; nota?: typeof SIN_STRING | typeof FUERA }
 
 export function useRows(): { rows: RowT[]; have: boolean } {
   const { lay, instant, fdiff } = useSim();
@@ -53,8 +55,8 @@ export function useRows(): { rows: RowT[]; have: boolean } {
     if (!R || R.mods.length !== lay.modules.length) return { have: false, rows: [] };
     return {
       have: true, rows: lay.modules.map((m, i) => {
-        const em = R.elec?.mods[i], x = em && em.mpp > 0 ? moduleImpact(em) : null;
-        return { i, id: m.id, a: R.mods[i].sombraDirecta, b: R.mods[i].perdIrr, c: R.mods[i].perdElec, d: x?.propia ?? NaN, e: x?.costo ?? NaN, f: x?.aporte ?? NaN, arrastra: !!x?.arrastra };
+        const em = R.elec?.mods[i], x = em && em.s >= 0 ? moduleImpact(em) : null;
+        return { i, id: m.id, a: R.mods[i].sombraDirecta, b: R.mods[i].perdIrr, c: R.mods[i].perdElec, d: x?.propia ?? NaN, e: x?.costo ?? NaN, f: em?.fuera ? NaN : x?.aporte ?? NaN, arrastra: !!x?.arrastra, nota: em && em.s < 0 ? SIN_STRING : em?.fuera ? FUERA : undefined };
       }),
     };
   }, [mode, lay, instant, fdiff, day, yearRes]);
@@ -62,8 +64,8 @@ export function useRows(): { rows: RowT[]; have: boolean } {
 const fmtCell = (c: Col, v: number) => (Number.isNaN(v) ? '—' : c.kwh ? kwh(v) : pct(v));
 export function rowsToCsv(mode: Mode, rows: RowT[]) {
   const cols = COLS[mode], num = (c: Col, v: number) => (Number.isNaN(v) ? '' : (c.kwh ? v : 100 * v).toFixed(2).replace('.', ','));
-  const head = ['Módulo', ...cols.map(c => c.t + (c.kwh ? ' (kWh)' : ' (%)')), ...(mode === 'instante' ? [] : ['Arrastra al string'])];
-  return [head.join(';'), ...rows.map(r => [r.id, ...cols.map(c => num(c, r[c.k])), ...(mode === 'instante' ? [] : [r.arrastra ? 'sí' : ''])].join(';'))].join('\n');
+  const head = ['Módulo', ...cols.map(c => c.t + (c.kwh ? ' (kWh)' : ' (%)')), ...(mode === 'instante' ? [] : ['Arrastra al string', 'Nota'])];
+  return [head.join(';'), ...rows.map(r => [r.id, ...cols.map(c => num(c, r[c.k])), ...(mode === 'instante' ? [] : [r.arrastra ? 'sí' : '', r.nota ?? ''])].join(';'))].join('\n');
 }
 
 function Chart() {
@@ -144,7 +146,12 @@ export default function Results() {
   const [sort, setSort] = useState<{ k: keyof RowT; d: number } | null>(null);
   const list = useMemo(() => {
     if (!sort) return rows;
-    return [...rows].sort((x, y) => (sort.k === 'id' ? sort.d * (x.i - y.i) : sort.d * ((x[sort.k] as number) - (y[sort.k] as number))));
+    // los módulos sin dato (sin string o fuera de ventana) van siempre al final
+    return [...rows].sort((x, y) => {
+      if (sort.k === 'id') return sort.d * (x.i - y.i);
+      const a = x[sort.k] as number, b = y[sort.k] as number;
+      return Number.isNaN(a) || Number.isNaN(b) ? +Number.isNaN(a) - +Number.isNaN(b) : sort.d * (a - b);
+    });
   }, [rows, sort]);
 
   const ctx = { lay, fdiff, es };
@@ -158,7 +165,8 @@ export default function Results() {
       const R = (mode === 'dia' ? day : yearRes)!, W = R.mods.reduce((s, r) => s + r.Gtot, 0) || 1;
       const wavg = (k: 'sombraDirecta' | 'perdIrr' | 'perdElec') => R.mods.reduce((s, r) => s + r[k] * r.Gtot, 0) / W;
       const worst = rows.reduce((a, b) => (b.c > a.c ? b : a));
-      kpis = [['Sombra directa', pct(wavg('sombraDirecta')), 'ponderada'], ['Pérdida irradiancia', pct(wavg('perdIrr')), 'directa + difusa'], ['Pérdida eléctrica', pct(wavg('perdElec')), 'con bypass'], ['Peor módulo', worst.id, pct(worst.c)]];
+      const pt = R.elec && perdidaTotal(R.elec);
+      kpis = [['Pérdida total', pt ? pct(pt.total) : '—', 'energía, en strings'], ['Sombra directa', pct(wavg('sombraDirecta')), 'luz directa tapada'], ['Pérdida irradiancia', pct(wavg('perdIrr')), 'directa + difusa'], ['Pérdida eléctrica', pct(wavg('perdElec')), 'cada módulo solo'], ['Peor módulo', worst.id, pct(worst.c)]];
     }
   }
   const colorKey = mode === 'instante' ? 'a' : 'c';
@@ -189,7 +197,10 @@ export default function Results() {
           <tbody>{list.map(r => (
             <tr key={r.i} className={r.i === selModule ? 'sel' : ''} onClick={() => set({ selModule: r.i })}>
               <td><span className="chip" style={{ background: heat(r[colorKey]) }} />{r.id}{r.arrastra && <span className="drag" title="El costo en el string supera a su pérdida propia: este módulo arrastra a los demás de su string.">⚠</span>}</td>
-              {COLS[mode].map(c => <td key={c.k} className={c.k === 'f' && r.f < 0 ? 'neg' : undefined}>{fmtCell(c, r[c.k])}</td>)}
+              {COLS[mode].map(c => {
+                const nota = c.kwh && Number.isNaN(r[c.k]) ? r.nota : undefined;
+                return <td key={c.k} title={nota === FUERA ? TIP_FUERA : undefined} className={nota ? 'sindato' : c.k === 'f' && r.f < 0 ? 'neg' : undefined}>{nota ?? fmtCell(c, r[c.k])}</td>;
+              })}
             </tr>))}</tbody>
         </table>}
       </div>
@@ -276,8 +287,10 @@ function ElecPanel({ elec, periodo }: { elec: ElecResult | null; periodo: string
     ['Optimizadores en todos', E.allOpt, '', bloqueado ? 'no aplica' : undefined],
   ] : [];
   const pendientes = rec ? rec.keys.filter(k => !optimizados.includes(k)) : [];
-  const recRem = elec ? elec.mods.map((m, i) => ({ i, g: m.removeGain, own: m.ref })).filter(x => rs.stringOf[x.i] >= 0 && x.own > 0)
+  const recRem = elec ? elec.mods.map((m, i) => ({ i, g: m.removeGain, own: m.ref, fuera: m.fuera })).filter(x => rs.stringOf[x.i] >= 0 && x.own > 0 && !x.fuera)
     .map(x => ({ ...x, frac: -x.g / x.own })).filter(x => x.frac < 0.6).sort((a, b) => a.frac - b.frac).slice(0, 5) : [];
+  // strings en los que sacar un módulo los deja bajo el mínimo del MPPT: ahí no se evalúa eliminar
+  const fuera = elec ? elec.strings.map((s, si) => ({ s, mods: elec.mods.map((m, i) => ({ m, i })).filter(x => x.m.s === si && x.m.fuera).map(x => lay.modules[x.i]?.id) })).filter(x => x.mods.length) : [];
   return (
     <div className="elec">
       {!E && <p className="note">Simula el día o el año para comparar configuraciones, o calcula directamente la recomendación de optimizadores (año).</p>}
@@ -328,10 +341,11 @@ function ElecPanel({ elec, periodo }: { elec: ElecResult | null; periodo: string
         </>}
       </>}
 
-      {recRem.length > 0 && <div className="lbl" style={{ marginTop: 10 }}>Módulos que conviene evaluar</div>}
+      {(recRem.length > 0 || fuera.length > 0) && <div className="lbl" style={{ marginTop: 10 }}>Módulos que conviene evaluar</div>}
       {recRem.map(x => (
         <div className="rec" key={'r' + x.i}><span><b>{x.g > 0 ? 'Eliminar' : 'Evaluar eliminar'} {lay.modules[x.i].id}</b>: {x.g > 0 ? '+' : '−'}{kwh(Math.abs(x.g))} kWh/{periodo} — aporta solo {pct(Math.max(0, x.frac))} de lo que daría sin sombra</span>
           <button className="btn ter" onClick={() => { setElec({ excluidos: [...useStore.getState().project.elec.excluidos, key(x.i)] }); set({ selModule: x.i }); }}>Excluir</button></div>))}
+      {fuera.map(x => <div className="rec" key={'f' + x.s.name} title={TIP_FUERA}><span><b>{x.s.name}: string fuera de ventana MPPT</b> al sacar un módulo ({x.mods.join(', ')}). No se evalúa eliminarlos: el string necesita más módulos para alcanzar el voltaje mínimo.</span></div>)}
       <p className="note">Optimizador modelado tipo «buck»: entrega su MPP × η (con tope en su potencia máxima) cuando la corriente del string es mayor o igual a su Impp. «Optimizadores en todos» se calcula como el string con optimizadores en cada módulo, respetando la ventana del MPPT.</p>
     </div>
   );
