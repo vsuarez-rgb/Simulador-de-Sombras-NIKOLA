@@ -16,6 +16,8 @@ export interface StringDef { name: string; mppt: number; mods: number[] }
 export interface ElecSetup {
   cell: CellModel; strings: StringDef[]; optimized: number[];
   mpptMin: number; mpptMax: number; optEff: number; gammaP: number; noct: number;
+  /** coeficiente de Voc (%/°C): escala los voltajes frente a la ventana del MPPT según la temperatura de celda */
+  betaVoc?: number;
   /** búsqueda global del MPP (por defecto sí); con false, máximo local desde el MPP sin sombra */
   mpptGlobal?: boolean;
   /** potencia máxima que entrega un optimizador (W); sin límite si no se indica */
@@ -253,9 +255,17 @@ function currentAt(c: Curve, v: number) {
   return I[lo] + ((V[lo] - v) / dv) * (I[hi] - I[lo]);
 }
 
+/**
+ * Cadena de pérdidas de un instante (W; telescópica: cada escenario parte del anterior):
+ *  ref    – todos los módulos sin sombra, cada uno en su MPP
+ *  irr    – cada módulo en su MPP con la irradiancia promedio que realmente le llega (pérdida por irradiancia)
+ *  modMpp – cada módulo en su propio MPP con su sombra celda a celda y diodos bypass (pérdida eléctrica en el módulo)
+ *  free   – MPPT con búsqueda global y sin ventana de voltaje (pérdida por mismatch en string / MPPT)
+ *  actual – MPPT real: ventana de voltaje y tipo de búsqueda (pérdida por ventana / seguimiento)
+ */
 export interface StepElec {
-  ref: number; modMpp: number; actual: number; noOpt: number; allOpt: number;
-  strings: { actual: number; modMpp: number; ref: number; v: number }[];
+  ref: number; irr: number; modMpp: number; free: number; actual: number; noOpt: number; allOpt: number;
+  strings: { actual: number; modMpp: number; irr: number; ref: number; v: number }[];
   modMppEach: Float64Array; modRef: Float64Array;
   /** cambio de potencia del MPPT al sacar el módulo (−aporte neto) */
   removeGain: Float64Array;
@@ -270,12 +280,18 @@ type Mpp = { p: number; i: number };
  * Calcula todos los escenarios eléctricos de un instante (potencias en W).
  * `optSet` reemplaza a es.optimized (lo usa la búsqueda de la recomendación).
  */
-export function electricalStep(lay: Layout, res: ModStep[], es: ElecSetup, withMarginal: boolean | 'opt', optSet?: Set<number>): StepElec {
+export function electricalStep(lay: Layout, res: ModStep[], es: ElecSetup, withMarginal: boolean | 'opt', optSet?: Set<number>, kV = 1): StepElec {
   const c = es.cell, N = lay.modules.length, opt = optSet ?? new Set(es.optimized), eta = es.optEff, optPmax = es.optPmax ?? Infinity;
   const modMppEach = new Float64Array(N), modRef = new Float64Array(N), removeGain = new Float64Array(N), optGain = new Float64Array(N), unshadeGain = new Float64Array(N);
   const refMpp: { p: number; i: number; v: number }[] = res.map(r => uniformMpp(r.Gref, c));
   for (let i = 0; i < N; i++) modRef[i] = refMpp[i].p;
-  const out: StepElec = { ref: 0, modMpp: 0, actual: 0, noOpt: 0, allOpt: 0, strings: [], modMppEach, modRef, removeGain, optGain, unshadeGain };
+  // MPP de cada módulo con la irradiancia promedio de sus celdas (directa sombreada celda a celda + difusa no bloqueada)
+  const irrMod = (mi: number) => {
+    const r = res[mi], n = r.cells.length; let sh = 0;
+    for (let i = 0; i < n; i++) sh += r.cells[i];
+    return uniformMpp(r.Gbc * (1 - sh / Math.max(1, n)) + r.Gdu, c).p;
+  };
+  const out: StepElec = { ref: 0, irr: 0, modMpp: 0, free: 0, actual: 0, noOpt: 0, allOpt: 0, strings: [], modMppEach, modRef, removeGain, optGain, unshadeGain };
   const byMppt = new Map<number, { cur: Curve; noopt: Curve; all: Curve; s: number }[]>();
   const sInfo: { grid: number[]; Vm: Float64Array[]; mpp: Mpp[]; mods: number[]; vref: number }[] = [];
   // optimizador tipo buck: entrega su MPP (limitado a optPmax) × η si la corriente del string ≥ su Impp
@@ -303,16 +319,18 @@ export function electricalStep(lay: Layout, res: ModStep[], es: ElecSetup, withM
     if (!byMppt.has(st.mppt)) byMppt.set(st.mppt, []);
     byMppt.get(st.mppt)!.push(entry);
     sInfo.push({ grid, Vm, mpp, mods: st.mods, vref: st.mods.reduce((s, mi) => s + refMpp[mi].v, 0) });
-    out.strings.push({ actual: 0, modMpp: mpp.reduce((s, x) => s + x.p, 0), ref: st.mods.reduce((s, mi) => s + modRef[mi], 0), v: 0 });
+    out.strings.push({ actual: 0, modMpp: mpp.reduce((s, x) => s + x.p, 0), irr: st.mods.reduce((s, mi) => s + irrMod(mi), 0), ref: st.mods.reduce((s, mi) => s + modRef[mi], 0), v: 0 });
   });
 
   for (const [, list] of byMppt) {
-    const o: MpptOpts = { vmin: es.mpptMin, vmax: es.mpptMax, global: es.mpptGlobal ?? true, v0: list.reduce((s, e) => s + sInfo[e.s].vref, 0) / list.length };
+    // la ventana del inversor está en voltios reales y las curvas a 25 °C: se escala la ventana por 1/kV
+    const o: MpptOpts = { vmin: es.mpptMin / kV, vmax: es.mpptMax / kV, global: es.mpptGlobal ?? true, v0: list.reduce((s, e) => s + sInfo[e.s].vref, 0) / list.length };
     const a = mpptPower(list.map(e => e.cur), o);
     const b = mpptPower(list.map(e => e.noopt), o);
     out.actual += a.p; out.noOpt += b.p;
+    out.free += mpptPower(list.map(e => e.cur), { vmin: 0, vmax: Infinity, global: true, v0: o.v0 }).p;
     if (withMarginal !== 'opt') out.allOpt += mpptPower(list.map(e => e.all), o).p;
-    list.forEach((e, j) => { out.strings[e.s].actual = a.parts[j] ?? 0; out.strings[e.s].v = a.v; });
+    list.forEach((e, j) => { out.strings[e.s].actual = a.parts[j] ?? 0; out.strings[e.s].v = a.v * kV; });
     if (!withMarginal) continue;
     // análisis marginal por módulo: sacarlo, ponerle optimizador o quitarle la sombra (con los demás strings del MPPT en paralelo)
     const base = a.p, curves = list.map(e => e.cur);
@@ -332,12 +350,17 @@ export function electricalStep(lay: Layout, res: ModStep[], es: ElecSetup, withM
       });
     });
   }
-  for (const st of out.strings) { out.ref += st.ref; out.modMpp += st.modMpp; }
+  for (const st of out.strings) { out.ref += st.ref; out.irr += st.irr; out.modMpp += st.modMpp; }
   return out;
 }
 
-/** Factor de temperatura sobre la potencia (modelo NOCT). */
+/** Temperatura de celda (modelo NOCT). */
+export const cellTemp = (es: ElecSetup, ta: number, gpoa: number) => ta + ((es.noct - 20) / 800) * gpoa;
+/** Factor de temperatura sobre la potencia (γ Pmax). */
 export function tempFactor(es: ElecSetup, ta: number, gpoa: number) {
-  const tc = ta + ((es.noct - 20) / 800) * gpoa;
-  return 1 + (es.gammaP / 100) * (tc - 25);
+  return 1 + (es.gammaP / 100) * (cellTemp(es, ta, gpoa) - 25);
+}
+/** Factor de temperatura sobre los voltajes (β Voc), para comparar las curvas con la ventana del MPPT. */
+export function voltFactor(es: ElecSetup, ta: number, gpoa: number) {
+  return 1 + ((es.betaVoc ?? 0) / 100) * (cellTemp(es, ta, gpoa) - 25);
 }

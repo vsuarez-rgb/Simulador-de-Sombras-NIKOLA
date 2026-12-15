@@ -6,7 +6,7 @@ import { parseWeather, weatherSummary } from '../engine/weather';
 import { analyzeDay, analyzeYear } from '../sim/analyze';
 import { daySummary, hhmm } from '../sim/sunpath';
 import { STRING_COLORS, pct } from '../sim/viz';
-import { goStep, NUDGE, STEPS, useStore, type Clima, type Sel, type Tab } from '../store';
+import { goStep, NUDGE, panelTargetOf, STEPS, useStore, type Clima, type Sel, type Tab } from '../store';
 import { parseFecha, useSim } from '../sim/useSim';
 import { H3, Num, Row, Seg } from './ui';
 
@@ -215,7 +215,10 @@ function Casa() {
 function Paneles() {
   const p = useStore(s => s.project), sel = useStore(s => s.sel), { setField, addField, mountField, removeField, setModulo, set } = useStore.getState();
   const { fieldInfo, lay } = useSim(), panelTool = useStore(s => s.panelTool);
-  const [roofVol, setRoofVol] = useState('');
+  const panelTarget = useStore(s => s.panelTarget), groundPoint = useStore(s => s.groundPoint);
+  // destino del próximo campo: el elegido (clic en el 3D o en la lista) o, si no hay, el techo más grande
+  const target = panelTargetOf(p.volumes, panelTarget);
+  const targetName = target === 'suelo' ? 'el suelo' : `el techo de ${p.volumes.find(v => v.id === target)?.nombre}`;
   const f = sel?.kind === 'field' ? p.fields.find(x => x.id === sel.id) : undefined;
   const info = f ? fieldInfo.find(i => i.id === f.id) : undefined;
   const kwp = (lay.modules.length * p.modulo.pmax) / 1000;
@@ -224,7 +227,7 @@ function Paneles() {
       <div className="total"><b>{lay.modules.length}</b> módulos · <b>{kwp.toFixed(2)}</b> kWp</div>
       <Seg value={panelTool} options={[['mover', '✥ Mover campos'], ['modulos', '▦ Quitar / poner módulos']]} onChange={v => set({ panelTool: v })} />
       <p className="note">{panelTool === 'mover'
-        ? <><b>Arrastra</b> un campo en el 3D para moverlo; si lo sueltas sobre otro techo, queda montado en ese techo.</>
+        ? <><b>Arrastra</b> un campo en el 3D para moverlo; si lo sueltas sobre otro techo, queda montado en ese techo. <b>Clic en un techo o en el suelo</b> para elegir dónde va el próximo campo.</>
         : <><b>Clic en un módulo</b> en el 3D para quitarlo; su lugar queda marcado en amarillo y otro clic lo vuelve a poner.</>}</p>
       <div className="list">
         {p.fields.map((x, i) => {
@@ -233,11 +236,12 @@ function Paneles() {
             <b>{x.nombre}</b><span>{n} mód. · {fi?.superficie} · {fi?.tilt.toFixed(0)}° hacia el {rumbo(fi?.azim ?? 0)}{fi?.avisos.length ? ' · ⚠' : ''}</span></button>;
         })}
       </div>
+      <label className="lblsm">Nuevo campo en <span className="am">(o haz clic en un techo o en el suelo del 3D)</span></label>
       <div className="addrow">
-        {p.volumes.length > 1 && <select className="volsel" value={roofVol} onChange={e => setRoofVol(e.target.value)} title="Techo donde se agrega el campo">
-          <option value="">Techo más grande</option>{p.volumes.map(v => <option key={v.id} value={v.id}>{v.nombre}</option>)}</select>}
-        <button className="btn ter" onClick={() => addField('techo', roofVol || undefined)} disabled={!p.volumes.length}>+ Campo en el techo</button>
-        <button className="btn ter" onClick={() => addField('suelo')}>+ Campo en el suelo / carport</button>
+        <select className="volsel" value={target} onChange={e => set({ panelTarget: e.target.value, groundPoint: null })} title="Cuerpo o suelo donde se agrega el próximo campo">
+          {p.volumes.map(v => <option key={v.id} value={v.id}>Techo de: {v.nombre}</option>)}
+          <option value="suelo">Suelo / carport{target === 'suelo' && groundPoint ? ' (punto clicado)' : ''}</option></select>
+        <button className="btn ter" onClick={() => (target === 'suelo' ? addField('suelo', undefined, groundPoint ?? undefined) : addField('techo', target))}>+ Agregar campo en {targetName}</button>
       </div>
       {f && info && <div className="card">
         <label>Nombre<input value={f.nombre} onChange={e => setField(f.id, { nombre: e.target.value })} /></label>
@@ -283,7 +287,7 @@ function Paneles() {
         </div>
       </div>}
       {!f && p.fields.length > 0 && <p className="note">Elige un campo de la lista (o haz clic en él en el 3D) para editarlo.</p>}
-      <p className="note tip"><span className="tipl">Consejo</span>Los módulos que caen sobre una chimenea u otro objeto se quitan solos. Para esquivar algo puntual (una claraboya, una antena), usa «Quitar / poner módulos».</p>
+      <p className="note tip"><span className="tipl">Consejo</span>Los módulos que no caben (fuera del techo, sobre la cumbrera o chocando con una chimenea, un objeto u otro cuerpo) se ven en gris y no se calculan. Para esquivar algo puntual (una claraboya, una antena), usa «Quitar / poner módulos».</p>
       <More label="Módulo y medidas">
         <ModuloPicker />
         <Row cols={3}>

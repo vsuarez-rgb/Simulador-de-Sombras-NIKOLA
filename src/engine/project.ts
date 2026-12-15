@@ -448,6 +448,8 @@ export interface FieldInfo {
   id: string; superficie: string; tilt: number; azim: number; avisos: string[]; corners: V3[];
   /** lugares de módulos quitados a mano: clave y sus 4 esquinas (para volver a ponerlos) */
   vacios: { key: string; corners: V3[] }[];
+  /** lugares donde un módulo no cabe (fuera del techo, cruza la cumbrera, choca con un objeto u otro volumen): se ven en gris y no se calculan */
+  bloqueados: { key: string; corners: V3[]; motivo: string }[];
 }
 
 /** Zona de exclusión de un objeto: polígono en planta (X Este, Y Norte) y rango de alturas. */
@@ -500,8 +502,28 @@ export function buildLayout(p: Project): { lay: Layout; fieldInfo: FieldInfo[] }
     const pitch = coplanar ? (L + 0.05) * Math.cos(beta) : f.pitch;
     const depth = (f.filas - 1) * pitch + L * Math.cos(beta);
     const center: V3 = [f.x, 0, -f.y];
-    const avisos: string[] = [], corners: V3[] = [], vacios: FieldInfo['vacios'] = [], quitados = new Set(f.quitados ?? []);
-    let omitted = 0;
+    const avisos: string[] = [], corners: V3[] = [], vacios: FieldInfo['vacios'] = [], bloqueados: FieldInfo['bloqueados'] = [], quitados = new Set(f.quitados ?? []);
+    const faceName = (x: number, yN: number) => (fv ? volumeFace(fv, x, yN).nombre : null);
+    const ownFace = coplanar && fv && blockRoofHeight(fv, f.x, f.y) != null ? faceName(f.x, f.y) : null;
+    const others = p.volumes.filter(v => v !== fv);
+    /** Motivo por el que el módulo no cabe (null si cabe). Se revisan esquinas (1 cm hacia adentro), centros de borde y centro. */
+    const blocked = (mc: V3[]): string | null => {
+      if (keepouts.some(ko => moduleHits(mc, ko))) return 'choca con un objeto';
+      const c = mul(add(add(mc[0], mc[1]), add(mc[2], mc[3])), 0.25);
+      const pts = [...mc.map(q => add(q, mul(sub(c, q), 0.01 / Math.max(0.01, Math.hypot(...sub(c, q)))))), ...mc.map((q, i) => mul(add(q, mc[(i + 1) % 4]), 0.5)), c];
+      for (const q of pts) {
+        const x = q[0], yN = -q[2];
+        if (fv && blockRoofHeight(fv, x, yN) == null) return `fuera del techo de ${fv.nombre}`;
+        if (ownFace && faceName(x, yN) !== ownFace) return 'cruza la cumbrera / otro faldón';
+        for (const v of others) {
+          if (!insideBlock(v, x, yN)) continue;
+          const top = blockRoofHeight(v, x, yN) ?? wallTop(v);
+          if (q[1] >= baseOf(v) - 0.05 && q[1] < top) return `choca con ${v.nombre}`;
+        }
+      }
+      return null;
+    };
+    const motivos = new Map<string, number>();
     let onRoof = 0, offRoof = 0;
     for (let i = 0; i < f.filas; i++) {
       const lc = add(center, mul(fdir, depth / 2 - i * pitch));
@@ -521,8 +543,8 @@ export function buildLayout(p: Project): { lay: Layout; fieldInfo: FieldInfo[] }
       for (let k = 0; k < f.enAlto; k++) for (let c = 0; c < f.mods; c++) {
         const a0 = c * (mw + gap), b0 = k * (ml + gap);
         const mc = [[a0, b0], [a0 + mw, b0], [a0 + mw, b0 + ml], [a0, b0 + ml]].map(([a, b]) => add(add(P, mul(u, a)), mul(v, b)));
-        if (keepouts.some(ko => moduleHits(mc, ko))) { omitted++; continue; }
-        const key = `${f.id}|${i}|${k}|${c}`;
+        const key = `${f.id}|${i}|${k}|${c}`, motivo = blocked(mc);
+        if (motivo) { bloqueados.push({ key, corners: mc, motivo }); motivos.set(motivo, (motivos.get(motivo) ?? 0) + 1); continue; }
         if (quitados.has(key)) { vacios.push({ key, corners: mc }); continue; }
         modules.push({
           id: `${fi + 1}.${i + 1}${f.enAlto > 1 ? String.fromCharCode(97 + k) : ''}.${c + 1}`,
@@ -531,13 +553,8 @@ export function buildLayout(p: Project): { lay: Layout; fieldInfo: FieldInfo[] }
         });
       }
     }
-    if (omitted) avisos.push(`${omitted} módulo(s) omitido(s): chocan con un objeto (chimenea, árbol, etc.)`);
-    if (onRoof && offRoof) avisos.push('El campo sobresale del borde del techo');
-    if (coplanar && o.superficie !== 'suelo' && onRoof) {
-      // ¿cruza a otro faldón?
-      const names = new Set(corners.map(c => (fv ? (blockRoofHeight(fv, c[0], -c[2]) != null ? volumeFace(fv, c[0], -c[2]).nombre : null) : roofFaceAt(p.volumes, c[0], -c[2])?.nombre)).filter(Boolean));
-      if (names.size > 1) avisos.push('El campo cruza la cumbrera / otro faldón');
-    }
+    for (const [m, n] of motivos) avisos.push(`${n} módulo(s) en gris, no se calculan: ${m}`);
+    if (onRoof && offRoof && !motivos.size) avisos.push('La estructura sobresale del borde del techo');
     if (f.montaje === 'inclinada') {
       const [a, b] = TILT_RANGES[f.rango];
       if (f.tilt < a || f.tilt > b) avisos.push(`Inclinación fuera del rango de la base (${a}–${b}°)`);
@@ -546,7 +563,7 @@ export function buildLayout(p: Project): { lay: Layout; fieldInfo: FieldInfo[] }
       else if (f.filas > 1 && f.pitch < shadowFree * 0.8) avisos.push('Pitch corto: habrá sombra entre filas en invierno');
     }
     if (vacios.length) avisos.push(`${vacios.length} módulo(s) quitado(s) a mano`);
-    fieldInfo.push({ id: f.id, superficie: o.superficie, tilt: o.tilt, azim: o.azim, avisos, corners, vacios });
+    fieldInfo.push({ id: f.id, superficie: o.superficie, tilt: o.tilt, azim: o.azim, avisos, corners, vacios, bloqueados });
   });
 
   const prims: Prim[] = [...housePrims(p.volumes)];

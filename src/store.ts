@@ -56,6 +56,8 @@ interface State {
   dropVol: (id: string) => void;
   /** Paneles: arrastrar campos, o quitar y poner módulos con un clic. */
   panelTool: 'mover' | 'modulos';
+  /** Dónde se agrega el próximo campo: id de un volumen o 'suelo' (con el punto clicado); se elige con un clic en el 3D o en la lista. */
+  panelTarget: string; groundPoint: [number, number] | null;
   toggleModulo: (fieldId: string, key: string) => void;
   /** Cables entre postes. */
   addCable: (a: string, b: string) => void;
@@ -71,7 +73,7 @@ interface State {
   dupVol: (id: string) => void;
   setField: (id: string, f: Partial<Field>) => void;
   /** Campo nuevo sobre el techo de un volumen (en el faldón que mira al ecuador) o en el suelo. */
-  addField: (where: 'techo' | 'suelo', volId?: string) => void;
+  addField: (where: 'techo' | 'suelo', volId?: string, at?: [number, number]) => void;
   /** Monta un campo existente sobre otro volumen (o en el suelo) y lo centra en el mejor faldón. */
   mountField: (id: string, volId: string | null) => void;
   removeField: (id: string) => void;
@@ -247,7 +249,7 @@ export const useStore = create<State>((set, get) => {
       const sobre = supportFor(p.volumes, v);
       if (sobre !== v.sobre) touch({ ...p, volumes: p.volumes.map(x => (x.id === id ? { ...x, sobre } : x)) });
     },
-    panelTool: 'mover',
+    panelTool: 'mover', panelTarget: '', groundPoint: null,
     toggleModulo: (fieldId, key) => {
       const p = get().project;
       touch({ ...p, fields: p.fields.map(f => { if (f.id !== fieldId) return f; const q = f.quitados ?? []; return { ...f, quitados: q.includes(key) ? q.filter(k => k !== key) : [...q, key] }; }) });
@@ -259,12 +261,12 @@ export const useStore = create<State>((set, get) => {
     setCable: (id, c) => touch({ ...get().project, cables: get().project.cables.map(x => (x.id === id ? { ...x, ...c } : x)) }),
     removeCable: id => touch({ ...get().project, cables: get().project.cables.filter(x => x.id !== id) }),
     setField: (id, f) => touch({ ...get().project, fields: get().project.fields.map(x => (x.id === id ? { ...x, ...f } : x)) }),
-    addField: (where, volId) => {
+    addField: (where, volId, at) => {
       const p = get().project, st = get();
       const v = where === 'techo'
         ? p.volumes.find(x => x.id === volId) ?? (st.sel?.kind === 'vol' ? p.volumes.find(x => x.id === (st.sel as { id: string }).id) : undefined) ?? biggest(p.volumes)
         : undefined;
-      const ground = { x: r2((p.volumes[0]?.x ?? 0)), y: r2((p.volumes[0]?.y ?? 0) + (p.volumes[0] ? p.volumes[0].fondo / 2 + 6 : 0)) };
+      const ground = at ? { x: r2(at[0]), y: r2(at[1]) } : { x: r2((p.volumes[0]?.x ?? 0)), y: r2((p.volumes[0]?.y ?? 0) + (p.volumes[0] ? p.volumes[0].fondo / 2 + 6 : 0)) };
       const f: Field = {
         id: uid(), nombre: `Campo ${p.fields.length + 1}`,
         ...ground, montaje: 'inclinada', rango: '15-30', tilt: 20, azim: p.site.lat < 0 ? 0 : 180,
@@ -344,6 +346,11 @@ export const useStore = create<State>((set, get) => {
 });
 
 const biggest = (vs: Volume[]) => vs.reduce<Volume | undefined>((a, b) => (!a || b.ancho * b.fondo > a.ancho * a.fondo ? b : a), undefined);
+/** Destino efectivo del próximo campo: el volumen elegido, 'suelo', o el techo más grande si no se eligió nada. */
+export function panelTargetOf(vs: Volume[], t: string): string {
+  if (t === 'suelo') return 'suelo';
+  return (vs.find(v => v.id === t) ?? biggest(vs))?.id ?? 'suelo';
+}
 /** Posición y montaje de un campo sobre un volumen: centrado en el faldón que mira al ecuador. */
 const clean = ({ fits: _f, ...rest }: Partial<Field> & { fits?: boolean }) => rest; // eslint-disable-line @typescript-eslint/no-unused-vars
 function spotFor(v: Volume, lat: number, m: ModuleSpec, orient?: 'V' | 'H'): Partial<Field> & { fits?: boolean } {

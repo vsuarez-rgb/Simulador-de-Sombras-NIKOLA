@@ -89,3 +89,38 @@ describe('módulos quitados a mano', () => {
     expect(r.fieldInfo[0].vacios.map(v => v.key)).toEqual([key]);
   });
 });
+
+describe('módulos que no caben: en gris y sin cálculo', () => {
+  const casa = vol('A', { techo: 'dos_aguas', ancho: 12, fondo: 8 });
+  const campo = (extra: Partial<Project['fields'][number]>): Project['fields'][number] =>
+    ({ id: 'f', nombre: 'F', x: 0, y: 2, montaje: 'coplanar', rango: '10-15', tilt: 12, azim: 0, filas: 1, mods: 5, enAlto: 1, orient: 'V', pitch: 3, altura: 0.12, vol: 'A', ...extra });
+  const build = (f: Partial<Project['fields'][number]>, extra: Partial<Project> = {}) =>
+    buildLayout({ ...defaultProject(), volumes: [casa], fields: [campo(f)], ...extra });
+
+  it('dentro del faldón: todos cuentan', () => {
+    const r = build({});
+    expect(r.lay.modules.length).toBe(5);
+    expect(r.fieldInfo[0].bloqueados).toEqual([]);
+  });
+  it('más módulos que el ancho del techo: los de los extremos quedan fuera del techo', () => {
+    const r = build({ mods: 14 });
+    const b = r.fieldInfo[0].bloqueados;
+    expect(b.length).toBeGreaterThan(0);
+    expect(r.lay.modules.length + b.length).toBe(14);
+    expect(b.every(x => x.motivo.startsWith('fuera del techo'))).toBe(true);
+  });
+  it('un campo que cruza la cumbrera: los que pasan al otro faldón quedan en gris', () => {
+    const r = build({ y: 0.3, enAlto: 2 });
+    expect(r.fieldInfo[0].bloqueados.some(x => x.motivo.includes('cumbrera'))).toBe(true);
+  });
+  it('campo en el suelo que se mete en la casa: chocan con ella', () => {
+    const r = build({ vol: undefined, montaje: 'inclinada', tilt: 20, rango: '15-30', altura: 0.6, x: 0, y: 5, mods: 4 });
+    expect(r.fieldInfo[0].bloqueados.some(x => x.motivo === 'choca con Casa')).toBe(true);
+  });
+  it('una chimenea: los módulos que la tocan quedan en gris (antes desaparecían)', () => {
+    const chim: Obstacle = { id: 'c', tipo: 'chimenea', x: 0, y: 2, alto: 1.2, ancho: 0.6, largo: 0.6, rot: 0, copa: 0 };
+    const r = build({}, { obstacles: [chim] });
+    expect(r.fieldInfo[0].bloqueados.map(x => x.motivo)).toContain('choca con un objeto');
+    expect(r.lay.modules.length).toBeLessThan(5);
+  });
+});

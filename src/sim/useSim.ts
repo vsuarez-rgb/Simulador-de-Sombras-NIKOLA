@@ -44,7 +44,7 @@ export function elecSetup(p: Project, lay: Layout): { rs: ResolvedStrings; es: E
   const rs = resolveStrings(p, lay), e = p.elec, o = optimizerOf(e);
   return {
     rs,
-    es: { cell: fitCell(p.modulo), strings: rs.strings, optimized: rs.optimized, mpptMin: e.mpptMin, mpptMax: e.mpptMax, optEff: e.optEff, gammaP: p.modulo.gammaP, noct: p.modulo.noct,
+    es: { cell: fitCell(p.modulo), strings: rs.strings, optimized: rs.optimized, mpptMin: e.mpptMin, mpptMax: e.mpptMax, optEff: e.optEff, gammaP: p.modulo.gammaP, noct: p.modulo.noct, betaVoc: p.modulo.betaVoc,
       mpptGlobal: e.mpptGlobal, optPmax: o.pnom * (1 + o.tolP) },
   };
 }

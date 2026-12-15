@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import type { Box, Module, Prim, Table } from '../engine/engine';
 import { cablePoints, distanceToHouse, obstaclePrims, surfaceHeight, volumePrims, wallTop, type Volume } from '../engine/project';
-import { DESIGN_STEPS, useStore, type Sel, type Tab } from '../store';
+import { DESIGN_STEPS, panelTargetOf, useStore, type Sel, type Tab } from '../store';
 
 /**
  * Selecciona solo lo que pertenece al paso actual: tocar la casa en Lugar, Sombras o Paneles no la
@@ -158,10 +158,16 @@ function TriMesh({ tris, material, onClick, ev }: { tris: Prim[]; material: THRE
 
 // ---------- volúmenes (casa, ampliaciones, quincho…) ----------
 function VolumeMesh({ v, others }: { v: Volume; others: Volume[] }) {
-  const selected = useStore(s => s.tab === 'casa' && s.sel?.kind === 'vol' && s.sel.id === v.id), drag = useDrag();
+  const selected = useStore(s => (s.tab === 'casa' && s.sel?.kind === 'vol' && s.sel.id === v.id) || (s.tab === 'paneles' && s.panelTool === 'mover' && panelTargetOf(s.project.volumes, s.panelTarget) === v.id)), drag = useDrag();
   const ev = { onPointerDown: drag.start({ kind: 'vol', id: v.id }), ...drag.hover('vol') };
   const prims = useMemo(() => volumePrims(v, others), [v, others]);
-  const click = (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); pick({ kind: 'vol', id: v.id }, 'casa'); };
+  const click = (e: ThreeEvent<MouseEvent>) => {
+    e.stopPropagation();
+    const st = useStore.getState();
+    // en Paneles, un clic en un cuerpo lo elige como destino del próximo campo
+    if (st.tab === 'paneles') { if (e.delta < 5) st.set({ panelTarget: v.id, groundPoint: null }); return; }
+    pick({ kind: 'vol', id: v.id }, 'casa');
+  };
   const roofMat = useMemo(() => {
     const m = MAT.techo.clone(); if (selected) { m.emissive = SEL_EMISSIVE; m.emissiveIntensity = 0.2; } return m;
   }, [selected]);
@@ -296,6 +302,28 @@ function Fields() {
       })}
       {lay.modules.map((m, i) => <ModuleMesh key={`${m.field}-${m.id}-${m.table}`} m={m} t={lay.tables[m.table]} idx={i} />)}
       <EmptySlots />
+      <BlockedSlots />
+    </group>
+  );
+}
+
+/** Módulos que no caben (fuera del techo, sobre la cumbrera o chocando con algo): gris, sin cálculo. */
+function BlockedSlots() {
+  const { fieldInfo } = useSim();
+  const geos = useMemo(() => fieldInfo.flatMap(fi => fi.bloqueados.map(v => {
+    const [a, b, c, d] = v.corners, pos = [a, b, c, a, c, d].flatMap(p => [p[0], p[1] + 0.01, p[2]]);
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    return { key: v.key, g, line: [a, b, c, d, a].map(p => new THREE.Vector3(p[0], p[1] + 0.015, p[2])) };
+  })), [fieldInfo]);
+  useEffect(() => () => geos.forEach(x => x.g.dispose()), [geos]);
+  return (
+    <group>
+      {geos.map(x => (
+        <group key={x.key}>
+          <mesh geometry={x.g} raycast={() => null}><meshBasicMaterial color="#7d858c" transparent opacity={0.55} side={THREE.DoubleSide} depthWrite={false} /></mesh>
+          <Line points={x.line} color="#5b636a" lineWidth={1} />
+        </group>
+      ))}
     </group>
   );
 }
@@ -551,6 +579,17 @@ function Focusable({ children }: { children: React.ReactNode }) {
   return <group onDoubleClick={focus}>{children}</group>;
 }
 
+/** Punto del suelo elegido como destino del próximo campo (paso Paneles). */
+function GroundTarget() {
+  const show = useStore(s => s.tab === 'paneles' && s.panelTarget === 'suelo'), pt = useStore(s => s.groundPoint);
+  if (!show || !pt) return null;
+  return (
+    <mesh position={[pt[0], 0.03, -pt[1]]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
+      <ringGeometry args={[0.45, 0.7, 32]} /><meshBasicMaterial color="#FAB704" />
+    </mesh>
+  );
+}
+
 function Compass() {
   return (
     <group position={[-20, 0.02, -20]}>
@@ -568,7 +607,13 @@ export default function Viewer() {
       <hemisphereLight args={['#ffffff', '#8a8a7a', 0.9]} />
       <Sun />
       <Focusable>
-        <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow><planeGeometry args={[400, 400]} /><meshStandardMaterial color="#d8d2c2" roughness={1} /></mesh>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow onClick={e => {
+          // en Paneles, un clic en el suelo lo elige como destino del próximo campo (en ese punto)
+          const st = useStore.getState();
+          if (st.tab !== 'paneles' || e.delta > 4) return;
+          e.stopPropagation(); st.set({ panelTarget: 'suelo', groundPoint: [Math.round(e.point.x * 20) / 20, Math.round(-e.point.z * 20) / 20], sel: null });
+        }}><planeGeometry args={[400, 400]} /><meshStandardMaterial color="#d8d2c2" roughness={1} /></mesh>
+        <GroundTarget />
         <Volumes />
         <Fields />
         <Obstacles />

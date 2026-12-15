@@ -1,14 +1,20 @@
 import { accumulate, arrayStats, clearSky, computeStep, dayOfYear, newAcc, summarize, sunPosition, sunVector, type Irr, type Layout, type ModSummary, type V3 } from './engine';
-import { electricalStep, tempFactor, type ElecSetup } from './electrical';
+import { electricalStep, tempFactor, voltFactor, type ElecSetup } from './electrical';
 import type { Weather } from './project';
 
 export interface SimParams { lat: number; lon: number; tz: number; albedo: number; sub: number }
-export interface DayProfile { h: number; sombra: number; perdElec: number; perdString: number; poa: number }
-export interface MonthStat { sombra: number; perdElec: number; perdIrr: number; perdString: number; kwh: number }
+/**
+ * Pérdidas por sombra de la cadena (fracciones de la energía sin sombra; se suman a la pérdida total):
+ * irr = irradiancia que no llega, mod = eléctrica dentro de cada módulo (bypass), str = mismatch entre módulos
+ * del string/MPPT, win = ventana de voltaje y seguimiento del MPPT.
+ */
+export interface Perdidas { irr: number; mod: number; str: number; win: number }
+export interface DayProfile extends Perdidas { h: number; sombra: number; poa: number }
+export interface MonthStat extends Perdidas { sombra: number; kwh: number }
 export interface ElecResult {
-  // energías anuales (o del día) en kWh DC
-  ref: number; modMpp: number; actual: number; noOpt: number; allOpt: number;
-  strings: { name: string; n: number; mppt: number; actual: number; modMpp: number; ref: number; vmpMax: number }[];
+  // energías anuales (o del día) en kWh DC, en el orden de la cadena de pérdidas (ver StepElec)
+  ref: number; irr: number; modMpp: number; free: number; actual: number; noOpt: number; allOpt: number;
+  strings: { name: string; n: number; mppt: number; actual: number; modMpp: number; irr: number; ref: number; vmpMax: number }[];
   /** por módulo (kWh): MPP propio, referencia sin sombra, cambio al sacarlo (−aporte neto), ganancia con optimizador y sin sombra */
   mods: { mpp: number; ref: number; removeGain: number; optGain: number; unshadeGain: number }[];
 }
@@ -20,47 +26,60 @@ export interface Step { sv: V3; el: number; irr: Irr; doy: number; ta: number; w
 function newElec(lay: Layout, es: ElecSetup | null): ElecResult | null {
   if (!es) return null;
   return {
-    ref: 0, modMpp: 0, actual: 0, noOpt: 0, allOpt: 0,
-    strings: es.strings.map(s => ({ name: s.name, n: s.mods.length, mppt: s.mppt, actual: 0, modMpp: 0, ref: 0, vmpMax: 0 })),
+    ref: 0, irr: 0, modMpp: 0, free: 0, actual: 0, noOpt: 0, allOpt: 0,
+    strings: es.strings.map(s => ({ name: s.name, n: s.mods.length, mppt: s.mppt, actual: 0, modMpp: 0, irr: 0, ref: 0, vmpMax: 0 })),
     mods: lay.modules.map(() => ({ mpp: 0, ref: 0, removeGain: 0, optGain: 0, unshadeGain: 0 })),
   };
 }
 
 /** Recorre los pasos de tiempo, acumula sombra por módulo y energía por escenario eléctrico. */
 export function run(lay: Layout, fdiff: number[], sp: SimParams, steps: Step[], es: ElecSetup | null, marginal: boolean, onProgress?: (f: number) => void) {
-  const acc = newAcc(lay), months: { acc: ReturnType<typeof newAcc>; ref: number; act: number; kwh: number }[] = [];
-  for (let m = 0; m < 12; m++) months.push({ acc: newAcc(lay), ref: 0, act: 0, kwh: 0 });
+  const acc = newAcc(lay);
+  type Chain = { ref: number; irr: number; mod: number; free: number; act: number };
+  const zero = (): Chain => ({ ref: 0, irr: 0, mod: 0, free: 0, act: 0 });
+  const months = Array.from({ length: 12 }, () => ({ acc: newAcc(lay), c: zero() }));
   const E = newElec(lay, es), prof: DayProfile[] = [];
   let pmaxSeen: number[] = es ? es.strings.map(() => 0) : [];
   const every = Math.max(1, Math.floor(steps.length / 50));
   steps.forEach((st, k) => {
     const res = computeStep(lay, st.sv, st.irr, fdiff, { albedo: sp.albedo, sub: sp.sub, doy: st.doy, el: st.el });
     accumulate(acc, res, st.w); accumulate(months[st.month - 1].acc, res, st.w);
-    let pRef = 0, pAct = 0;
+    let ch = zero();
     if (es && E) {
       const gAvg = res.reduce((s, r) => s + r.Gref, 0) / Math.max(1, res.length), tf = tempFactor(es, st.ta, gAvg), w = (st.w * tf) / 1000;
-      const el = electricalStep(lay, res, es, marginal);
-      E.ref += el.ref * w; E.modMpp += el.modMpp * w; E.actual += el.actual * w; E.noOpt += el.noOpt * w; E.allOpt += el.allOpt * w;
+      const el = electricalStep(lay, res, es, marginal, undefined, voltFactor(es, st.ta, gAvg));
+      E.ref += el.ref * w; E.irr += el.irr * w; E.modMpp += el.modMpp * w; E.free += el.free * w; E.actual += el.actual * w; E.noOpt += el.noOpt * w; E.allOpt += el.allOpt * w;
       el.strings.forEach((s, i) => {
-        const S = E.strings[i]; S.actual += s.actual * w; S.modMpp += s.modMpp * w; S.ref += s.ref * w;
+        const S = E.strings[i]; S.actual += s.actual * w; S.modMpp += s.modMpp * w; S.irr += s.irr * w; S.ref += s.ref * w;
         if (s.actual > pmaxSeen[i]) { pmaxSeen[i] = s.actual; S.vmpMax = s.v; }
       });
       for (let i = 0; i < lay.modules.length; i++) {
         const M = E.mods[i]; M.mpp += el.modMppEach[i] * w; M.ref += el.modRef[i] * w; M.removeGain += el.removeGain[i] * w; M.optGain += el.optGain[i] * w; M.unshadeGain += el.unshadeGain[i] * w;
       }
-      pRef = el.ref; pAct = el.actual;
-      const mo = months[st.month - 1]; mo.ref += el.ref * w; mo.act += el.actual * w; mo.kwh += el.actual * w;
+      ch = { ref: el.ref * w, irr: el.irr * w, mod: el.modMpp * w, free: el.free * w, act: el.actual * w };
+      const mc = months[st.month - 1].c; (Object.keys(ch) as (keyof Chain)[]).forEach(q => { mc[q] += ch[q]; });
     }
-    if (st.w <= 0.1) prof.push({ h: st.h, ...arrayStats(res), perdString: pRef > 0 ? 1 - pAct / pRef : 0 });
+    if (st.w <= 0.1) { const a = arrayStats(res); prof.push({ h: st.h, sombra: a.sombra, poa: a.poa, ...perdidas(ch) }); }
     if (onProgress && k % every === 0) onProgress(k / steps.length);
   });
   pmaxSeen = [];
   const monthsOut: MonthStat[] = months.map(mo => {
-    const a = mo.acc, gb = a.reduce((s, x) => s + x.Gb, 0), gbs = a.reduce((s, x) => s + x.GbSh, 0), gt = a.reduce((s, x) => s + x.Gtot, 0);
-    const ps = a.reduce((s, x) => s + x.Psh, 0), gl = a.reduce((s, x) => s + x.GdLost, 0);
-    return { sombra: gb > 0 ? gbs / gb : 0, perdElec: gt > 0 ? 1 - ps / gt : 0, perdIrr: gt > 0 ? (gbs + gl) / gt : 0, perdString: mo.ref > 0 ? 1 - mo.act / mo.ref : 0, kwh: mo.kwh };
+    const a = mo.acc, gb = a.reduce((s, x) => s + x.Gb, 0), gbs = a.reduce((s, x) => s + x.GbSh, 0);
+    return { sombra: gb > 0 ? gbs / gb : 0, kwh: mo.c.act, ...perdidas(mo.c) };
   });
-  return { mods: summarize(acc), months: monthsOut, prof, elec: E };
+  const mods = summarize(acc);
+  // con modelo eléctrico, la pérdida eléctrica de cada módulo sale de su curva IV (la misma de los strings)
+  if (E && es) {
+    const enString = new Set(es.strings.flatMap(s => s.mods));
+    mods.forEach((m, i) => { const em = E.mods[i]; if (em.ref > 0 && enString.has(i)) m.perdElec = Math.max(0, 1 - em.mpp / em.ref); });
+  }
+  return { mods, months: monthsOut, prof, elec: E };
+}
+
+/** Cadena de pérdidas (fracciones de la energía sin sombra) a partir de las energías de cada escenario. */
+export function perdidas(c: { ref: number; irr: number; mod: number; free: number; act: number }): Perdidas {
+  if (!(c.ref > 0)) return { irr: 0, mod: 0, str: 0, win: 0 };
+  return { irr: (c.ref - c.irr) / c.ref, mod: (c.irr - c.mod) / c.ref, str: (c.mod - c.free) / c.ref, win: (c.free - c.act) / c.ref };
 }
 
 function clearStep(sp: SimParams, y: number, m: number, d: number, h: number, w: number): Step | null {

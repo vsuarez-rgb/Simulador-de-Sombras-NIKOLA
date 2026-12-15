@@ -1,11 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { moduleImpact, type ElecResult } from '../engine/sim';
+import { moduleImpact, perdidas, type ElecResult, type Perdidas } from '../engine/sim';
 import { analyzeDay, analyzeRec, analyzeYear } from '../sim/analyze';
 import { useSim } from '../sim/useSim';
 import { heat, pct } from '../sim/viz';
 import { DESIGN_STEPS, useStore, type Mode } from '../store';
 import SunChart from './SunChart';
 import { Seg } from './ui';
+
+/**
+ * Cadena de pérdidas por sombra, en el mismo orden que PV*SOL / PVsyst. Cada parte es una fracción de la
+ * energía sin sombra y la suma es la pérdida total.
+ */
+const CADENA: { k: keyof Perdidas; corto: string; largo: string; color: string; tip: string; pvsol: string }[] = [
+  { k: 'irr', corto: 'Irradiancia', largo: 'Irradiancia bloqueada', color: '#698090', pvsol: 'Sombreado (pérdida de radiación)',
+    tip: 'Directa que tapan los objetos y difusa del cielo bloqueado. Es lo que entregaría cada módulo con la irradiancia promedio que recibe, frente a sin sombra.' },
+  { k: 'mod', corto: 'Eléctrica módulo', largo: 'Eléctrica dentro del módulo', color: '#F5CC5A', pvsol: 'Sombreado parcial específico del módulo',
+    tip: 'Sombra desigual dentro de un módulo: las celdas sombreadas limitan la corriente de su grupo o hacen conducir el diodo bypass. Cada módulo en su propio MPP.' },
+  { k: 'str', corto: 'Mismatch string', largo: 'Mismatch entre módulos (string / MPPT)', color: '#E8833A', pvsol: 'Mismatch (configuración/sombreado)',
+    tip: 'Los módulos en serie comparten corriente y los strings en paralelo comparten voltaje: el MPPT no puede poner cada módulo en su MPP. Con optimizadores incluye su eficiencia.' },
+  { k: 'win', corto: 'Ventana MPPT', largo: 'Ventana de voltaje / seguimiento MPPT', color: '#D2402E', pvsol: 'Adaptación por rango de tensión MPP',
+    tip: 'El MPP del string queda fuera de la ventana de voltaje del inversor (con la temperatura de celda) o el seguimiento local no encuentra el máximo global.' },
+];
 
 type ColK = 'a' | 'b' | 'c' | 'd' | 'e' | 'f';
 interface Col { k: ColK; t: string; kwh?: boolean; tip?: string }
@@ -55,21 +70,20 @@ function Chart() {
   const ref = useRef<HTMLCanvasElement>(null);
   const [w, setW] = useState(400);
   useEffect(() => { const ro = new ResizeObserver(e => setW(e[0].contentRect.width)); if (ref.current) ro.observe(ref.current); return () => ro.disconnect(); }, []);
-  const title = mode === 'anio' && yearRes ? `PÉRDIDA MENSUAL · ${yearRes.fuente}` : day ? `PERFIL DIARIO · ${fecha}` : 'PERFIL DIARIO';
+  const title = mode === 'anio' && yearRes ? `PÉRDIDA POR SOMBRA MENSUAL (% de la energía sin sombra) · ${yearRes.fuente}` : day ? `PÉRDIDA POR SOMBRA HORA A HORA · ${fecha}` : 'PERFIL DIARIO';
   useEffect(() => {
     const cv = ref.current; if (!cv) return;
     const dpr = window.devicePixelRatio || 1, h = cv.clientHeight; cv.width = w * dpr; cv.height = h * dpr;
     const g = cv.getContext('2d')!; g.scale(dpr, dpr); g.clearRect(0, 0, w, h); g.font = '11px Poppins, Arial';
     const L = 40, T = 22, B = 24, pw = w - L - 12, ph = h - T - B;
-    let series: { n: string; c: string; v: number[] }[], xs: (number | string)[], bars = false;
-    if (mode === 'anio' && yearRes) {
-      bars = true; xs = ['E', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
-      series = [{ n: 'Sombra directa', c: '#698090', v: yearRes.months.map(m => m.sombra) }, { n: 'Pérdida por módulo', c: '#F5CC5A', v: yearRes.months.map(m => m.perdElec) }, { n: 'Pérdida string', c: '#D2402E', v: yearRes.months.map(m => m.perdString) }];
-    } else if (day) {
-      xs = day.prof.map(p => p.h);
-      series = [{ n: 'Sombra directa', c: '#698090', v: day.prof.map(p => p.sombra) }, { n: 'Pérdida por módulo', c: '#F5CC5A', v: day.prof.map(p => p.perdElec) }, { n: 'Pérdida string', c: '#D2402E', v: day.prof.map(p => p.perdString) }];
-    } else { g.fillStyle = 'rgba(255,255,255,.62)'; g.fillText('Simula el día o el año (paso 5) para ver los gráficos.', L, h / 2); return; }
-    const ymax = Math.max(0.05, ...series.flatMap(s => s.v)) * 1.1, nice = [0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1].find(x => x >= ymax) ?? 1;
+    // cadena de pérdidas apilada: cada capa es una parte de la pérdida total frente a sin sombra
+    let xs: (number | string)[], bars = false, src: Perdidas[];
+    if (mode === 'anio' && yearRes) { bars = true; xs = ['E', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D']; src = yearRes.months; }
+    else if (day) { xs = day.prof.map(p => p.h); src = day.prof; }
+    else { g.fillStyle = 'rgba(255,255,255,.62)'; g.fillText('Simula el día o el año (paso 5) para ver los gráficos.', L, h / 2); return; }
+    const series = CADENA.map(c => ({ n: c.corto, c: c.color, v: src.map(p => Math.max(0, p[c.k])) }));
+    const tops = src.map((_, i) => series.reduce((s, x) => s + x.v[i], 0));
+    const ymax = Math.max(0.05, ...tops) * 1.1, nice = [0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1].find(x => x >= ymax) ?? 1;
     g.strokeStyle = 'rgba(105,128,144,.38)';
     for (let i = 0; i <= 4; i++) {
       const y = T + ph - (ph * i) / 4; g.beginPath(); g.moveTo(L, y + 0.5); g.lineTo(L + pw, y + 0.5); g.stroke();
@@ -80,12 +94,23 @@ function Chart() {
       const bw = pw / 12;
       xs.forEach((x, i) => {
         g.fillStyle = 'rgba(255,255,255,.62)'; g.fillText(String(x), L + bw * (i + 0.5), T + ph + 16);
-        series.forEach((s, j) => { const bh = (ph * s.v[i]) / nice; g.fillStyle = s.c; g.fillRect(L + bw * i + bw * 0.1 + j * bw * 0.27, T + ph - bh, bw * 0.25, bh); });
+        let acc = 0;
+        series.forEach(s => { const y0 = T + ph - (ph * acc) / nice; acc += s.v[i]; const bh = (ph * s.v[i]) / nice; g.fillStyle = s.c; g.fillRect(L + bw * i + bw * 0.18, y0 - bh, bw * 0.64, bh); });
+        if (tops[i] > 0.0005) { g.fillStyle = '#fff'; g.font = '9px Poppins, Arial'; g.fillText((100 * tops[i]).toFixed(1), L + bw * (i + 0.5), T + ph - (ph * tops[i]) / nice - 3); g.font = '11px Poppins, Arial'; }
       });
     } else {
       const nx = xs as number[], x0 = Math.floor(nx[0]), x1 = Math.ceil(nx[nx.length - 1]), X = (hr: number) => L + (pw * (hr - x0)) / Math.max(1, x1 - x0);
       for (let hr = x0; hr <= x1; hr += 2) { g.fillStyle = 'rgba(255,255,255,.62)'; g.fillText(hr + 'h', X(hr), T + ph + 16); }
-      series.forEach(s => { g.strokeStyle = s.c; g.lineWidth = 2; g.beginPath(); s.v.forEach((v, i) => { const x = X(nx[i]), y = T + ph - (ph * v) / nice; if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.stroke(); });
+      // áreas apiladas
+      const base = nx.map(() => 0);
+      series.forEach(s => {
+        const Y = (v: number) => T + ph - (ph * v) / nice;
+        g.beginPath();
+        nx.forEach((hr, i) => { const y = Y(base[i] + s.v[i]); if (i) g.lineTo(X(hr), y); else g.moveTo(X(hr), y); });
+        for (let i = nx.length - 1; i >= 0; i--) g.lineTo(X(nx[i]), Y(base[i]));
+        g.closePath(); g.fillStyle = s.c; g.fill();
+        nx.forEach((_, i) => { base[i] += s.v[i]; });
+      });
       if (hora >= x0 && hora <= x1) { g.strokeStyle = 'rgba(255,255,255,.5)'; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(X(hora), T); g.lineTo(X(hora), T + ph); g.stroke(); g.setLineDash([]); }
     }
     g.textAlign = 'left'; let lx = L;
@@ -210,6 +235,26 @@ function BigSunChart() {
   );
 }
 
+/**
+ * Cadena de pérdidas por sombra de la configuración actual: de la energía sin sombra a la energía DC real,
+ * paso a paso. % del total sin sombra (se suman) y % del paso anterior (como lo muestra PV*SOL).
+ */
+function Cadena({ elec, periodo }: { elec: ElecResult; periodo: string }) {
+  const E = [elec.ref, elec.irr, elec.modMpp, elec.free, elec.actual], p = perdidas({ ref: elec.ref, irr: elec.irr, mod: elec.modMpp, free: elec.free, act: elec.actual });
+  return (
+    <>
+      <div className="lbl" style={{ marginTop: 10 }}>Cadena de pérdidas por sombra · {periodo} · configuración actual</div>
+      <table className="scen"><thead><tr><th>Paso</th><th>kWh</th><th title="Fracción de la energía sin sombra: las filas se suman a la pérdida total">% sin sombra</th><th title="Fracción de la energía del paso anterior (como el diagrama de flujo de energía de PV*SOL)">% paso ant.</th></tr></thead><tbody>
+        <tr><td>Sin sombra (cada módulo en su MPP)</td><td>{kwh(E[0])}</td><td>—</td><td>—</td></tr>
+        {CADENA.map((c, i) => <tr key={c.k}><td title={`${c.tip}\nEquivale en PV*SOL a: ${c.pvsol}`}><span className="chip" style={{ background: c.color }} />− {c.largo} ⓘ</td>
+          <td>{kwh(E[i + 1])}</td><td>{pct(p[c.k])}</td><td>{pct(E[i] > 0 ? 1 - E[i + 1] / E[i] : 0)}</td></tr>)}
+        <tr className="act"><td>= Energía DC con sombra</td><td>{kwh(elec.actual)}</td><td><b>{pct(1 - elec.actual / (elec.ref || 1))}</b></td><td></td></tr>
+      </tbody></table>
+      <p className="note">Todo en DC a la temperatura de celda (NOCT), sin IAM, suciedad, LID, cables ni mismatch de fabricación: para comparar con PV*SOL, desactiva esas pérdidas allá y compara su «Sombreado», «Sombreado parcial específico del módulo», «Mismatch (configuración/sombreado)» y «rango de tensión MPP» con estas filas (pasa el mouse sobre cada una).</p>
+    </>
+  );
+}
+
 function ElecPanel({ elec, periodo }: { elec: ElecResult | null; periodo: string }) {
   const { lay, rs, fdiff, es } = useSim();
   const { setElec } = useStore.getState(), set = useStore(s => s.set), busy = useStore(s => s.busy);
@@ -244,10 +289,15 @@ function ElecPanel({ elec, periodo }: { elec: ElecResult | null; periodo: string
         {recOk && elec && periodo === 'año' && Math.abs(elec.actual - rec!.esc.actual) > 0.01 * elec.actual &&
           <p className="note">La simulación del año ({kwh(elec.actual)} kWh) usó otra configuración o clima: los escenarios de arriba son los de la recomendación.</p>}
       </>}
+      {elec && <Cadena elec={elec} periodo={periodo} />}
       {elec && <>
-        <div className="lbl" style={{ marginTop: 10 }}>Strings · {periodo}</div>
-        <table><thead><tr><th>String</th><th>Mód.</th><th>MPPT</th><th>kWh</th><th>Pérd. total</th><th>Mismatch</th><th>Vmp pico</th></tr></thead>
-          <tbody>{elec.strings.map(s => <tr key={s.name}><td>{s.name}</td><td>{s.n}</td><td>{s.mppt + 1}</td><td>{kwh(s.actual)}</td><td>{pct(1 - s.actual / (s.ref || 1))}</td><td>{pct((s.modMpp - s.actual) / (s.ref || 1))}</td><td>{s.vmpMax.toFixed(0)} V</td></tr>)}</tbody></table>
+        <div className="lbl" style={{ marginTop: 10 }}>Strings · {periodo} · pérdidas en % de su energía sin sombra</div>
+        <table><thead><tr><th>String</th><th>Mód.</th><th>MPPT</th><th>kWh</th>
+          <th title={CADENA[0].tip}>Irrad. ⓘ</th><th title={CADENA[1].tip}>Eléc. módulo ⓘ</th>
+          <th title="Mismatch entre módulos + ventana/seguimiento del MPPT. Con varios strings en un MPPT se reparte según la corriente de cada uno en el punto de operación.">String + MPPT ⓘ</th>
+          <th>Total</th><th title="Voltaje del MPPT en el instante de mayor potencia del string, corregido por temperatura">Vmp pico</th></tr></thead>
+          <tbody>{elec.strings.map(s => { const r = s.ref || 1; return <tr key={s.name}><td>{s.name}</td><td>{s.n}</td><td>{s.mppt + 1}</td><td>{kwh(s.actual)}</td>
+            <td>{pct((s.ref - s.irr) / r)}</td><td>{pct((s.irr - s.modMpp) / r)}</td><td>{pct((s.modMpp - s.actual) / r)}</td><td><b>{pct(1 - s.actual / r)}</b></td><td>{s.vmpMax.toFixed(0)} V</td></tr>; })}</tbody></table>
       </>}
       {rs.avisos.map(a => <div key={a} className="warn">⚠ {a}</div>)}
 
