@@ -240,8 +240,8 @@ function ModuleMesh({ m, t, idx }: { m: Module; t: Table; idx: number }) {
     tex.needsUpdate = true;
   }, [cv, tex, m, cells, heatMode, instant, idx, selModule, elecView, sIdx, isOpt, isEx, panel]);
   const metric = heatMode ? R!.mods[idx]?.perdElec : instant ? instant[idx].geom : undefined;
-  // En Día/Año el color es un dato: material sin iluminación ni tone mapping para que sea fiel a la leyenda
-  const flat = heatMode && !elecView;
+  // En Día/Año y en la vista eléctrica el color es un dato: material sin iluminación ni tone mapping para que sea fiel a la leyenda (o a la lista de strings)
+  const flat = heatMode || elecView;
   return (
     <>
       <mesh geometry={geo} castShadow onClick={e => {

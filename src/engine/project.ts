@@ -711,9 +711,54 @@ function blockDistance(h: Block, ob: Obstacle): { d: number; a: [number, number]
 
 // ---------- Strings ----------
 export interface ResolvedStrings {
-  strings: { name: string; mppt: number; mods: number[] }[]; optimized: number[]; excluded: number[]; avisos: string[]; stringOf: number[];
+  strings: { id: string; name: string; mppt: number; mods: number[] }[]; optimized: number[]; excluded: number[]; avisos: string[]; stringOf: number[];
   /** compatibilidad panel–optimizador (si está bloqueado, los optimizadores asignados no se simulan) */
   compat: Compat;
+}
+/** Claves de los módulos de un campo en orden de cableado: en serpentina, fila por fila (sin los de `skip`). */
+function wiringOrder(lay: Layout, fi: number, skip: Set<string>): string[] {
+  const rows = new Map<string, Layout['modules']>();
+  for (const m of lay.modules) if (m.field === fi && !skip.has(m.key)) { const k = `${m.table}|${m.b0}`; if (!rows.has(k)) rows.set(k, []); rows.get(k)!.push(m); }
+  return [...rows.values()].flatMap((r, ri) => { r.sort((a, b) => a.a0 - b.a0); if (ri % 2) r.reverse(); return r.map(m => m.key); });
+}
+const porString = (e: ElecConfig) => Math.max(1, Math.round(e.modsPorString));
+/** Strings del proyecto: los asignados a mano o, en automático, por campo y repartidos entre los MPPT. */
+export function stringsOf(p: Project, lay: Layout): StringCfg[] {
+  const e = p.elec; if (e.modo === 'manual') return e.strings;
+  const n = porString(e), skip = new Set(e.excluidos), out: StringCfg[] = [];
+  p.fields.forEach((_, fi) => {
+    const order = wiringOrder(lay, fi, skip);
+    for (let s = 0; s < order.length; s += n) out.push({ id: `auto-${out.length + 1}`, nombre: `S${out.length + 1}`, mppt: out.length % Math.max(1, e.nMppt), mods: order.slice(s, s + n) });
+  });
+  return out;
+}
+/** String vacío con el primer nombre «S…» libre, en el MPPT con menos strings. */
+export function newString(strings: StringCfg[], nMppt: number): StringCfg {
+  let k = 1; while (strings.some(s => s.nombre === `S${k}`)) k++;
+  const uso = Array.from({ length: Math.max(1, nMppt) }, (_, i) => strings.filter(s => s.mppt === i).length);
+  return { id: uid(), nombre: `S${k}`, mppt: uso.indexOf(Math.min(...uso)), mods: [] };
+}
+/** Cambia un módulo de string: a uno existente (id), a uno 'nuevo', o a ninguno (null). Un módulo está en un solo string. */
+export function assignToString(strings: StringCfg[], key: string, to: string | 'nuevo' | null, nMppt: number): StringCfg[] {
+  const list = to === 'nuevo' ? [...strings, newString(strings, nMppt)] : strings, id = to === 'nuevo' ? list[list.length - 1].id : to;
+  return list.map(s => {
+    if (s.id === id) return s.mods.includes(key) ? s : { ...s, mods: [...s.mods, key] };
+    return s.mods.includes(key) ? { ...s, mods: s.mods.filter(k => k !== key) } : s;
+  });
+}
+/** Reparte los módulos sin string: completa los strings de su campo hasta `modsPorString` y, si no caben, crea otros. */
+export function fillStrings(p: Project, lay: Layout): StringCfg[] {
+  const e = p.elec, n = porString(e), fieldOf = new Map(lay.modules.map(m => [m.key, m.field]));
+  // se descartan las claves de módulos que ya no existen, para que no ocupen lugar
+  const list = stringsOf(p, lay).map(s => ({ ...s, mods: s.mods.filter(k => fieldOf.has(k)) })), skip = new Set([...e.excluidos, ...list.flatMap(s => s.mods)]);
+  p.fields.forEach((_, fi) => {
+    for (const k of wiringOrder(lay, fi, skip)) {
+      let s = list.find(x => x.mods.length > 0 && x.mods.length < n && x.mods.every(q => fieldOf.get(q) === fi));
+      if (!s) { s = newString(list, e.nMppt); list.push(s); }
+      s.mods.push(k);
+    }
+  });
+  return list;
 }
 /** Convierte la configuración eléctrica (auto o manual) en índices de módulos. */
 export function resolveStrings(p: Project, lay: Layout): ResolvedStrings {
@@ -723,23 +768,9 @@ export function resolveStrings(p: Project, lay: Layout): ResolvedStrings {
   const compat = optCompat(p);
   const optimized = compat.nivel === 'bloqueado' ? [] : e.optimizados.map(k => idx.get(k)).filter((i): i is number => i != null && !exSet.has(i));
   const strings: ResolvedStrings['strings'] = [], avisos: string[] = [];
-  if (e.modo === 'auto') {
-    const n = Math.max(1, Math.round(e.modsPorString));
-    p.fields.forEach((_, fi) => {
-      // orden en serpentina por fila (como se cablea en terreno)
-      const mods = lay.modules.map((m, i) => ({ m, i })).filter(x => x.m.field === fi && !exSet.has(x.i));
-      const rows = new Map<string, typeof mods>();
-      for (const x of mods) { const k = `${x.m.table}|${x.m.b0}`; if (!rows.has(k)) rows.set(k, []); rows.get(k)!.push(x); }
-      const order: number[] = [];
-      [...rows.values()].forEach((r, ri) => { r.sort((a, b) => a.m.a0 - b.m.a0); if (ri % 2) r.reverse(); order.push(...r.map(x => x.i)); });
-      for (let s = 0; s < order.length; s += n) strings.push({ name: `S${strings.length + 1}`, mppt: 0, mods: order.slice(s, s + n) });
-    });
-    strings.forEach((s, i) => { s.mppt = i % Math.max(1, e.nMppt); });
-  } else {
-    for (const sc of e.strings) {
-      const mods = sc.mods.map(k => idx.get(k)).filter((i): i is number => i != null && !exSet.has(i));
-      if (mods.length) strings.push({ name: sc.nombre, mppt: Math.min(sc.mppt, e.nMppt - 1), mods });
-    }
+  for (const sc of stringsOf(p, lay)) {
+    const mods = sc.mods.map(k => idx.get(k)).filter((i): i is number => i != null && !exSet.has(i));
+    if (mods.length) strings.push({ id: sc.id, name: sc.nombre, mppt: Math.min(sc.mppt, e.nMppt - 1), mods });
   }
   const stringOf = lay.modules.map(() => -1);
   strings.forEach((s, si) => s.mods.forEach(mi => { stringOf[mi] = si; }));

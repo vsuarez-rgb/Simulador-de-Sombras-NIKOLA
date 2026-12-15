@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { distanceToHouse, isSimple, stackedOn, wallTop, TILT_RANGES, optimizerOf, uid, umbralKwh, validCeldas, type ElecTool, type ModuleSpec, type Obstacle, type ObsType, type RoofType, type TiltRange, type VolTipo } from '../engine/project';
+import { distanceToHouse, isSimple, stackedOn, wallTop, TILT_RANGES, newString, optimizerOf, stringsOf, umbralKwh, validCeldas, type StringCfg, type ElecTool, type ModuleSpec, type Obstacle, type ObsType, type RoofType, type TiltRange, type VolTipo } from '../engine/project';
 import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from '../engine/electrical';
 import { OPTIMIZADORES, PANELES, panelById, panelSpec } from '../engine/catalog';
 import { parseWeather, weatherSummary } from '../engine/weather';
@@ -538,36 +538,48 @@ function Electrico() {
   const p = useStore(s => s.project), tool = useStore(s => s.tool), active = useStore(s => s.activeString);
   const { setElec, set } = useStore.getState(), { rs, lay } = useSim();
   const e = p.elec;
-  const toManual = () => {
-    // parte desde la asignación automática actual
-    const strings = rs.strings.map(s => ({ id: uid(), nombre: s.name, mppt: s.mppt, mods: s.mods.map(mi => lay.modules[mi].key) }));
-    setElec({ modo: 'manual', strings }); set({ activeString: strings[0]?.id ?? null, tool: 'string' });
-  };
+  const { editStrings, assignString } = useStore.getState(), selModule = useStore(s => s.selModule);
+  const strings = stringsOf(p, lay), activo = strings.find(s => s.id === active);
+  const edit = (id: string, x: Partial<StringCfg>) => editStrings(ss => ss.map(s => (s.id === id ? { ...s, ...x } : s)));
+  const toAuto = () => { if (e.modo === 'manual' && confirm('¿Volver a la asignación automática? Se perderán los cambios hechos a mano.')) { setElec({ modo: 'auto', strings: [] }); set({ activeString: null }); } };
+  const m = lay.modules[selModule], mEx = !!m && rs.excluded.includes(selModule), mStr = m && !mEx ? rs.strings[rs.stringOf[selModule]]?.id ?? '' : '';
+  const sinString = lay.modules.filter((_, i) => rs.stringOf[i] < 0 && !rs.excluded.includes(i)).length;
   const TOOLS: [ElecTool, string][] = [['string', 'Asignar string'], ['optimizador', 'Optimizador'], ['excluir', 'Excluir']];
   return (
     <>
       <div className="total"><b>{rs.strings.length}</b> string(s) · <b>{rs.optimized.length}</b> optimizador(es) · <b>{rs.excluded.length}</b> excluido(s)</div>
       {rs.avisos.map(a => <div key={a} className="warn">⚠ {a}</div>)}
       <H3>Strings</H3>
-      <Seg value={e.modo} options={[['auto', 'Automático'], ['manual', 'Manual']]} onChange={v => (v === 'manual' ? toManual() : setElec({ modo: 'auto' }))} />
+      <Seg value={e.modo} options={[['auto', 'Automático'], ['manual', 'Manual']]} onChange={v => (v === 'manual' ? e.modo === 'auto' && editStrings(ss => ss) : toAuto())} />
       {e.modo === 'auto' && <Row><Num label="Módulos por string" value={e.modsPorString} step={1} min={1} max={40} onChange={v => setElec({ modsPorString: Math.round(v) })} /></Row>}
-      {e.modo === 'auto' && <p className="note">Se cablea por campo, fila por fila, y los strings se reparten entre los MPPT.</p>}
-      {e.modo === 'manual' && <>
-        <div className="list">{e.strings.map((s, i) => (
-          <div key={s.id} className={'item row-item' + (active === s.id ? ' on' : '')} onClick={() => set({ activeString: s.id, tool: 'string' })}>
-            <span className="chip" style={{ background: STRING_COLORS[i % STRING_COLORS.length] }} />
-            <input className="sname" value={s.nombre} onChange={x => setElec({ strings: e.strings.map(t => (t.id === s.id ? { ...t, nombre: x.target.value } : t)) })} />
-            <span>{s.mods.length} mód.</span>
-            <select value={s.mppt} onClick={x => x.stopPropagation()} onChange={x => setElec({ strings: e.strings.map(t => (t.id === s.id ? { ...t, mppt: +x.target.value } : t)) })}>
+      <p className="note">{e.modo === 'auto' ? 'Se cablea por campo, fila por fila, y los strings se reparten entre los MPPT. Si cambias algo a mano, pasa a Manual y el resto queda como está.' : 'Asignación fija. Para rehacerla completa, vuelve a Automático.'}</p>
+      {e.modo === 'manual' && sinString > 0 && <button className="btn sec sm" onClick={() => useStore.getState().fillStrings()}>Asignar automáticamente {sinString === 1 ? 'el módulo' : `los ${sinString} módulos`} sin string</button>}
+      <div className="card">
+        {m ? <label>Módulo {m.id} · string
+          <select value={mEx ? 'ex' : mStr} onChange={x => assignString(m.key, x.target.value || null)}>
+            {mEx && <option value="ex" disabled>Excluido (elige un string para incluirlo)</option>}
+            {strings.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}
+            <option value="nuevo">+ String nuevo</option>
+            {!mEx && <option value="">Sin string</option>}
+          </select></label>
+          : <p className="note">Haz clic en un panel (3D o tabla de resultados) para ver y cambiar su string.</p>}
+      </div>
+      <div className="list">{strings.map(s => {
+        const ri = rs.strings.findIndex(r => r.id === s.id);
+        return (
+          <div key={s.id} className={'item row-item' + (active === s.id ? ' on' : '')} title="Clic: activar o desactivar para asignarle varios paneles desde el 3D" onClick={() => set({ activeString: active === s.id ? null : s.id, tool: 'string' })}>
+            <span className="chip" style={{ background: ri >= 0 ? STRING_COLORS[ri % STRING_COLORS.length] : '#5d6670' }} />
+            <input className="sname" value={s.nombre} onClick={x => x.stopPropagation()} onChange={x => edit(s.id, { nombre: x.target.value })} />
+            <span>{ri >= 0 ? rs.strings[ri].mods.length : 0} mód.</span>
+            <select value={Math.min(s.mppt, e.nMppt - 1)} onClick={x => x.stopPropagation()} onChange={x => edit(s.id, { mppt: +x.target.value })}>
               {Array.from({ length: e.nMppt }, (_, k) => <option key={k} value={k}>MPPT {k + 1}</option>)}</select>
-            <button className="x" onClick={x => { x.stopPropagation(); setElec({ strings: e.strings.filter(t => t.id !== s.id) }); }}>✕</button>
-          </div>))}
-        </div>
-        <button className="btn ter" onClick={() => { const id = uid(); setElec({ strings: [...e.strings, { id, nombre: `S${e.strings.length + 1}`, mppt: e.strings.length % e.nMppt, mods: [] }] }); set({ activeString: id, tool: 'string' }); }}>+ String</button>
-      </>}
+            <button className="x" title="Eliminar el string (sus módulos quedan sin string)" onClick={x => { x.stopPropagation(); editStrings(ss => ss.filter(t => t.id !== s.id)); if (active === s.id) set({ activeString: null }); }}>✕</button>
+          </div>);
+      })}</div>
+      <button className="btn ter" onClick={() => { const n = newString(strings, e.nMppt); editStrings(ss => [...ss, n]); set({ activeString: n.id, tool: 'string' }); }}>+ String</button>
       <H3>Clic en un módulo del 3D para…</H3>
       <Seg value={tool} options={TOOLS} onChange={t => set({ tool: t })} />
-      <p className="note">{tool === 'string' ? (e.modo === 'manual' ? 'Agregarlo o quitarlo del string activo (en el orden de conexión).' : 'Cambia a modo Manual para armar los strings a mano.') : tool === 'optimizador' ? (rs.compat.nivel === 'bloqueado' ? 'Este panel no admite el optimizador elegido (ver «Optimizador» abajo): solo se pueden quitar los ya asignados.' : 'Ponerle o quitarle un optimizador (marcado en amarillo).') : 'Sacarlo del sistema (queda en gris; sigue dando sombra).'}</p>
+      <p className="note">{tool === 'string' ? (activo ? `Pasarlo a ${activo.nombre}, o sacarlo si ya está en él. Para dejar de asignar, vuelve a hacer clic en ${activo.nombre} en la lista.` : 'Seleccionarlo y cambiar su string arriba. Para asignar varios seguidos, activa primero un string de la lista.') : tool === 'optimizador' ? (rs.compat.nivel === 'bloqueado' ? 'Este panel no admite el optimizador elegido (ver «Optimizador» abajo): solo se pueden quitar los ya asignados.' : 'Ponerle o quitarle un optimizador (marcado en amarillo).') : 'Sacarlo del sistema (queda en gris; sigue dando sombra).'}</p>
       <H3>Inversor</H3>
       <Row cols={3}>
         <Num label="MPPT mín." unit="V" value={e.mpptMin} step={5} min={0} onChange={mpptMin => setElec({ mpptMin })} />

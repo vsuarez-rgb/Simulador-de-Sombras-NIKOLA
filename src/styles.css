@@ -140,9 +140,10 @@ th[title]{cursor:help}
 .card.thin{border-color:var(--linea);padding:8px 10px}
 .note a{color:var(--am)}
 .row-item{flex-direction:row !important;align-items:center !important;gap:8px !important;padding:6px 8px !important}
-.row-item .sname{width:70px;padding:3px 5px}
+.row-item .sname{flex:1 1 0;width:0;min-width:40px;padding:3px 5px}
 .row-item select{width:auto;padding:3px 5px}
 .row-item span{white-space:nowrap}
+.row-item .chip{flex:none;margin-right:0}
 .x{background:none;border:0;color:var(--gris);cursor:pointer;font-size:14px;margin-left:auto}
 .elec .lbl{margin-bottom:4px}
 table.scen td{text-align:right}

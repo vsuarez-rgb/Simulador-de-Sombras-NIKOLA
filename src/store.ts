@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { defaultProject, exampleProject, fieldVolume, insideBlock, keepOnRoof, pitchedFace, structureOnRoof, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor } from './engine/project';
+import { assignToString, buildLayout, defaultProject, fillStrings, stringsOf, type StringCfg, exampleProject, fieldVolume, insideBlock, keepOnRoof, pitchedFace, structureOnRoof, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor } from './engine/project';
 import type { RecResult } from './engine/recommend';
 import type { DayResult, YearResult } from './engine/sim';
 
@@ -43,6 +43,12 @@ interface State {
   setElec: (e: Partial<ElecConfig>) => void;
   setClimaData: (w: Weather | null) => void;
   clickModuleElec: (key: string) => void;
+  /** Cambia un módulo de string (id, 'nuevo' o null = sin string). Parte de la asignación vigente, automática o manual. */
+  assignString: (key: string, to: string | 'nuevo' | null) => void;
+  /** Edita los strings; si estaban en automático, quedan fijos (manual) con ese cambio. */
+  editStrings: (fn: (s: StringCfg[]) => StringCfg[], extra?: Partial<ElecConfig>) => void;
+  /** Reparte automáticamente los módulos que quedaron sin string, sin mover los demás. */
+  fillStrings: () => void;
   /** Cambia medidas/techo de un volumen (los campos montados sobre él se reubican solos al recalcular). */
   setVol: (id: string, v: Partial<Volume>) => void;
   addVol: (t: VolTipo) => void;
@@ -165,7 +171,7 @@ export const useStore = create<State>((set, get) => {
     hideSide: false, hideRes: false, intro: (() => { try { return !localStorage.getItem('nikola-sombras-intro'); } catch { return false; } })(), colorBy: 'celda', stale: false, rec: null, recStale: false,
     day: null, yearRes: null, busy: null, error: null, pvgisCache: null,
     resetStorage: () => { clearTimeout(saveT); saveT = undefined; try { localStorage.removeItem(KEY); } catch { /* */ } },
-    setProject: p => { touch(migrate(p), true); set({ sel: null, selModule: -1 }); },
+    setProject: p => { touch(migrate(p), true); set({ sel: null, selModule: -1, activeString: null }); },
     setNombre: nombre => { clearTimeout(saveT); saveT = setTimeout(save, 400); set({ project: { ...get().project, nombre } }); },
     setSite: s => touch({ ...get().project, site: { ...get().project.site, ...s } }),
     setModulo: m => touch({ ...get().project, modulo: { ...get().project.modulo, ...m } }),
@@ -179,14 +185,21 @@ export const useStore = create<State>((set, get) => {
         return st.setElec({ optimizados: toggle(e.optimizados) });
       }
       if (st.tool === 'excluir') return st.setElec({ excluidos: toggle(e.excluidos) });
-      // herramienta string (modo manual): el módulo pasa al string activo, o sale de él
-      if (e.modo !== 'manual' || !st.activeString) return;
-      const strings = e.strings.map(s => {
-        if (s.id === st.activeString) return { ...s, mods: s.mods.includes(key) ? s.mods.filter(k => k !== key) : [...s.mods, key] };
-        return { ...s, mods: s.mods.filter(k => k !== key) };
-      });
-      st.setElec({ strings });
+      // herramienta string: sin string activo el clic solo selecciona el módulo; con uno activo, lo pasa a él o lo saca
+      const act = stringsOf(st.project, buildLayout(st.project).lay).find(s => s.id === st.activeString);
+      if (act) st.assignString(key, act.mods.includes(key) && !e.excluidos.includes(key) ? null : act.id);
     },
+    assignString: (key, to) => {
+      const st = get(), e = st.project.elec;
+      // asignar un módulo excluido lo vuelve a incluir
+      const excluidos = to != null && e.excluidos.includes(key) ? e.excluidos.filter(k => k !== key) : e.excluidos;
+      st.editStrings(ss => assignToString(ss, key, to, e.nMppt), { excluidos });
+    },
+    editStrings: (fn, extra) => {
+      const st = get(), p = st.project;
+      st.setElec({ ...extra, modo: 'manual', strings: fn(stringsOf(p, buildLayout(p).lay)) });
+    },
+    fillStrings: () => { const st = get(), p = st.project; st.setElec({ modo: 'manual', strings: fillStrings(p, buildLayout(p).lay) }); },
     setVol: (id, v) => {
       const p = get().project, old = p.volumes.find(x => x.id === id); if (!old) return;
       const nv = { ...old, ...v };
