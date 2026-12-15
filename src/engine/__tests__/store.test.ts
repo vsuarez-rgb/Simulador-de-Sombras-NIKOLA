@@ -1,7 +1,7 @@
 // Acciones del store para el diseño: mover y apilar volúmenes, figuras, módulos quitados y cables.
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useStore } from '../../store';
-import { buildLayout, defaultProject, insideBlock, VOL_TEMPLATES, type Project } from '../project';
+import { blockRoofHeight, buildLayout, defaultProject, insideBlock, VOL_TEMPLATES, type Project } from '../project';
 
 const S = () => useStore.getState();
 const proyecto = (): Project => ({
@@ -107,6 +107,51 @@ describe('store · diseño', () => {
       con('plano', 0, { vol: undefined, x: 0, y: 20 });
       S().setField('f', { x: -30, y: 25 }); S().dropField('f'); expect([F().x, F().y, F().vol]).toEqual([-30, 25, undefined]);
       S().setField('f', { x: 6.5, y: 0 }); S().dropField('f'); expect(F().vol).toBe('A'); expect(bloqueados()).toEqual([]);
+    });
+  });
+  describe('estructura sobre techo inclinado', () => {
+    const F = () => S().project.fields[0];
+    /** menor distancia vertical entre las mesas y el techo (esquinas y puntos intermedios) */
+    const holgura = () => {
+      const { lay } = buildLayout(S().project), v = S().project.volumes[0]; let min = Infinity;
+      for (const t of lay.tables) for (let a = 0; a <= 8; a++) for (let b = 0; b <= 8; b++) {
+        const q = [0, 1, 2].map(k => t.P[k] + t.u[k] * t.W * a / 8 + t.v[k] * t.L * b / 8), h = blockRoofHeight(v, q[0], -q[2]);
+        if (h != null) min = Math.min(min, q[1] - h);
+      }
+      return min;
+    };
+    const con = (techo: 'una_agua' | 'dos_aguas' | 'cuatro_aguas', rot: number, pendiente: number) => {
+      const p = proyecto();
+      S().setProject({ ...p, obstacles: [], fields: [], volumes: [{ ...p.volumes[0], ancho: 14, fondo: 10, techo, rot, pendiente }] });
+      S().addField('techo', 'A'); S().setField(F().id, { mods: 4 }); S().setMontaje(F().id, 'inclinada');
+    };
+    for (const techo of ['una_agua', 'dos_aguas', 'cuatro_aguas'] as const) for (const rot of [0, 90, 130]) for (const pend of [10, 25, 40]) it(`${techo} a ${rot}°, pendiente ${pend}°: cabe, sobre el techo y alineada`, () => {
+      con(techo, rot, pend);
+      const { fieldInfo } = buildLayout(S().project);
+      expect(F().montaje).toBe('inclinada'); expect(F().tilt).toBe(Math.max(15, pend + 10));
+      if (techo !== 'cuatro_aguas') expect(fieldInfo[0].bloqueados).toEqual([]);
+      expect(fieldInfo[0].avisos.filter(a => !a.includes('en gris'))).toEqual([]);
+      expect(holgura()).toBeGreaterThan(0.14);
+    });
+    it('con cualquier giro o inclinación no se mete en el techo', () => {
+      con('dos_aguas', 0, 25);
+      for (const tilt of [10, 20, 45]) for (let azim = -180; azim < 180; azim += 45) { S().setField(F().id, { tilt, azim }); expect(holgura()).toBeGreaterThan(0.14); }
+    });
+    it('al arrastrarla al otro faldón gira con él y no cruza la cumbrera', () => {
+      con('dos_aguas', 0, 25); const y0 = F().y, az = F().azim;
+      S().setField(F().id, { x: 0, y: -y0 });
+      expect(F().y * y0).toBeLessThan(0); expect(Math.abs(Math.abs(F().azim - az) - 180)).toBeLessThan(1e-6);
+      expect(buildLayout(S().project).fieldInfo[0].bloqueados).toEqual([]); expect(holgura()).toBeGreaterThan(0.14);
+    });
+    it('«Ajustar al techo» arregla un campo mal puesto y conserva la estructura', () => {
+      con('dos_aguas', 0, 25); const p = S().project;
+      S().setProject({ ...p, fields: [{ ...F(), y: 0.2, filas: 2, pitch: 4.5, tilt: 15, azim: 0 }] });
+      S().mountField(F().id, 'A');
+      expect(F().montaje).toBe('inclinada'); expect(buildLayout(S().project).fieldInfo[0].avisos).toEqual([]);
+    });
+    it('volver a pegarla al techo', () => {
+      con('dos_aguas', 0, 25); S().setMontaje(F().id, 'coplanar');
+      expect(F().altura).toBe(0.12); expect(buildLayout(S().project).fieldInfo[0].bloqueados).toEqual([]);
     });
   });
   it('cables: no se duplican y se borran con su poste', () => {

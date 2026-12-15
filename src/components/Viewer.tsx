@@ -3,7 +3,7 @@ import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import type { Box, Module, Prim, Table } from '../engine/engine';
-import { cablePoints, distanceToHouse, obstaclePrims, surfaceHeight, volumePrims, wallTop, type Volume } from '../engine/project';
+import { blockRoofHeight, cablePoints, distanceToHouse, fieldVolume, obstaclePrims, surfaceHeight, volumePrims, wallTop, type Volume } from '../engine/project';
 import { DESIGN_STEPS, panelTargetOf, useStore, type Sel, type Tab } from '../store';
 
 /**
@@ -283,10 +283,12 @@ function Fields() {
         // patas de la estructura
         const posts: JSX.Element[] = [];
         if (f && f.montaje === 'inclinada') {
-          const n = Math.max(2, Math.ceil(t.W / 3) + 1);
+          const n = Math.max(2, Math.ceil(t.W / 3) + 1), fv = fieldVolume(project, f);
           for (let i = 0; i < n; i++) for (const b of [0.15, t.L - 0.15]) {
             const top = v3(t.P).addScaledVector(v3(t.u), (t.W * i) / (n - 1)).addScaledVector(v3(t.v), b).addScaledVector(v3(t.n), -0.06);
-            const base = surfaceHeight(project, top.x, -top.z), h = top.y - base;
+            // en un techo las patas se apoyan en ese techo; las que quedarían en el aire no se dibujan
+            const base = fv ? blockRoofHeight(fv, top.x, -top.z) : surfaceHeight(project, top.x, -top.z); if (base == null) continue;
+            const h = top.y - base;
             if (h > 0.03) posts.push(<mesh key={`${i}-${b}`} position={[top.x, base + h / 2, top.z]} castShadow material={MAT.metal}><cylinderGeometry args={[h > 2 ? 0.09 : 0.035, h > 2 ? 0.09 : 0.035, h, 8]} /></mesh>);
           }
         }

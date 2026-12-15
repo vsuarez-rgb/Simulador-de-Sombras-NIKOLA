@@ -444,9 +444,50 @@ export function fieldOrientation(p: Project, f: Field) {
   return { tilt: f.tilt, azim: f.azim, superficie: face ? face.nombre : 'suelo' };
 }
 
+/** Límites en planta local (x a lo largo del frente, z hacia atrás) del faldón que baja hacia el azimut dado. */
+function faceBounds(v: Block, azim: number) {
+  const { Wh, Dh } = halfDims(v), b = { x0: -Wh, x1: Wh, z0: -Dh, z1: Dh };
+  if (polyOf(v) || (v.techo !== 'dos_aguas' && v.techo !== 'cuatro_aguas')) return b;
+  const lado = Math.round((((azim - v.rot) % 360) + 360) % 360 / 90) % 4; // 0 frontal, 1 derecho, 2 trasero, 3 izquierdo
+  if (lado === 0) b.z1 = 0; else if (lado === 2) b.z0 = 0; else if (lado === 1) b.x0 = 0; else b.x1 = 0;
+  return b;
+}
+/** Medidas de una mesa del campo: ancho W y largo L en el plano de los módulos. */
+function tableSize(p: Project, f: Field) {
+  const { largo, ancho, gap } = p.modulo, mw = f.orient === 'V' ? ancho : largo, ml = f.orient === 'V' ? largo : ancho;
+  return { W: f.mods * mw + (f.mods - 1) * gap, L: f.enAlto * ml + (f.enAlto - 1) * gap };
+}
 /**
- * Posición permitida más cercana a (x, yN) para un campo montado en un techo: no puede salir de él ni,
- * si va pegado al techo, cruzar la cumbrera (el faldón es el que queda bajo el punto pedido, así que al
+ * Distancia en planta entre filas sin sombra con el sol a 25°. Si el techo sube detrás de la fila
+ * (estructura que mira hacia donde baja el faldón) las filas pueden ir más juntas; si baja, más separadas.
+ */
+export function freePitch(L: number, tilt: number, azim: number, face?: { tilt: number; azim: number } | null) {
+  const b = tilt * D2R, T = Math.tan(25 * D2R), s = face ? Math.tan(face.tilt * D2R) * Math.cos((face.azim - azim) * D2R) : 0;
+  return Math.max(L * Math.cos(b) + 0.05, (L * (Math.sin(b) + Math.cos(b) * T)) / Math.max(0.05, T + s));
+}
+/** Faldón inclinado bajo el centro de un campo montado en un techo; null en techo plano o en el suelo. */
+export function pitchedFace(p: Project, f: Field) {
+  const v = fieldVolume(p, f), face = v ? volumeFace(v, f.x, f.y) : null;
+  return face && face.tilt > 0 ? face : null;
+}
+/**
+ * Ajustes de un campo al ponerle estructura en un techo: en un faldón, mira hacia donde baja, con 10° más
+ * que el techo, filas sin sombra entre sí y solo las que caben.
+ */
+export function structureOnRoof(p: Project, f: Field): Partial<Field> {
+  const v = fieldVolume(p, f); if (!v) return {};
+  const face = pitchedFace(p, f), { L } = tableSize(p, f), up = (x: number) => Math.ceil(x * 100) / 100;
+  if (!face) return { altura: 0.3, pitch: up(freePitch(L, f.tilt, f.azim)) };
+  const tilt = Math.min(60, Math.max(15, Math.round(face.tilt + 10))), azim = face.azim > 180 ? face.azim - 360 : face.azim;
+  const pitch = up(freePitch(L, tilt, azim, face)), b = faceBounds(v, face.azim);
+  const run = Math.abs(Math.sin((face.azim - v.rot) * D2R)) > 0.7 ? b.x1 - b.x0 : b.z1 - b.z0;
+  const caben = Math.floor((run - 0.05 - L * Math.cos(tilt * D2R)) / pitch) + 1;
+  return { tilt, azim, pitch, altura: 0.15, rango: tilt <= 15 ? '10-15' : tilt <= 30 ? '15-30' : '30-60', filas: Math.max(1, Math.min(f.filas, caben)) };
+}
+
+/**
+ * Posición permitida más cercana a (x, yN) para un campo montado en un techo: no puede salir de él ni
+ * cruzar la cumbrera (el faldón es el que queda bajo el punto pedido, así que al
  * arrastrarlo más allá de la cumbrera pasa entero al otro). Si el campo es más grande que el faldón,
  * queda centrado en ese sentido. Los campos en el suelo no se limitan.
  */
@@ -457,17 +498,11 @@ export function keepOnRoof(p: Project, f: Field, x = f.x, yN = f.y): { x: number
   const plan = (lx: number, lz: number) => { const w = toWorld(v, lx, 0, lz); return { x: Math.round(w[0] * 100) / 100, y: Math.round(-w[2] * 100) / 100 }; };
   const want = toLocal(v, x, yN), lx = clamp(want.lx, M - Wh, Wh - M), lz = clamp(want.lz, M - Dh, Dh - M), c0 = plan(lx, lz);
   // medidas del campo en planta, con la orientación que toma en ese faldón
-  const o = fieldOrientation(p, { ...f, ...c0 }), cosB = Math.cos(o.tilt * D2R), { largo, ancho, gap } = p.modulo;
-  const mw = f.orient === 'V' ? ancho : largo, ml = f.orient === 'V' ? largo : ancho;
-  const W = f.mods * mw + (f.mods - 1) * gap, L = f.enAlto * ml + (f.enAlto - 1) * gap;
+  const o = fieldOrientation(p, { ...f, ...c0 }), cosB = Math.cos(o.tilt * D2R), { W, L } = tableSize(p, f);
   const depth = (f.filas - 1) * (f.montaje === 'coplanar' ? (L + 0.05) * cosB : f.pitch) + L * cosB;
   const d = (o.azim - v.rot) * D2R, C = Math.abs(Math.cos(d)), S = Math.abs(Math.sin(d));
   const hx = (C * W + S * depth) / 2 + M, hz = (S * W + C * depth) / 2 + M;
-  let x0 = -Wh, x1 = Wh, z0 = -Dh, z1 = Dh;
-  if (f.montaje === 'coplanar' && !polyOf(v) && (v.techo === 'dos_aguas' || v.techo === 'cuatro_aguas')) {
-    const lado = Math.round((((o.azim - v.rot) % 360) + 360) % 360 / 90) % 4; // 0 frontal, 1 derecho, 2 trasero, 3 izquierdo
-    if (lado === 0) z1 = 0; else if (lado === 2) z0 = 0; else if (lado === 1) x0 = 0; else x1 = 0;
-  }
+  const { x0, x1, z0, z1 } = faceBounds(v, volumeFace(v, c0.x, c0.y).azim);
   const to = plan(clamp(lx, x0 + hx, x1 - hx), clamp(lz, z0 + hz, z1 - hz)), pl = polyOf(v);
   if (!pl) return to;
   // planta irregular: las esquinas del campo deben quedar dentro; si no, se desliza por un solo eje
@@ -539,7 +574,7 @@ export function buildLayout(p: Project): { lay: Layout; fieldInfo: FieldInfo[] }
     const center: V3 = [f.x, 0, -f.y];
     const avisos: string[] = [], corners: V3[] = [], vacios: FieldInfo['vacios'] = [], bloqueados: FieldInfo['bloqueados'] = [], quitados = new Set(f.quitados ?? []);
     const faceName = (x: number, yN: number) => (fv ? volumeFace(fv, x, yN).nombre : null);
-    const ownFace = coplanar && fv && blockRoofHeight(fv, f.x, f.y) != null ? faceName(f.x, f.y) : null;
+    const ownFace = fv && blockRoofHeight(fv, f.x, f.y) != null ? faceName(f.x, f.y) : null;
     const others = p.volumes.filter(v => v !== fv);
     /** Motivo por el que el módulo no cabe (null si cabe). Se revisan esquinas (1 cm hacia adentro), centros de borde y centro. */
     const blocked = (mc: V3[]): string | null => {
@@ -569,6 +604,19 @@ export function buildLayout(p: Project): { lay: Layout; fieldInfo: FieldInfo[] }
         y = fieldSurface(p, fv, mid[0], -mid[2]) - (L / 2) * Math.sin(beta) + f.altura;
       } else y = fieldSurface(p, fv, lc[0], -lc[2]) + f.altura;
       const P = sub([lc[0], y, lc[2]], mul(u, W / 2));
+      const hc = !coplanar && fv ? blockRoofHeight(fv, f.x, f.y) : null;
+      if (hc != null && fv) {
+        // la mesa completa queda al menos a `altura` sobre el techo: si el faldón sube más que la mesa
+        // (o va de lado), se levanta con patas más largas en vez de meterse en el techo. Se compara con el
+        // plano del faldón prolongado, que nunca queda bajo el techo real, así basta con las 4 esquinas
+        const face = volumeFace(fv, f.x, f.y), ta = Math.tan(face.tilt * D2R), sa = Math.sin(face.azim * D2R), ca = Math.cos(face.azim * D2R);
+        let sube = -Infinity;
+        for (const [a, b] of [[0, 0], [W, 0], [W, L], [0, L]]) {
+          const c = add(add(P, mul(u, a)), mul(v, b)), h = hc - ta * ((c[0] - f.x) * sa + (-c[2] - f.y) * ca);
+          sube = Math.max(sube, h + f.altura - c[1]);
+        }
+        P[1] += sube;
+      }
       const id = tables.length;
       tables.push({ id, field: fi, P, u, v, n, W, L });
       for (const [a, b] of [[0, 0], [W, 0], [W, L], [0, L]]) {
@@ -593,7 +641,8 @@ export function buildLayout(p: Project): { lay: Layout; fieldInfo: FieldInfo[] }
     if (f.montaje === 'inclinada') {
       const [a, b] = TILT_RANGES[f.rango];
       if (f.tilt < a || f.tilt > b) avisos.push(`Inclinación fuera del rango de la base (${a}–${b}°)`);
-      const shadowFree = (L * Math.sin(beta)) / Math.tan(25 * D2R) + L * Math.cos(beta);
+      const face = pitchedFace(p, f), shadowFree = freePitch(L, f.tilt, f.azim, face);
+      if (face && f.tilt < face.tilt && Math.cos((face.azim - f.azim) * D2R) > 0.7) avisos.push(`La estructura tiene menos inclinación que el techo (${face.tilt.toFixed(0)}°): queda levantada por abajo`);
       if (f.filas > 1 && f.pitch < L * Math.cos(beta) + 0.05) avisos.push('Pitch menor que la proyección de la mesa (filas se traslapan)');
       else if (f.filas > 1 && f.pitch < shadowFree * 0.8) avisos.push('Pitch corto: habrá sombra entre filas en invierno');
     }

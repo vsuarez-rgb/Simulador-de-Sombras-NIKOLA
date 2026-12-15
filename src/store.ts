@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { defaultProject, exampleProject, fieldVolume, insideBlock, keepOnRoof, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor } from './engine/project';
+import { defaultProject, exampleProject, fieldVolume, insideBlock, keepOnRoof, pitchedFace, structureOnRoof, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor } from './engine/project';
 import type { RecResult } from './engine/recommend';
 import type { DayResult, YearResult } from './engine/sim';
 
@@ -73,6 +73,8 @@ interface State {
   dupVol: (id: string) => void;
   /** Cambia un campo; si va en un techo, su posición se limita a ese techo. */
   setField: (id: string, f: Partial<Field>) => void;
+  /** Pegado al techo o con estructura; en un techo ajusta inclinación, orientación, filas y altura. */
+  setMontaje: (id: string, montaje: Field['montaje']) => void;
   /** Campo nuevo sobre el techo de un volumen (en el faldón que mira al ecuador) o en el suelo. */
   addField: (where: 'techo' | 'suelo', volId?: string, at?: [number, number]) => void;
   /** Monta un campo existente sobre otro volumen (o en el suelo) y lo centra en el mejor faldón. */
@@ -268,7 +270,21 @@ export const useStore = create<State>((set, get) => {
       touch({ ...p, fields: p.fields.map(x => {
         if (x.id !== id) return x;
         const { x: nx = x.x, y: ny = x.y, ...rest } = f, n = { ...x, ...rest };
-        return { ...n, ...(mueve ? keepOnRoof(p, n, nx, ny) : {}) };
+        if (!mueve) return n;
+        const pos = keepOnRoof(p, n, nx, ny);
+        // con estructura, al pasar a otro faldón se gira junto con él
+        const a = pitchedFace(p, x), b = pitchedFace(p, { ...n, ...pos });
+        if (n.montaje !== 'inclinada' || f.azim !== undefined || !a || !b || a.azim === b.azim) return { ...n, ...pos };
+        const g = { ...n, azim: norm180(n.azim + b.azim - a.azim) };
+        return { ...g, ...keepOnRoof(p, g, nx, ny) };
+      }) });
+    },
+    setMontaje: (id, montaje) => {
+      const p = get().project;
+      touch({ ...p, fields: p.fields.map(f => {
+        if (f.id !== id || f.montaje === montaje) return f;
+        const n: Field = { ...f, montaje, ...(montaje === 'inclinada' ? structureOnRoof(p, f) : fieldVolume(p, f) ? { altura: 0.12 } : {}) };
+        return { ...n, ...keepOnRoof(p, n) };
       }) });
     },
     addField: (where, volId, at) => {
@@ -291,7 +307,11 @@ export const useStore = create<State>((set, get) => {
         ...p, fields: p.fields.map(f => {
           if (f.id !== id) return f;
           if (!v) { const g = p.volumes[0]; return { ...f, vol: undefined, montaje: 'inclinada', altura: 0.6, x: r2(g ? g.x : 0), y: r2(g ? g.y + g.fondo / 2 + 6 : 0) }; }
-          return { ...f, vol: v.id, ...clean(spotFor(v, p.site.lat, p.modulo)) };
+          const n: Field = { ...f, vol: v.id, ...clean(spotFor(v, p.site.lat, p.modulo)) };
+          // «Ajustar al techo» conserva la estructura si el campo la tenía
+          if (f.vol !== v.id || f.montaje !== 'inclinada' || n.montaje === 'inclinada') return n;
+          const e: Field = { ...n, ...structureOnRoof(p, n), montaje: 'inclinada' };
+          return { ...e, ...keepOnRoof(p, e) };
         }),
       });
     },
@@ -323,6 +343,7 @@ export const useStore = create<State>((set, get) => {
       if (fieldVolume(p, f)) return;
       const v = volumeAt(p, f.x, f.y); if (!v) return;
       const n: Field = { ...f, vol: v.id, montaje: v.techo === 'plano' ? 'inclinada' : f.montaje };
+      if (n.montaje === 'inclinada' && pitchedFace(p, n)) Object.assign(n, structureOnRoof(p, n));
       touch({ ...p, fields: p.fields.map(x => (x.id === id ? { ...n, ...keepOnRoof(p, n) } : x)) });
     },
     removeObs: id => { const p = get().project; touch({ ...p, obstacles: p.obstacles.filter(x => x.id !== id), cables: p.cables.filter(c => c.a !== id && c.b !== id) }); set({ sel: null }); },

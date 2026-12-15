@@ -213,7 +213,7 @@ function Casa() {
 
 // ---------- 3. Paneles ----------
 function Paneles() {
-  const p = useStore(s => s.project), sel = useStore(s => s.sel), { setField, addField, mountField, removeField, setModulo, set } = useStore.getState();
+  const p = useStore(s => s.project), sel = useStore(s => s.sel), { setField, setMontaje, addField, mountField, removeField, setModulo, set } = useStore.getState();
   const { fieldInfo, lay } = useSim(), panelTool = useStore(s => s.panelTool);
   const panelTarget = useStore(s => s.panelTarget), groundPoint = useStore(s => s.groundPoint);
   // destino del próximo campo: el elegido (clic en el 3D o en la lista) o, si no hay, el techo más grande
@@ -257,7 +257,7 @@ function Paneles() {
         <label className="lblsm">Módulo</label>
         <Seg value={f.orient} options={[['V', 'Vertical'], ['H', 'Horizontal']]} onChange={orient => setField(f.id, { orient })} />
         <label className="lblsm">Montaje</label>
-        <Seg value={f.montaje} options={[['coplanar', 'Pegado al techo'], ['inclinada', 'Con estructura']]} onChange={montaje => setField(f.id, { montaje })} />
+        <Seg value={f.montaje} options={[['coplanar', 'Pegado al techo'], ['inclinada', 'Con estructura']]} onChange={montaje => setMontaje(f.id, montaje)} />
         {f.montaje === 'inclinada' && <label>Inclinación: <b className="am">{f.tilt}°</b>
           <input type="range" min={TILT_RANGES[f.rango][0]} max={TILT_RANGES[f.rango][1]} step={1} value={f.tilt} onChange={e => setField(f.id, { tilt: +e.target.value })} /></label>}
         <label className="lblsm">Posición{(f.montaje === 'inclinada' || info.tilt === 0) ? ' y orientación' : ''}</label>
