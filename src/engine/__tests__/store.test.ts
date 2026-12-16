@@ -109,6 +109,30 @@ describe('store · diseño', () => {
       S().setField('f', { x: 6.5, y: 0 }); S().dropField('f'); expect(F().vol).toBe('A'); expect(bloqueados()).toEqual([]);
     });
   });
+  describe('arrastre con el mouse', () => {
+    const F = () => S().project.fields[0], bloqueados = () => buildLayout(S().project).fieldInfo[0].bloqueados;
+    const drag = (x: number, y: number) => S().dragField('f', x, y, 'inclinada');
+    it('dentro de su techo no pasa los bordes', () => {
+      drag(5.9, 0); expect(F().vol).toBe('A'); expect(bloqueados()).toEqual([]); expect(F().x).toBeLessThan(5.9);
+    });
+    it('fuera de todo techo pasa al suelo, y sobre otro techo queda montado en él', () => {
+      drag(0, 15); expect(F().vol).toBeUndefined(); expect([F().x, F().y]).toEqual([0, 15]); expect(F().montaje).toBe('inclinada');
+      drag(20, 0); expect(F().vol).toBe('C'); expect(insideBlock(S().project.volumes[2], F().x, F().y)).toBe(true);
+      drag(0, -2); expect(F().vol).toBe('A');
+    });
+    it('un campo coplanar llevado al suelo queda con estructura mirando hacia donde miraba', () => {
+      const p = proyecto();
+      S().setProject({ ...p, obstacles: [], volumes: [{ ...p.volumes[0], techo: 'dos_aguas' }], fields: [{ ...p.fields[0], montaje: 'coplanar', altura: 0.12, x: 0, y: 2 }] });
+      S().dragField('f', 0, 20, 'coplanar');
+      expect(F().vol).toBeUndefined(); expect(F().montaje).toBe('inclinada'); expect(F().azim).toBe(0); expect(F().tilt).toBe(20);
+      S().dragField('f', 0, 2, 'coplanar'); expect(F().vol).toBe('A'); expect(F().montaje).toBe('coplanar');
+    });
+  });
+  it('un campo nuevo viene de 4 módulos por fila y 2 filas', () => {
+    S().setProject({ ...defaultProject(), volumes: [{ ...VOL_TEMPLATES.casa, id: 'A', x: 0, y: 0, rot: 0 }] });
+    S().addField('techo', 'A'); expect([S().project.fields[0].mods, S().project.fields[0].filas]).toEqual([4, 2]);
+    S().addField('suelo'); expect([S().project.fields[1].mods, S().project.fields[1].filas]).toEqual([4, 2]);
+  });
   describe('estructura sobre techo inclinado', () => {
     const F = () => S().project.fields[0];
     /** menor distancia vertical entre las mesas y el techo (esquinas y puntos intermedios) */

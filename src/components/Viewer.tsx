@@ -24,8 +24,8 @@ const snap5 = (v: number) => Math.round(v * 20) / 20; // 0,05 m
 /**
  * Arrastre con mouse o dedo: el puntero se proyecta sobre un plano horizontal a la altura del punto
  * tomado y se mueve el objeto en planta (snap 0,05 m). Solo funciona en el paso del objeto; bajo 4 px
- * de movimiento es un clic. Un campo montado en un techo no puede salir de él; uno del suelo se monta
- * sobre el techo donde se suelte.
+ * de movimiento es un clic. Un campo se mueve libremente: dentro de un techo no pasa sus bordes, pero
+ * si el puntero sale a otro techo queda montado en ese, y si sale de todo techo pasa al suelo.
  */
 function useDrag() {
   const camera = useThree(s => s.camera), gl = useThree(s => s.gl);
@@ -47,12 +47,13 @@ function useDrag() {
     };
     const h0 = toPlane(e.clientX, e.clientY); if (!h0) return;
     const off = [o.x - h0[0], o.y - h0[1]], id = e.pointerId, sx = e.clientX, sy = e.clientY;
+    const montaje0 = 'montaje' in o ? o.montaje : undefined;
     let dragging = false, raf = 0, pending: [number, number] | null = null;
     if (controls) controls.enabled = false;
     const apply = () => {
       raf = 0; if (!pending) return;
       const s2 = useStore.getState();
-      if (t.kind === 'field') s2.setField(t.id, { x: pending[0], y: pending[1] });
+      if (t.kind === 'field') s2.dragField(t.id, pending[0], pending[1], montaje0);
       else if (t.kind === 'vol') { const v = s2.project.volumes.find(x => x.id === t.id); if (v) s2.moveVol(t.id, pending[0] - v.x, pending[1] - v.y); }
       else s2.setObs(t.id, { x: pending[0], y: pending[1] });
       pending = null;

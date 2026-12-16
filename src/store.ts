@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { assignToString, buildLayout, defaultProject, fillStrings, stringsOf, type StringCfg, exampleProject, fieldVolume, insideBlock, keepOnRoof, pitchedFace, structureOnRoof, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor } from './engine/project';
+import { assignToString, buildLayout, defaultProject, fillStrings, stringsOf, type StringCfg, exampleProject, fieldVolume, insideBlock, keepOnRoof, pitchedFace, freePitch, tableSize, fieldOrientation, structureOnRoof, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor } from './engine/project';
 import type { RecResult } from './engine/recommend';
 import type { DayResult, YearResult } from './engine/sim';
 
@@ -101,6 +101,11 @@ interface State {
   addObs: (t: ObsType) => void;
   /** Al soltar un campo del suelo sobre un techo, queda montado en él. Uno ya montado no cambia de techo al arrastrarlo. */
   dropField: (id: string) => void;
+  /**
+   * Arrastre con el mouse: el campo sigue al puntero y cambia de techo o pasa al suelo según lo que tenga
+   * debajo. `montaje` es el que tenía al empezar a arrastrar (se recupera al volver a un faldón).
+   */
+  dragField: (id: string, x: number, y: number, montaje?: Field['montaje']) => void;
   removeObs: (id: string) => void;
   /** Tamaño del paso de los botones mover/girar: 0 fino, 1 normal, 2 grande. */
   nudge: 0 | 1 | 2;
@@ -111,6 +116,8 @@ interface State {
   set: (s: Partial<State>) => void;
 }
 
+/** Tamaño de un campo nuevo: 4 módulos por fila y 2 filas (en un techo, menos si no caben). */
+export const FIELD_NEW = { mods: 4, filas: 2 };
 export const NUDGE: [number, number][] = [[0.1, 1], [0.5, 5], [1, 15]];
 const r2 = (v: number) => Math.round(v * 100) / 100;
 /** Cambios de un campo que obligan a revisar que siga dentro de su techo. */
@@ -322,8 +329,8 @@ export const useStore = create<State>((set, get) => {
       const f: Field = {
         id: uid(), nombre: `Campo ${p.fields.length + 1}`,
         ...ground, montaje: 'inclinada', rango: '15-30', tilt: 20, azim: p.site.lat < 0 ? 0 : 180,
-        filas: 2, mods: 5, enAlto: 1, orient: 'V', pitch: 4.5, altura: 0.6,
-        ...(v ? { vol: v.id, ...clean(spotFor(v, p.site.lat, p.modulo)) } : {}),
+        filas: FIELD_NEW.filas, mods: FIELD_NEW.mods, enAlto: 1, orient: 'V', pitch: 4.5, altura: 0.6,
+        ...(v ? { vol: v.id, ...clean(spotFor(v, p.site.lat, p.modulo, undefined, FIELD_NEW)) } : {}),
       };
       touch({ ...p, fields: [...p.fields, f] }); set({ sel: { kind: 'field', id: f.id }, tab: 'paneles' });
     },
@@ -372,6 +379,26 @@ export const useStore = create<State>((set, get) => {
       if (n.montaje === 'inclinada' && pitchedFace(p, n)) Object.assign(n, structureOnRoof(p, n));
       touch({ ...p, fields: p.fields.map(x => (x.id === id ? { ...n, ...keepOnRoof(p, n) } : x)) });
     },
+    dragField: (id, x, y, montaje) => {
+      const p = get().project, f = p.fields.find(q => q.id === id); if (!f) return;
+      const v = volumeAt(p, x, y), x2 = r2(x), y2 = r2(y);
+      // mismo techo (o sigue en el suelo): se mueve dentro de él
+      if ((v && v.id === f.vol) || (!v && !fieldVolume(p, f))) { get().setField(id, { x: x2, y: y2 }); return; }
+      let n: Field;
+      if (v) {
+        // otro techo: queda montado en él, con el montaje que tenía al empezar (estructura en techo plano)
+        const m = v.techo === 'plano' ? 'inclinada' : montaje ?? f.montaje;
+        n = { ...f, x: x2, y: y2, vol: v.id, montaje: m, altura: m === 'coplanar' ? 0.12 : f.altura };
+        if (m === 'inclinada') Object.assign(n, structureOnRoof(p, n));
+        n = { ...n, ...keepOnRoof(p, n) };
+      } else {
+        // fuera de todo techo: pasa al suelo con estructura, mirando hacia donde miraba
+        const o = fieldOrientation(p, f), cop = f.montaje === 'coplanar', tilt = cop ? 20 : f.tilt, azim = cop ? norm180(o.azim) : f.azim;
+        n = { ...f, x: x2, y: y2, vol: undefined, montaje: 'inclinada', altura: 0.6, tilt, azim, rango: tilt <= 15 ? '10-15' : tilt <= 30 ? '15-30' : '30-60' };
+        n.pitch = Math.ceil(freePitch(tableSize(p, n).L, tilt, azim) * 100) / 100;
+      }
+      touch({ ...p, fields: p.fields.map(q => (q.id === id ? n : q)) });
+    },
     removeObs: id => { const p = get().project; touch({ ...p, obstacles: p.obstacles.filter(x => x.id !== id), cables: p.cables.filter(c => c.a !== id && c.b !== id) }); set({ sel: null }); },
     nudge: 1,
     moveSel: (dx, dy) => {
@@ -411,10 +438,10 @@ export function panelTargetOf(vs: Volume[], t: string): string {
 }
 /** Posición y montaje de un campo sobre un volumen: centrado en el faldón que mira al ecuador. */
 const clean = ({ fits: _f, ...rest }: Partial<Field> & { fits?: boolean }) => rest; // eslint-disable-line @typescript-eslint/no-unused-vars
-function spotFor(v: Volume, lat: number, m: ModuleSpec, orient?: 'V' | 'H'): Partial<Field> & { fits?: boolean } {
+function spotFor(v: Volume, lat: number, m: ModuleSpec, orient?: 'V' | 'H', max = { filas: 10, mods: 30 }): Partial<Field> & { fits?: boolean } {
   // sin orientación pedida, se prueba vertical y horizontal y se queda con la que entra más módulos
   if (!orient) {
-    const V = spotFor(v, lat, m, 'V'), H = spotFor(v, lat, m, 'H');
+    const V = spotFor(v, lat, m, 'V', max), H = spotFor(v, lat, m, 'H', max);
     const n = (x: Partial<Field> & { fits?: boolean }) => (x.fits ? (x.filas ?? 0) * (x.mods ?? 0) : 0);
     const best = n(H) > n(V) ? H : V;
     return best;
@@ -425,7 +452,7 @@ function spotFor(v: Volume, lat: number, m: ModuleSpec, orient?: 'V' | 'H'): Par
   if (s.plano) {
     // techo plano: estructura a 15° con distancia entre filas sin sombra a 25° de altura solar
     const pitch = r2(ml * Math.cos(15 * D) + (ml * Math.sin(15 * D)) / Math.tan(25 * D));
-    const filas = fit(v.fondo - 0.6 - ml * Math.cos(15 * D) + pitch, pitch, 10), mods = fit(v.ancho - 0.6, mw, 30);
+    const filas = fit(v.fondo - 0.6 - ml * Math.cos(15 * D) + pitch, pitch, max.filas), mods = fit(v.ancho - 0.6, mw, max.mods);
     const fits = v.fondo - 0.6 >= ml * Math.cos(15 * D) && v.ancho - 0.6 >= mw;
     return { x: s.x, y: s.y, montaje: 'inclinada', tilt: 15, rango: '10-15', azim: s.azim > 180 ? s.azim - 360 : s.azim, altura: 0.3, pitch, filas, mods, orient, fits };
   }
@@ -434,7 +461,7 @@ function spotFor(v: Volume, lat: number, m: ModuleSpec, orient?: 'V' | 'H'): Par
   const al = v.alero, cosP = Math.cos(v.pendiente * D), margin = 0.2;
   const along = (lateral ? v.fondo : v.ancho) * (v.techo === 'cuatro_aguas' ? 0.7 : 1) + 2 * al;
   const slope = ((v.techo === 'una_agua' ? (lateral ? v.ancho : v.fondo) : (lateral ? v.ancho : v.fondo) / 2) + al) / cosP;
-  const filas = fit(slope - 2 * margin + 0.05, ml + 0.05, 10), mods = fit(along - 0.6, mw, 30);
+  const filas = fit(slope - 2 * margin + 0.05, ml + 0.05, max.filas), mods = fit(along - 0.6, mw, max.mods);
   const fits = slope - 2 * margin >= ml && along - 0.6 >= mw;
   // el campo parte un poco sobre el alero y sube por el faldón: su centro queda a esa distancia + media profundidad
   const depth = ((filas - 1) * (ml + 0.05) + ml) * cosP;

@@ -453,7 +453,7 @@ function faceBounds(v: Block, azim: number) {
   return b;
 }
 /** Medidas de una mesa del campo: ancho W y largo L en el plano de los módulos. */
-function tableSize(p: Project, f: Field) {
+export function tableSize(p: Project, f: Field) {
   const { largo, ancho, gap } = p.modulo, mw = f.orient === 'V' ? ancho : largo, ml = f.orient === 'V' ? largo : ancho;
   return { W: f.mods * mw + (f.mods - 1) * gap, L: f.enAlto * ml + (f.enAlto - 1) * gap };
 }
