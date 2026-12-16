@@ -128,6 +128,17 @@ describe('store · diseño', () => {
       S().dragField('f', 0, 2, 'coplanar'); expect(F().vol).toBe('A'); expect(F().montaje).toBe('coplanar');
     });
   });
+  it('la inclinación es la misma con módulos verticales u horizontales, de 0 a 30°', () => {
+    S().setProject({ ...proyecto(), volumes: [], obstacles: [], fields: [{ ...proyecto().fields[0], vol: undefined, x: 0, y: 0 }] });
+    for (const tilt of [0, 12, 30]) {
+      S().setField('f', { tilt });
+      const ang = () => { const t = buildLayout(S().project).lay.tables[0]; return Math.acos(t.n[1]) * 180 / Math.PI; };
+      S().setField('f', { orient: 'V' }); const v = ang();
+      S().setField('f', { orient: 'H' }); const h = ang();
+      expect(v).toBeCloseTo(tilt, 6); expect(h).toBeCloseTo(tilt, 6);
+      expect(buildLayout(S().project).fieldInfo[0].avisos.filter(a => a.includes('Inclinación'))).toEqual([]);
+    }
+  });
   it('un campo nuevo viene de 4 módulos por fila y 2 filas', () => {
     S().setProject({ ...defaultProject(), volumes: [{ ...VOL_TEMPLATES.casa, id: 'A', x: 0, y: 0, rot: 0 }] });
     S().addField('techo', 'A'); expect([S().project.fields[0].mods, S().project.fields[0].filas]).toEqual([4, 2]);
@@ -152,9 +163,10 @@ describe('store · diseño', () => {
     for (const techo of ['una_agua', 'dos_aguas', 'cuatro_aguas'] as const) for (const rot of [0, 90, 130]) for (const pend of [10, 25, 40]) it(`${techo} a ${rot}°, pendiente ${pend}°: cabe, sobre el techo y alineada`, () => {
       con(techo, rot, pend);
       const { fieldInfo } = buildLayout(S().project);
-      expect(F().montaje).toBe('inclinada'); expect(F().tilt).toBe(Math.max(15, pend + 10));
+      expect(F().montaje).toBe('inclinada'); expect(F().tilt).toBe(Math.min(30, Math.max(15, pend + 10)));
       if (techo !== 'cuatro_aguas') expect(fieldInfo[0].bloqueados).toEqual([]);
-      expect(fieldInfo[0].avisos.filter(a => !a.includes('en gris'))).toEqual([]);
+      // sobre 30° de techo la estructura (máx. 30°) queda con menos inclinación que el faldón: solo ese aviso
+      expect(fieldInfo[0].avisos.filter(a => !a.includes('en gris') && !(pend > 30 && a.includes('menos inclinación')))).toEqual([]);
       expect(holgura()).toBeGreaterThan(0.14);
     });
     it('con cualquier giro o inclinación no se mete en el techo', () => {

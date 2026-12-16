@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { assignToString, buildLayout, defaultProject, fillStrings, stringsOf, type StringCfg, exampleProject, fieldVolume, insideBlock, keepOnRoof, pitchedFace, freePitch, tableSize, fieldOrientation, structureOnRoof, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor } from './engine/project';
+import { assignToString, buildLayout, defaultProject, fillStrings, stringsOf, type StringCfg, exampleProject, fieldVolume, insideBlock, rangoDe, keepOnRoof, pitchedFace, freePitch, tableSize, fieldOrientation, structureOnRoof, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor } from './engine/project';
 import type { RecResult } from './engine/recommend';
 import type { DayResult, YearResult } from './engine/sim';
 
@@ -394,7 +394,7 @@ export const useStore = create<State>((set, get) => {
       } else {
         // fuera de todo techo: pasa al suelo con estructura, mirando hacia donde miraba
         const o = fieldOrientation(p, f), cop = f.montaje === 'coplanar', tilt = cop ? 20 : f.tilt, azim = cop ? norm180(o.azim) : f.azim;
-        n = { ...f, x: x2, y: y2, vol: undefined, montaje: 'inclinada', altura: 0.6, tilt, azim, rango: tilt <= 15 ? '10-15' : tilt <= 30 ? '15-30' : '30-60' };
+        n = { ...f, x: x2, y: y2, vol: undefined, montaje: 'inclinada', altura: 0.6, tilt, azim, rango: rangoDe(tilt) };
         n.pitch = Math.ceil(freePitch(tableSize(p, n).L, tilt, azim) * 100) / 100;
       }
       touch({ ...p, fields: p.fields.map(q => (q.id === id ? n : q)) });

@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { distanceToHouse, isSimple, stackedOn, wallTop, TILT_RANGES, newString, optimizerOf, stringsOf, umbralKwh, validCeldas, type StringCfg, type ElecTool, type ModuleSpec, type Obstacle, type ObsType, type RoofType, type TiltRange, type VolTipo } from '../engine/project';
+import { distanceToHouse, isSimple, stackedOn, wallTop, TILT_MIN, TILT_MAX, rangoDe, newString, optimizerOf, stringsOf, umbralKwh, validCeldas, type StringCfg, type ElecTool, type ModuleSpec, type Obstacle, type ObsType, type RoofType, type VolTipo, type Field } from '../engine/project';
 import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from '../engine/electrical';
-import { OPTIMIZADORES, PANELES, panelById, panelSpec } from '../engine/catalog';
+import { INVERSORES, invById, invSpec, OPTIMIZADORES, PANELES, panelById, panelSpec } from '../engine/catalog';
 import { parseWeather, weatherSummary } from '../engine/weather';
 import { analyzeDay, analyzeYear } from '../sim/analyze';
 import { daySummary, hhmm } from '../sim/sunpath';
@@ -255,12 +255,11 @@ function Paneles() {
           <Num label="Filas" value={f.filas} step={1} min={1} max={50} onChange={v => setField(f.id, { filas: Math.round(v) })} />
           <Num label="Módulos por fila" value={f.mods} step={1} min={1} max={100} onChange={v => setField(f.id, { mods: Math.round(v) })} />
         </Row>
+        <Inclinacion f={f} tilt={info.tilt} />
         <label className="lblsm">Módulo</label>
         <Seg value={f.orient} options={[['V', 'Vertical'], ['H', 'Horizontal']]} onChange={orient => setField(f.id, { orient })} />
         <label className="lblsm">Montaje</label>
         <Seg value={f.montaje} options={[['coplanar', 'Pegado al techo'], ['inclinada', 'Con estructura']]} onChange={montaje => setMontaje(f.id, montaje)} />
-        {f.montaje === 'inclinada' && <label>Inclinación: <b className="am">{f.tilt}°</b>
-          <input type="range" min={TILT_RANGES[f.rango][0]} max={TILT_RANGES[f.rango][1]} step={1} value={f.tilt} onChange={e => setField(f.id, { tilt: +e.target.value })} /></label>}
         <label className="lblsm">Posición{(f.montaje === 'inclinada' || info.tilt === 0) ? ' y orientación' : ''}</label>
         <Mover target={{ kind: 'field', id: f.id }} x={f.x} y={f.y} rot={f.montaje === 'inclinada' || info.tilt === 0 ? f.azim : undefined} rotLabel="Miran al" />
         <p className="note">Resultado: inclinación {info.tilt.toFixed(1)}° hacia el {rumbo(info.azim)} ({info.azim.toFixed(0)}°){f.montaje === 'coplanar' && info.tilt > 0 ? ', igual que el faldón' : ''}.</p>
@@ -277,9 +276,6 @@ function Paneles() {
             {f.montaje === 'inclinada' && <Num label="Distancia filas" unit="m" value={f.pitch} min={0.5} onChange={pitch => setField(f.id, { pitch })} />}
             {f.montaje === 'inclinada' && <Num label="Azimut" unit="°" value={f.azim} step={1} onChange={azim => setField(f.id, { azim })} />}
           </Row>
-          {f.montaje === 'inclinada' && <><label className="lblsm">Rango de la estructura</label>
-            <Seg value={f.rango} options={(Object.keys(TILT_RANGES) as TiltRange[]).map(r => [r, `${r}°`])}
-              onChange={rango => { const [a, b] = TILT_RANGES[rango]; setField(f.id, { rango, tilt: Math.min(b, Math.max(a, f.tilt)) }); }} /></>}
           <p className="note">X = metros hacia el Este, Y = metros hacia el Norte (0, 0 = centro de la casa por defecto).</p>
         </More>
         <div className="addrow">
@@ -298,6 +294,27 @@ function Paneles() {
         </Row>
       </More>
     </>
+  );
+}
+
+/**
+ * Inclinación de los módulos, de 0 a 30°, igual para verticales y horizontales. En un campo pegado al techo
+ * muestra la del faldón; al moverla el campo pasa a ir con estructura.
+ */
+const TILT_PRESETS = [0, 10, 15, 20, 25, 30];
+function Inclinacion({ f, tilt }: { f: Field; tilt: number }) {
+  const { setField, setMontaje } = useStore.getState(), coplanar = f.montaje === 'coplanar';
+  const shown = Math.round(Math.min(TILT_MAX, Math.max(TILT_MIN, coplanar ? tilt : f.tilt)));
+  const put = (t: number) => {
+    if (coplanar) setMontaje(f.id, 'inclinada');
+    setField(f.id, { tilt: t, rango: rangoDe(t) });
+  };
+  return (
+    <div className="incl">
+      <label>Inclinación: <b className="am">{coplanar ? Math.round(tilt) : f.tilt}°</b>{coplanar ? <span className="unit"> (la del techo; al cambiarla va con estructura)</span> : null}
+        <input type="range" min={TILT_MIN} max={TILT_MAX} step={1} value={shown} onChange={e => put(+e.target.value)} /></label>
+      <div className="seg">{TILT_PRESETS.map(t => <button key={t} className={!coplanar && f.tilt === t ? 'on' : ''} onClick={() => put(t)}>{t}°</button>)}</div>
+    </div>
   );
 }
 
@@ -546,6 +563,34 @@ function OptimizadorCfg() {
   );
 }
 
+/** Modelo de inversor (catálogo EMAT) y sus datos; cambiar un dato a mano lo pasa a «Personalizado». */
+function InversorCfg({ kwp }: { kwp: number }) {
+  const e = useStore(s => s.project.elec), { setElec } = useStore.getState(), cat = invById(e.invModelo);
+  const edit = (x: Parameters<typeof setElec>[0]) => setElec({ ...x, invModelo: 'custom' });
+  const grupo = (fase: string) => INVERSORES.filter(c => c.fase === fase).map(c => <option key={c.id} value={c.id}>{c.modelo} · {c.kw} kW</option>);
+  return (
+    <>
+      <label>Modelo de inversor<select value={cat ? cat.id : 'custom'} onChange={x => { const c = invById(x.target.value); setElec(c ? invSpec(c) : { invModelo: 'custom' }); }}>
+        <optgroup label="Huawei monofásico">{grupo('Monofásico')}</optgroup>
+        <optgroup label="Huawei trifásico">{grupo('Trifásico')}</optgroup>
+        <option value="custom">Personalizado (datos a mano)</option></select></label>
+      <p className="note">{cat ? <>{cat.kw} kW · {cat.fase.toLowerCase()} · SKU {cat.sku} · </> : null}{e.nMppt} MPPT × {e.cadenasPorMppt} string · MPPT {e.mpptMin}–{e.mpptMax} V · Vdc máx. {e.vdcMax} V · Isc {e.iscMppt} A por MPPT{cat && kwp > 0 ? <> · DC/AC {(kwp / cat.kw).toFixed(2)}</> : null}</p>
+      <More label="Datos del inversor">
+        <Row cols={3}>
+          <Num label="MPPT mín." unit="V" value={e.mpptMin} step={5} min={0} onChange={mpptMin => edit({ mpptMin })} />
+          <Num label="MPPT máx." unit="V" value={e.mpptMax} step={5} min={10} onChange={mpptMax => edit({ mpptMax })} />
+          <Num label="Vdc máx." unit="V" value={e.vdcMax} step={10} min={10} onChange={vdcMax => edit({ vdcMax })} />
+        </Row>
+        <Row cols={3}>
+          <Num label="N° MPPT" value={e.nMppt} step={1} min={1} max={12} onChange={v => edit({ nMppt: Math.round(v) })} />
+          <Num label="Strings por MPPT" value={e.cadenasPorMppt} step={1} min={1} max={6} onChange={v => edit({ cadenasPorMppt: Math.round(v) })} />
+          <Num label="Isc por MPPT" unit="A" value={e.iscMppt} step={0.5} min={1} onChange={iscMppt => edit({ iscMppt })} />
+        </Row>
+      </More>
+    </>
+  );
+}
+
 function Electrico() {
   const p = useStore(s => s.project), tool = useStore(s => s.tool), active = useStore(s => s.activeString);
   const { setElec, set } = useStore.getState(), { rs, lay } = useSim();
@@ -593,11 +638,7 @@ function Electrico() {
       <Seg value={tool} options={TOOLS} onChange={t => set({ tool: t })} />
       <p className="note">{tool === 'string' ? (activo ? `Pasarlo a ${activo.nombre}, o sacarlo si ya está en él. Para dejar de asignar, vuelve a hacer clic en ${activo.nombre} en la lista.` : 'Seleccionarlo y cambiar su string arriba. Para asignar varios seguidos, activa primero un string de la lista.') : tool === 'optimizador' ? (rs.compat.nivel === 'bloqueado' ? 'Este panel no admite el optimizador elegido (ver «Optimizador» abajo): solo se pueden quitar los ya asignados.' : 'Ponerle o quitarle un optimizador (marcado en amarillo).') : 'Sacarlo del sistema (queda en gris; sigue dando sombra).'}</p>
       <H3>Inversor</H3>
-      <Row cols={3}>
-        <Num label="MPPT mín." unit="V" value={e.mpptMin} step={5} min={0} onChange={mpptMin => setElec({ mpptMin })} />
-        <Num label="MPPT máx." unit="V" value={e.mpptMax} step={5} min={10} onChange={mpptMax => setElec({ mpptMax })} />
-        <Num label="N° MPPT" value={e.nMppt} step={1} min={1} max={12} onChange={v => setElec({ nMppt: Math.round(v) })} />
-      </Row>
+      <InversorCfg kwp={(lay.modules.length - rs.excluded.length) * p.modulo.pmax / 1000} />
       <label className="seglbl" title="Sí: el inversor encuentra el máximo absoluto de la curva P(V). No: parte desde el MPP del string sin sombra y sube hasta el máximo local más cercano (puede quedar atrapado con sombras parciales).">Búsqueda global del MPPT ⓘ</label>
       <Seg value={e.mpptGlobal ? 'si' : 'no'} options={[['si', 'Sí'], ['no', 'No']]} onChange={v => setElec({ mpptGlobal: v === 'si' })} />
       <More label="Ficha técnica del módulo">

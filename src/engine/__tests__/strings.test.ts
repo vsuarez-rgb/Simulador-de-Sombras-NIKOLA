@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useStore } from '../../store';
 import { buildLayout, exampleProject, resolveStrings, type Project } from '../project';
+import { INVERSORES, invById, invSpec } from '../catalog';
 
 const S = () => useStore.getState();
 const lay = () => buildLayout(S().project).lay;
@@ -61,5 +62,24 @@ describe('strings: automático y editable', () => {
   });
   it('cargar otro proyecto desactiva el string activo', () => {
     S().set({ activeString: 'auto-1' }); S().setProject(proyecto()); expect(S().activeString).toBeNull();
+  });
+});
+
+describe('inversor del catálogo EMAT', () => {
+  beforeEach(() => S().setProject(proyecto()));
+  it('elegir un modelo carga sus datos; editarlos a mano lo pasa a personalizado', () => {
+    const c = invById('sun2000-10ktl-m1')!;
+    S().setElec(invSpec(c));
+    expect(S().project.elec).toMatchObject({ invModelo: 'sun2000-10ktl-m1', mpptMin: 140, mpptMax: 980, nMppt: 2, vdcMax: 1100, iscMppt: 19.5, cadenasPorMppt: 1 });
+    expect(INVERSORES.every(i => i.vmin < i.vmax && i.vmax < i.vdcMax && i.nMppt >= 1)).toBe(true);
+  });
+  it('avisa strings sobre el Vdc máx., más strings por MPPT de los que admite y Isc sobre el máximo', () => {
+    S().setField(S().project.fields[0].id, { mods: 6 }); // 12 módulos: Voc en frío ≈ 660 V
+    S().setElec({ ...invSpec(invById('sun2000-5ktl-l1')!), modsPorString: 12 });
+    expect(rs().avisos.some(a => a.includes('sobre el máximo DC del inversor (600 V)'))).toBe(true);
+    S().setElec({ modsPorString: 6, nMppt: 1 });
+    expect(rs().avisos.some(a => a.includes('2 strings en paralelo, el inversor admite 1'))).toBe(true);
+    S().setElec({ cadenasPorMppt: 2 });
+    expect(rs().avisos.some(a => a.includes('Isc ≈ 29.1 A sobre el máximo del inversor (18 A)'))).toBe(true);
   });
 });

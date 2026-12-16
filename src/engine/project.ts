@@ -1,5 +1,5 @@
 // Modelo del proyecto y conversión a geometría de cálculo.
-import { compatibilidad, OPT_DEFAULT, OPTIMIZADORES, PANEL_DEFAULT, panelById, panelSpec, type Compat, type OptimizerSpec } from './catalog';
+import { compatibilidad, INV_DEFAULT, vocCold, OPT_DEFAULT, OPTIMIZADORES, PANEL_DEFAULT, panelById, panelSpec, type Compat, type OptimizerSpec } from './catalog';
 import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from './electrical';
 import { add, boxPrim, D2R, mul, sub, triPrim, type Layout, type Module, type Prim, type Table, type V3 } from './engine';
 
@@ -31,6 +31,10 @@ export interface House extends Block {
 export type Mount = 'coplanar' | 'inclinada';
 export type TiltRange = '10-15' | '15-30' | '30-60';
 export const TILT_RANGES: Record<TiltRange, [number, number]> = { '10-15': [10, 15], '15-30': [15, 30], '30-60': [30, 60] };
+/** Inclinación permitida de una estructura (°), igual con módulos verticales u horizontales. */
+export const TILT_MIN = 0, TILT_MAX = 30;
+/** Rango de la estructura que corresponde a una inclinación (dato guardado por compatibilidad). */
+export const rangoDe = (t: number): TiltRange => (t <= 15 ? '10-15' : t <= 30 ? '15-30' : '30-60');
 export interface Field {
   id: string; nombre: string;
   x: number; y: number;          // centro del campo en planta
@@ -58,6 +62,8 @@ export type ElecTool = 'string' | 'optimizador' | 'excluir';
 export interface StringCfg { id: string; nombre: string; mppt: number; mods: string[] }
 export interface ElecConfig {
   mpptMin: number; mpptMax: number; nMppt: number; optEff: number;
+  /** inversor del catálogo EMAT o 'custom' (datos a mano); Vdc máx., Isc máx. y strings en paralelo por MPPT */
+  invModelo: string; vdcMax: number; iscMppt: number; cadenasPorMppt: number;
   modo: 'auto' | 'manual'; modsPorString: number;
   strings: StringCfg[]; optimizados: string[]; excluidos: string[];
   /** optimizador del catálogo y datos editables del «Genérico» */
@@ -89,7 +95,7 @@ export interface Cable { id: string; a: string; b: string; flecha: number; diam:
 /** Módulo por defecto: Jinko 585 (half-cut 144) del catálogo. */
 export const DEFAULT_MODULE: ModuleSpec = panelSpec(panelById(PANEL_DEFAULT)!, 0.02);
 export const DEFAULT_ELEC: ElecConfig = {
-  mpptMin: 90, mpptMax: 560, nMppt: 2, optEff: 0.99, modo: 'auto', modsPorString: 10, strings: [], optimizados: [], excluidos: [],
+  mpptMin: 90, mpptMax: 560, nMppt: 2, invModelo: INV_DEFAULT, vdcMax: 600, iscMppt: 18, cadenasPorMppt: 1, optEff: 0.99, modo: 'auto', modsPorString: 10, strings: [], optimizados: [], excluidos: [],
   optModelo: OPT_DEFAULT, optGen: { pnom: 600, iscMax: 15, vinMax: 80 }, mpptGlobal: true,
   umbral: { modo: 'auto', kwh: 20, costo: 60000, tarifa: 150, anios: 15 },
 };
@@ -130,7 +136,7 @@ export function migrate(p: Project): Project {
     volumes = h ? legacyBlocks(h).map((b, i) => ({ ...b, id: uid(), nombre: i === 0 ? 'Casa' : `Ala ${i}`, tipo: (i === 0 ? 'casa' : 'ampliacion') as VolTipo })) : [];
   }
   const { house: _old, ...rest } = p; // eslint-disable-line @typescript-eslint/no-unused-vars
-  return { ...rest, volumes: restack(volumes), cables: p.cables ?? [], modulo: migrateModule(p.modulo), elec: { ...DEFAULT_ELEC, ...(p.elec ?? {}), umbral: { ...DEFAULT_ELEC.umbral, ...(p.elec?.umbral ?? {}) }, optGen: { ...DEFAULT_ELEC.optGen, ...(p.elec?.optGen ?? {}) } }, clima: p.clima ?? null };
+  return { ...rest, volumes: restack(volumes), cables: p.cables ?? [], modulo: migrateModule(p.modulo), elec: { ...DEFAULT_ELEC, ...(p.elec ?? {}), ...(p.elec && !p.elec.invModelo ? { invModelo: 'custom', vdcMax: p.elec.mpptMax > 600 ? 1100 : 600, cadenasPorMppt: 2, iscMppt: 30 } : {}), umbral: { ...DEFAULT_ELEC.umbral, ...(p.elec?.umbral ?? {}) }, optGen: { ...DEFAULT_ELEC.optGen, ...(p.elec?.optGen ?? {}) } }, clima: p.clima ?? null };
 }
 
 /** Módulo guardado: sin `tipo` (proyectos antiguos) se carga como celda entera; celdas inválidas se corrigen. */
@@ -478,11 +484,11 @@ export function structureOnRoof(p: Project, f: Field): Partial<Field> {
   const v = fieldVolume(p, f); if (!v) return {};
   const face = pitchedFace(p, f), { L } = tableSize(p, f), up = (x: number) => Math.ceil(x * 100) / 100;
   if (!face) return { altura: 0.3, pitch: up(freePitch(L, f.tilt, f.azim)) };
-  const tilt = Math.min(60, Math.max(15, Math.round(face.tilt + 10))), azim = face.azim > 180 ? face.azim - 360 : face.azim;
+  const tilt = Math.min(TILT_MAX, Math.max(15, Math.round(face.tilt + 10))), azim = face.azim > 180 ? face.azim - 360 : face.azim;
   const pitch = up(freePitch(L, tilt, azim, face)), b = faceBounds(v, face.azim);
   const run = Math.abs(Math.sin((face.azim - v.rot) * D2R)) > 0.7 ? b.x1 - b.x0 : b.z1 - b.z0;
   const caben = Math.floor((run - 0.05 - L * Math.cos(tilt * D2R)) / pitch) + 1;
-  return { tilt, azim, pitch, altura: 0.15, rango: tilt <= 15 ? '10-15' : tilt <= 30 ? '15-30' : '30-60', filas: Math.max(1, Math.min(f.filas, caben)) };
+  return { tilt, azim, pitch, altura: 0.15, rango: rangoDe(tilt), filas: Math.max(1, Math.min(f.filas, caben)) };
 }
 
 /**
@@ -639,8 +645,7 @@ export function buildLayout(p: Project): { lay: Layout; fieldInfo: FieldInfo[] }
     for (const [m, n] of motivos) avisos.push(`${n} módulo(s) en gris, no se calculan: ${m}`);
     if (onRoof && offRoof && !motivos.size) avisos.push('La estructura sobresale del borde del techo');
     if (f.montaje === 'inclinada') {
-      const [a, b] = TILT_RANGES[f.rango];
-      if (f.tilt < a || f.tilt > b) avisos.push(`Inclinación fuera del rango de la base (${a}–${b}°)`);
+      if (f.tilt < TILT_MIN || f.tilt > TILT_MAX) avisos.push(`Inclinación fuera del rango de la estructura (${TILT_MIN}–${TILT_MAX}°)`);
       const face = pitchedFace(p, f), shadowFree = freePitch(L, f.tilt, f.azim, face);
       if (face && f.tilt < face.tilt && Math.cos((face.azim - f.azim) * D2R) > 0.7) avisos.push(`La estructura tiene menos inclinación que el techo (${face.tilt.toFixed(0)}°): queda levantada por abajo`);
       if (f.filas > 1 && f.pitch < L * Math.cos(beta) + 0.05) avisos.push('Pitch menor que la proyección de la mesa (filas se traslapan)');
@@ -776,14 +781,20 @@ export function resolveStrings(p: Project, lay: Layout): ResolvedStrings {
   strings.forEach((s, si) => s.mods.forEach(mi => { stringOf[mi] = si; }));
   const sinString = lay.modules.filter((_, i) => stringOf[i] < 0 && !exSet.has(i)).length;
   if (sinString) avisos.push(`${sinString} módulo(s) sin string asignado: no se cuentan en la energía`);
-  const vmp = p.modulo.vmp, voc = p.modulo.voc;
+  const vmp = p.modulo.vmp, voc = vocCold(p.modulo);
   for (const s of strings) {
-    if (s.mods.length * vmp < e.mpptMin) avisos.push(`${s.name}: Vmp ≈ ${(s.mods.length * vmp).toFixed(0)} V bajo el mínimo MPPT (${e.mpptMin} V)`);
-    if (s.mods.length * voc * 1.12 > e.mpptMax * 1.1) avisos.push(`${s.name}: Voc en frío ≈ ${(s.mods.length * voc * 1.12).toFixed(0)} V, revisa el máximo del inversor`);
+    const n = s.mods.length;
+    if (n * vmp < e.mpptMin) avisos.push(`${s.name}: Vmp ≈ ${(n * vmp).toFixed(0)} V bajo el mínimo MPPT (${e.mpptMin} V)`);
+    if (n * voc > e.vdcMax) avisos.push(`${s.name}: Voc en frío ≈ ${(n * voc).toFixed(0)} V sobre el máximo DC del inversor (${e.vdcMax} V)`);
+    else if (n * vmp > e.mpptMax) avisos.push(`${s.name}: Vmp ≈ ${(n * vmp).toFixed(0)} V sobre el máximo MPPT (${e.mpptMax} V)`);
   }
   const byM = new Map<number, number[]>();
   strings.forEach(s => { if (!byM.has(s.mppt)) byM.set(s.mppt, []); byM.get(s.mppt)!.push(s.mods.length); });
-  for (const [mp, ls] of byM) if (new Set(ls).size > 1) avisos.push(`MPPT ${mp + 1}: strings en paralelo con distinto número de módulos`);
+  for (const [mp, ls] of byM) {
+    if (new Set(ls).size > 1) avisos.push(`MPPT ${mp + 1}: strings en paralelo con distinto número de módulos`);
+    if (ls.length > e.cadenasPorMppt) avisos.push(`MPPT ${mp + 1}: ${ls.length} strings en paralelo, el inversor admite ${e.cadenasPorMppt}`);
+    else if (ls.length * p.modulo.isc > e.iscMppt) avisos.push(`MPPT ${mp + 1}: Isc ≈ ${(ls.length * p.modulo.isc).toFixed(1)} A sobre el máximo del inversor (${e.iscMppt} A)`);
+  }
   if (compat.nivel === 'bloqueado' && e.optimizados.length) avisos.push(`Optimizadores asignados sin efecto: ${compat.motivos.join('; ')}`);
   return { strings, optimized, excluded, avisos, stringOf, compat };
 }
