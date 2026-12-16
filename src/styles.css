@@ -331,3 +331,9 @@ td.sindato[title]{min-width:112px}
 .desg{display:grid;gap:3px;margin:6px 0;font-size:11px}
 .desg div{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid var(--linea);padding-bottom:2px}
 .desg b{font-family:var(--tit)}
+.enhead{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.enhead .perd{width:130px}
+.enhead .perd label{margin:0}
+.enwrap{position:relative}
+.entip{position:absolute;top:8px;width:160px;background:var(--azulb);border:1px solid var(--linea);border-radius:8px;padding:6px 8px;font-size:11px;line-height:1.45;color:var(--txt2);pointer-events:none;z-index:2}
+table.enmes{font-size:10px}

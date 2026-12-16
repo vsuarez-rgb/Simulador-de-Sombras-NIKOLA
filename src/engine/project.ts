@@ -64,6 +64,8 @@ export interface ElecConfig {
   mpptMin: number; mpptMax: number; nMppt: number; optEff: number;
   /** inversor del catálogo EMAT o 'custom' (datos a mano); Vdc máx., Isc máx. y strings en paralelo por MPPT */
   invModelo: string; vdcMax: number; iscMppt: number; cadenasPorMppt: number;
+  /** otras pérdidas del sistema (cables, inversor, suciedad…), fracción que se descuenta de la energía DC con sombra */
+  perdOtras: number;
   modo: 'auto' | 'manual'; modsPorString: number;
   strings: StringCfg[]; optimizados: string[]; excluidos: string[];
   /** optimizador del catálogo y datos editables del «Genérico» */
@@ -95,7 +97,7 @@ export interface Cable { id: string; a: string; b: string; flecha: number; diam:
 /** Módulo por defecto: Jinko 585 (half-cut 144) del catálogo. */
 export const DEFAULT_MODULE: ModuleSpec = panelSpec(panelById(PANEL_DEFAULT)!, 0.02);
 export const DEFAULT_ELEC: ElecConfig = {
-  mpptMin: 90, mpptMax: 560, nMppt: 2, invModelo: INV_DEFAULT, vdcMax: 600, iscMppt: 18, cadenasPorMppt: 1, optEff: 0.99, modo: 'auto', modsPorString: 10, strings: [], optimizados: [], excluidos: [],
+  mpptMin: 90, mpptMax: 560, nMppt: 2, invModelo: INV_DEFAULT, vdcMax: 600, iscMppt: 18, cadenasPorMppt: 1, perdOtras: 0.02, optEff: 0.99, modo: 'auto', modsPorString: 10, strings: [], optimizados: [], excluidos: [],
   optModelo: OPT_DEFAULT, optGen: { pnom: 600, iscMax: 15, vinMax: 80 }, mpptGlobal: true,
   umbral: { modo: 'auto', kwh: 20, costo: 60000, tarifa: 150, anios: 15 },
 };

@@ -10,7 +10,8 @@ export interface SimParams { lat: number; lon: number; tz: number; albedo: numbe
  */
 export interface Perdidas { irr: number; mod: number; str: number; win: number }
 export interface DayProfile extends Perdidas { h: number; sombra: number; poa: number }
-export interface MonthStat extends Perdidas { sombra: number; kwh: number }
+/** Por mes: fracción de luz directa tapada, energía DC real (kwh) y sin sombra (ref), en kWh. */
+export interface MonthStat extends Perdidas { sombra: number; kwh: number; ref: number }
 export interface ElecResult {
   // energías anuales (o del día) en kWh DC, en el orden de la cadena de pérdidas (ver StepElec)
   ref: number; irr: number; modMpp: number; free: number; actual: number; noOpt: number; allOpt: number;
@@ -90,7 +91,7 @@ export function run(lay: Layout, fdiff: number[], sp: SimParams, steps: Step[], 
   pmaxSeen = [];
   const monthsOut: MonthStat[] = months.map(mo => {
     const a = mo.acc, gb = a.reduce((s, x) => s + x.Gb, 0), gbs = a.reduce((s, x) => s + x.GbSh, 0);
-    return { sombra: gb > 0 ? gbs / gb : 0, kwh: mo.c.act, ...perdidas(mo.c) };
+    return { sombra: gb > 0 ? gbs / gb : 0, kwh: mo.c.act, ref: mo.c.ref, ...perdidas(mo.c) };
   });
   const mods = summarize(acc);
   // módulos con string: misma curva IV, ponderada por energía (con temperatura) para que coincida con "Pérdida propia"
