@@ -1,5 +1,5 @@
 import { accumulate, arrayStats, clearSky, computeStep, dayOfYear, newAcc, summarize, sunPosition, sunVector, type Irr, type Layout, type ModSummary, type V3 } from './engine';
-import { applyModuleLoss, electricalStep, hasShade, stepThermal, uniformMpp, type ElecSetup, type StepElec } from './electrical';
+import { applyModuleLoss, electricalStep, hasShade, stepThermal, uniformMpp, type ElecSetup, type SisSetup, type StepElec } from './electrical';
 import type { Weather } from './project';
 
 export interface SimParams { lat: number; lon: number; tz: number; albedo: number; sub: number }
@@ -10,16 +10,31 @@ export interface SimParams { lat: number; lon: number; tz: number; albedo: numbe
  */
 export interface Perdidas { irr: number; mod: number; str: number; win: number }
 export interface DayProfile extends Perdidas { h: number; sombra: number; poa: number }
-/** Por mes: fracción de luz directa tapada, energía DC real (kwh) y sin sombra (ref), en kWh. */
-export interface MonthStat extends Perdidas { sombra: number; kwh: number; ref: number }
+/** Por mes: fracción de luz directa tapada, energía DC real (kwh) y sin sombra (ref), y energía AC final (ac), en kWh. */
+export interface MonthStat extends Perdidas { sombra: number; kwh: number; ref: number; ac: number }
 /**
  * Energías (kWh) de la cadena de pérdidas físicas fuera de la sombra, para los módulos en strings. Cada una parte de la anterior:
  *  nom – cada módulo en su MPP con la irradiancia en el plano sin sombra, sin IAM, a 25 °C
  *  iam – con la pérdida por reflexión (IAM)
  *  c25 – sin sombra a 25 °C con todo lo anterior; con la temperatura de celda pasa a ser ElecResult.ref
  * tcW: temperatura de celda × energía c25 (tcW / c25 = temperatura media ponderada por energía, °C)
+ * Después del MPPT (parten de ElecResult.actual, la energía DC con sombra):
+ *  inv  – con la eficiencia del inversor
+ *  clip – con el recorte a la potencia AC del inversor
+ *  ac   – energía AC final
  */
-export interface SisEnergias { nom: number; iam: number; c25: number; tcW: number }
+export interface SisEnergias { nom: number; iam: number; c25: number; tcW: number; inv: number; clip: number; ac: number }
+/** Potencias (W) de un instante después del MPPT, en el orden de la cadena. */
+export interface PasoAC { inv: number; clip: number; ac: number }
+/**
+ * Del DC con sombra y temperatura (W) a la potencia AC: P_AC = mín(P_DC · η, P_AC,máx). Sin datos del sistema (`s`
+ * ausente) la energía final es la DC.
+ */
+export function cadenaAC(pdc: number, s?: SisSetup): PasoAC {
+  if (!s) return { inv: pdc, clip: pdc, ac: pdc };
+  const inv = pdc * s.invEta, clip = Math.min(inv, s.invPmax);
+  return { inv, clip, ac: clip };
+}
 export interface ElecResult {
   // energías anuales (o del día) en kWh DC, en el orden de la cadena de pérdidas (ver StepElec)
   ref: number; irr: number; modMpp: number; free: number; actual: number; noOpt: number; allOpt: number;
@@ -63,7 +78,7 @@ function newElec(lay: Layout, es: ElecSetup | null): ElecResult | null {
   if (!es) return null;
   const vmp = uniformMpp(1000, es.cell).v;
   return {
-    ref: 0, irr: 0, modMpp: 0, free: 0, actual: 0, noOpt: 0, allOpt: 0, sis: { nom: 0, iam: 0, c25: 0, tcW: 0 },
+    ref: 0, irr: 0, modMpp: 0, free: 0, actual: 0, noOpt: 0, allOpt: 0, sis: { nom: 0, iam: 0, c25: 0, tcW: 0, inv: 0, clip: 0, ac: 0 },
     strings: es.strings.map(s => ({ name: s.name, n: s.mods.length, mppt: s.mppt, actual: 0, modMpp: 0, irr: 0, ref: 0, vmpMax: 0 })),
     mods: lay.modules.map((_, i) => {
       const s = es.strings.findIndex(x => x.mods.includes(i));
@@ -77,7 +92,7 @@ export function run(lay: Layout, fdiff: number[], sp: SimParams, steps: Step[], 
   const acc = newAcc(lay);
   type Chain = { ref: number; irr: number; mod: number; free: number; act: number };
   const zero = (): Chain => ({ ref: 0, irr: 0, mod: 0, free: 0, act: 0 });
-  const months = Array.from({ length: 12 }, () => ({ acc: newAcc(lay), c: zero() }));
+  const months = Array.from({ length: 12 }, () => ({ acc: newAcc(lay), c: zero(), ac: 0 }));
   const E = newElec(lay, es), prof: DayProfile[] = [];
   const doce = () => Array<number>(12).fill(0), irr: IrrMes[] = lay.modules.map(() => ({ ref: doce(), ef: doce(), dif: doce(), alb: doce() }));
   let pmaxSeen: number[] = es ? es.strings.map(() => 0) : [];
@@ -98,6 +113,9 @@ export function run(lay: Layout, fdiff: number[], sp: SimParams, steps: Step[], 
       // antes de la temperatura, a 25 °C: sin IAM, con IAM, y sin sombra con todo lo anterior (= el.ref a 25 °C)
       for (const s of es.strings) for (const mi of s.mods) { E.sis.nom += uniformMpp(res[mi].G0, es.cell).p * w25; E.sis.iam += uniformMpp(res[mi].Giam, es.cell).p * w25; }
       E.sis.c25 += el.ref * w25; E.sis.tcW += th.tc * el.ref * w25;
+      // después del MPPT, con la potencia del instante (el recorte no es lineal)
+      const ac = cadenaAC(el.actual * th.tf, es.sis);
+      E.sis.inv += ac.inv * w25; E.sis.clip += ac.clip * w25; E.sis.ac += ac.ac * w25; months[st.month - 1].ac += ac.ac * w25;
       E.ref += el.ref * w; E.irr += el.irr * w; E.modMpp += el.modMpp * w; E.free += el.free * w; E.actual += el.actual * w; E.noOpt += el.noOpt * w; E.allOpt += el.allOpt * w;
       el.strings.forEach((s, i) => {
         const S = E.strings[i]; S.actual += s.actual * w; S.modMpp += s.modMpp * w; S.irr += s.irr * w; S.ref += s.ref * w;
@@ -120,7 +138,7 @@ export function run(lay: Layout, fdiff: number[], sp: SimParams, steps: Step[], 
   pmaxSeen = [];
   const monthsOut: MonthStat[] = months.map(mo => {
     const a = mo.acc, gb = a.reduce((s, x) => s + x.Gb, 0), gbs = a.reduce((s, x) => s + x.GbSh, 0);
-    return { sombra: gb > 0 ? gbs / gb : 0, kwh: mo.c.act, ref: mo.c.ref, ...perdidas(mo.c) };
+    return { sombra: gb > 0 ? gbs / gb : 0, kwh: mo.c.act, ref: mo.c.ref, ac: mo.ac, ...perdidas(mo.c) };
   });
   const mods = summarize(acc);
   // módulos con string: misma curva IV, ponderada por energía (con temperatura) para que coincida con "Pérdida propia"

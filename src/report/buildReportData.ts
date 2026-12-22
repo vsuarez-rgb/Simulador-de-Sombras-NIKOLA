@@ -108,8 +108,8 @@ export function buildReportData(q: ReportInput): ReportData {
   if (!hayE) avisos.push(SIN_E);
   else if (enString.length < N) avisos.push(`${N - enString.length} de ${N} módulos no están en un string: no se cuentan en la energía, el PR ni el árbol de pérdidas.`);
 
-  const inv = invById(e.invModelo), dcac = inv ? kwpE / inv.kw : 0;
-  if (hayE && dcac > 1.2) avisos.push(`La potencia DC es ${num(dcac, 2)} veces la del inversor (${num(inv!.kw, 1)} kW) y el recorte por potencia no está modelado: la producción real será menor.`);
+  const inv = invById(e.invModelo);
+  if (hayE && !(e.invKw > 0)) avisos.push('El inversor no tiene potencia AC ingresada: no se calculó el recorte por potencia.');
 
   // ---------- descripción ----------
   const sinDato = noModelado('El proyecto no guarda este dato'), F = (etiqueta: string, dato: Dato<string>): Fila => ({ etiqueta, dato });
@@ -123,8 +123,8 @@ export function buildReportData(q: ReportInput): ReportData {
     F('Potencia instalada', entrada(`${num(kwp, 2)} kWp (${N} módulos)`)),
     F('Módulo', entrada(`${cat ? `${cat.nombre} · ${cat.parte}` : 'Ficha ingresada a mano'} · ${num(mod.pmax)} W`)),
     F('Tecnología', entrada(mod.tipo === 'half' ? `Silicio cristalino, half-cut, ${mod.celdas} medias celdas` : `Silicio cristalino, ${mod.celdas} celdas enteras`)),
-    F('Inversor', entrada(inv ? `${inv.modelo} · ${num(inv.kw, 1)} kW` : 'Datos ingresados a mano')),
-    ...(inv ? [F('Relación DC / AC', calc(num(kwp / inv.kw, 2)))] : []),
+    F('Inversor', entrada(`${inv ? inv.modelo : 'Datos ingresados a mano'}${e.invKw > 0 ? ` · ${num(e.invKw, 1)} kW` : ''}`)),
+    ...(e.invKw > 0 ? [F('Relación DC / AC', calc(num(kwp / e.invKw, 2)))] : []),
     F('MPPT', entrada(`${e.nMppt} · ventana ${num(e.mpptMin)}–${num(e.mpptMax)} V · máx. ${num(e.vdcMax)} Vdc`)),
     F('Optimizadores', entrada(rs.optimized.length ? `${rs.optimized.length} × ${opt.nombre}` : 'Sin optimizadores')),
     F('Otras pérdidas', supuesto(pct(perd), 'cables, inversor, suciedad, etc.')),

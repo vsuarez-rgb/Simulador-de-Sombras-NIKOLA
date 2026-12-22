@@ -1,5 +1,5 @@
 // Modelo del proyecto y conversión a geometría de cálculo.
-import { compatibilidad, INV_DEFAULT, vocCold, OPT_DEFAULT, OPTIMIZADORES, PANEL_DEFAULT, panelById, panelSpec, type Compat, type OptimizerSpec } from './catalog';
+import { compatibilidad, ETA_INV_SUPUESTA, INV_DEFAULT, invById, vocCold, OPT_DEFAULT, OPTIMIZADORES, PANEL_DEFAULT, panelById, panelSpec, type Compat, type OptimizerSpec } from './catalog';
 import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from './electrical';
 import { add, boxPrim, D2R, mul, sub, triPrim, type Layout, type Module, type Prim, type Table, type V3 } from './engine';
 
@@ -72,6 +72,8 @@ export interface ElecConfig {
   mpptMin: number; mpptMax: number; nMppt: number; optEff: number;
   /** inversor del catálogo EMAT o 'custom' (datos a mano); Vdc máx., Isc máx. y strings en paralelo por MPPT */
   invModelo: string; vdcMax: number; iscMppt: number; cadenasPorMppt: number;
+  /** potencia AC nominal del inversor (kW; 0 = sin límite, no se calcula recorte) y su eficiencia (0–1, europea de la ficha) */
+  invKw: number; invEta: number;
   /** otras pérdidas del sistema (cables, inversor, suciedad…), fracción que se descuenta de la energía DC con sombra */
   perdOtras: number;
   modo: 'auto' | 'manual'; modsPorString: number;
@@ -107,7 +109,8 @@ export interface Cable { id: string; a: string; b: string; flecha: number; diam:
 /** Módulo por defecto: Jinko 585 (half-cut 144) del catálogo. */
 export const DEFAULT_MODULE: ModuleSpec = panelSpec(panelById(PANEL_DEFAULT)!, 0.02);
 export const DEFAULT_ELEC: ElecConfig = {
-  mpptMin: 90, mpptMax: 560, nMppt: 2, invModelo: INV_DEFAULT, vdcMax: 600, iscMppt: 18, cadenasPorMppt: 1, perdOtras: 0.02, optEff: 0.99, modo: 'auto', modsPorString: 10, strings: [], optimizados: [], excluidos: [],
+  mpptMin: 90, mpptMax: 560, nMppt: 2, invModelo: INV_DEFAULT, vdcMax: 600, iscMppt: 18, cadenasPorMppt: 1, perdOtras: 0.02,
+  invKw: invById(INV_DEFAULT)?.kw ?? 0, invEta: invById(INV_DEFAULT)?.etaEuro ?? ETA_INV_SUPUESTA, optEff: 0.99, modo: 'auto', modsPorString: 10, strings: [], optimizados: [], excluidos: [],
   optModelo: OPT_DEFAULT, optGen: { pnom: 600, iscMax: 15, vinMax: 80 }, mpptGlobal: true,
   umbral: { modo: 'auto', kwh: 20, costo: 60000, tarifa: 150, anios: 15 },
 };
@@ -148,7 +151,16 @@ export function migrate(p: Project): Project {
     volumes = h ? legacyBlocks(h).map((b, i) => ({ ...b, id: uid(), nombre: i === 0 ? 'Casa' : `Ala ${i}`, tipo: (i === 0 ? 'casa' : 'ampliacion') as VolTipo })) : [];
   }
   const { house: _old, ...rest } = p; // eslint-disable-line @typescript-eslint/no-unused-vars
-  return { ...rest, volumes: restack(volumes), cables: p.cables ?? [], modulo: migrateModule(p.modulo), elec: { ...DEFAULT_ELEC, ...(p.elec ?? {}), ...(p.elec && !p.elec.invModelo ? { invModelo: 'custom', vdcMax: p.elec.mpptMax > 600 ? 1100 : 600, cadenasPorMppt: 2, iscMppt: 30 } : {}), umbral: { ...DEFAULT_ELEC.umbral, ...(p.elec?.umbral ?? {}) }, optGen: { ...DEFAULT_ELEC.optGen, ...(p.elec?.optGen ?? {}) } }, clima: p.clima ?? null };
+  return { ...rest, volumes: restack(volumes), cables: p.cables ?? [], modulo: migrateModule(p.modulo), elec: migrateElec(p.elec), clima: p.clima ?? null };
+}
+/** Configuración eléctrica guardada: completa con los valores por defecto lo que no traía. */
+function migrateElec(e0: Partial<ElecConfig> | undefined): ElecConfig {
+  const e: ElecConfig = { ...DEFAULT_ELEC, ...(e0 ?? {}), ...(e0 && !e0.invModelo ? { invModelo: 'custom', vdcMax: (e0.mpptMax ?? 0) > 600 ? 1100 : 600, cadenasPorMppt: 2, iscMppt: 30 } : {}),
+    umbral: { ...DEFAULT_ELEC.umbral, ...(e0?.umbral ?? {}) }, optGen: { ...DEFAULT_ELEC.optGen, ...(e0?.optGen ?? {}) } };
+  // inversor sin potencia AC guardada: la del modelo del catálogo; uno personalizado queda sin límite hasta que se ingrese
+  if (e0 && e0.invKw == null) e.invKw = invById(e.invModelo)?.kw ?? 0;
+  if (e0 && e0.invEta == null) e.invEta = invById(e.invModelo)?.etaEuro ?? ETA_INV_SUPUESTA;
+  return e;
 }
 
 /** Módulo guardado: sin `tipo` (proyectos antiguos) se carga como celda entera; celdas inválidas se corrigen. */

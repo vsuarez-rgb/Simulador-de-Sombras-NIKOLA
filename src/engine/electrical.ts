@@ -27,6 +27,13 @@ export interface ElecSetup {
    * del módulo (Pmax / área / 1000 W/m²). Sin `uc` se usa el modelo NOCT con la irradiancia promedio (proyectos de prueba).
    */
   uc?: number[]; etaMod?: number;
+  /** pérdidas después del MPPT (inversor…); sin esto la energía final es la DC */
+  sis?: SisSetup;
+}
+/** Inversor y pérdidas del sistema después del MPPT (potencias en W). */
+export interface SisSetup {
+  /** eficiencia del inversor (0–1) y potencia AC máxima (W; Infinity = sin recorte) */
+  invEta: number; invPmax: number;
 }
 
 const VBYPASS = -0.5;

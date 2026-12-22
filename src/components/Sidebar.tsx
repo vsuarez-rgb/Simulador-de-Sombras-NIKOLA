@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { distanceToHouse, isSimple, stackedOn, wallTop, TILT_MIN, TILT_MAX, rangoDe, newString, optimizerOf, stringsOf, ucDefault, ucOf, UC_MONTAJE, umbralKwh, validCeldas, type StringCfg, type ElecTool, type ModuleSpec, type Obstacle, type ObsType, type RoofType, type VolTipo, type Field } from '../engine/project';
 import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from '../engine/electrical';
-import { INVERSORES, invById, invSpec, OPTIMIZADORES, PANELES, panelById, panelSpec } from '../engine/catalog';
+import { ETA_INV_SUPUESTA, INVERSORES, invById, invSpec, OPTIMIZADORES, PANELES, panelById, panelSpec } from '../engine/catalog';
 import { parseWeather, weatherSummary } from '../engine/weather';
 import { analyzeDay, analyzeYear } from '../sim/analyze';
 import { daySummary, hhmm } from '../sim/sunpath';
@@ -579,7 +579,12 @@ function InversorCfg({ kwp }: { kwp: number }) {
         <optgroup label="Huawei monofásico">{grupo('Monofásico')}</optgroup>
         <optgroup label="Huawei trifásico">{grupo('Trifásico')}</optgroup>
         <option value="custom">Personalizado (datos a mano)</option></select></label>
-      <p className="note">{cat ? <>{cat.kw} kW · {cat.fase.toLowerCase()} · SKU {cat.sku} · </> : null}{e.nMppt} MPPT × {e.cadenasPorMppt} string · MPPT {e.mpptMin}–{e.mpptMax} V · Vdc máx. {e.vdcMax} V · Isc {e.iscMppt} A por MPPT{cat && kwp > 0 ? <> · DC/AC {(kwp / cat.kw).toFixed(2)}</> : null}</p>
+      <p className="note">{cat ? <>{cat.fase.toLowerCase()} · SKU {cat.sku} · </> : null}{e.invKw > 0 ? `${e.invKw} kW AC` : 'sin potencia AC (no se calcula recorte)'} · η {(e.invEta * 100).toFixed(1)} %{cat?.etaEuro == null ? '*' : ''} · {e.nMppt} MPPT × {e.cadenasPorMppt} string · MPPT {e.mpptMin}–{e.mpptMax} V · Vdc máx. {e.vdcMax} V · Isc {e.iscMppt} A por MPPT{e.invKw > 0 && kwp > 0 ? <> · DC/AC {(kwp / e.invKw).toFixed(2)}</> : null}</p>
+      <Row>
+        <Num label="Eficiencia*" unit="%" value={+(e.invEta * 100).toFixed(2)} step={0.1} min={80} max={100} onChange={v => setElec({ invEta: v / 100 })} />
+        <Num label="Potencia AC" unit="kW" value={e.invKw} step={0.5} min={0} onChange={invKw => edit({ invKw })} />
+      </Row>
+      {cat?.etaEuro == null && <p className="note">* Supuesto a calibrar: el catálogo aún no trae la eficiencia europea de la ficha Huawei; {(ETA_INV_SUPUESTA * 100).toFixed(1)} % es la que usó Solargis en el ON 536. P_AC = mín(P_DC × η, potencia AC) en cada hora.</p>}
       <More label="Datos del inversor">
         <Row cols={3}>
           <Num label="MPPT mín." unit="V" value={e.mpptMin} step={5} min={0} onChange={mpptMin => edit({ mpptMin })} />

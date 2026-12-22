@@ -48,6 +48,7 @@ export function elecSetup(p: Project, lay: Layout): { rs: ResolvedStrings; es: E
     es: { cell: fitCell(m), strings: rs.strings, optimized: rs.optimized, mpptMin: e.mpptMin, mpptMax: e.mpptMax, optEff: e.optEff, gammaP: m.gammaP, noct: m.noct, betaVoc: m.betaVoc,
       mpptGlobal: e.mpptGlobal, optPmax: o.pnom * (1 + o.tolP),
       // temperatura de celda (PVsyst): Uc del campo de cada módulo y eficiencia del módulo
-      uc: lay.modules.map(md => ucOf(p.fields[md.field] ?? { montaje: 'inclinada' })), etaMod: m.pmax / Math.max(0.01, m.largo * m.ancho * 1000) },
+      uc: lay.modules.map(md => ucOf(p.fields[md.field] ?? { montaje: 'inclinada' })), etaMod: m.pmax / Math.max(0.01, m.largo * m.ancho * 1000),
+      sis: { invEta: e.invEta, invPmax: e.invKw > 0 ? e.invKw * 1000 : Infinity } },
   };
 }

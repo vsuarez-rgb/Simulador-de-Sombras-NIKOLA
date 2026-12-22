@@ -78,7 +78,18 @@ export interface InversorCat {
   id: string; modelo: string; sku: string; kw: number; fase: 'Monofásico' | 'Trifásico';
   /** MPPT y strings en paralelo por MPPT; ventana MPPT y Vdc máx. (V); Isc máx. por MPPT (A) */
   nMppt: number; cadenasPorMppt: number; vmin: number; vmax: number; vdcMax: number; iscMppt: number;
+  /**
+   * Eficiencia europea (0–1) de la ficha Huawei.
+   * TODO: falta el dato. El cubicador EMAT no la trae y las fichas no están en el repo: completar desde la ficha de cada
+   * modelo. Mientras falte, el proyecto usa ETA_INV_SUPUESTA (editable en el paso Eléctrico).
+   */
+  etaEuro?: number;
 }
+/**
+ * Eficiencia del inversor mientras falte la de la ficha: 97,5 % es la que usó Solargis en el ON 536
+ * (src/report/fixtures/on536-solargis.json, «inversor_pct»). Es un supuesto, no un dato de Huawei.
+ */
+export const ETA_INV_SUPUESTA = 0.975;
 const inv = (sku: string, modelo: string, kw: number, fase: InversorCat['fase'], nMppt: number, cadenasPorMppt: number, vmin: number, vmax: number, iscMppt: number): InversorCat =>
   ({ id: modelo.toLowerCase(), modelo, sku, kw, fase, nMppt, cadenasPorMppt, vmin, vmax, vdcMax: fase === 'Monofásico' ? 600 : 1100, iscMppt });
 const M = 'Monofásico', T = 'Trifásico';
@@ -115,5 +126,6 @@ export const INV_DEFAULT = 'sun2000-5ktl-l1';
 export const invById = (id: string) => INVERSORES.find(x => x.id === id);
 /** Datos del inversor del catálogo para la configuración eléctrica. */
 export function invSpec(c: InversorCat): Partial<ElecConfig> {
-  return { invModelo: c.id, mpptMin: c.vmin, mpptMax: c.vmax, nMppt: c.nMppt, vdcMax: c.vdcMax, iscMppt: c.iscMppt, cadenasPorMppt: c.cadenasPorMppt };
+  return { invModelo: c.id, mpptMin: c.vmin, mpptMax: c.vmax, nMppt: c.nMppt, vdcMax: c.vdcMax, iscMppt: c.iscMppt, cadenasPorMppt: c.cadenasPorMppt, invKw: c.kw,
+    ...(c.etaEuro != null ? { invEta: c.etaEuro } : {}) };
 }
