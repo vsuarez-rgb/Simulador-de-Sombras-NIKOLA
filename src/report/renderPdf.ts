@@ -186,7 +186,7 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
       const c = [t, num(f.ac), f.dif == null ? '—' : `${Math.round(f.dif) > 0 ? '+' : ''}${num(f.dif)}`];
       return f.tipo === 'actual' ? destacada(c) : f.tipo === 'mejor' ? c.map(content => ({ content, styles: { fontStyle: 'bold' as const, fillColor: SUP } })) : c;
     }), { anchos: { 0: 310 } });
-    parrafo(`Energía AC anual de todo el sistema, con el recorte del inversor y las pérdidas del sistema. Sacar un panel deja los demás en sus mismos strings.${D.nivel === 'sacar' || D.nivel === 'optimizador' ? ' En amarillo, el cambio recomendado.' : ''}`, 7);
+    parrafo(`Energía AC anual de todo el sistema, con el recorte del inversor y las pérdidas del sistema. Sacar un panel deja los demás en sus mismos strings.${D.nivel === 'sacar' ? ' Primero se decide si sacar el panel, sin optimizadores; las filas con optimizador ya parten sin él.' : ''}${D.nivel === 'sacar' || D.nivel === 'optimizador' ? ' En amarillo, el cambio recomendado.' : ''}`, 7);
   }
 
   // ---------- pérdida mensual ----------

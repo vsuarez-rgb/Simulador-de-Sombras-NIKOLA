@@ -9,17 +9,30 @@ import { elecSetup } from '../../sim/useSim';
 import { decidir, type Economia } from '../veredicto';
 
 const eco: Economia = { optimizador: 'Huawei X', precio: null, tarifa: null, motivos: [], limite: [] }, id = (i: number) => `P${i}`, perd = [0.2, 0.01];
-/** 10 paneles, base de 10.000 kWh: energía sin el panel 0 y con optimizador en él. */
-const caso = (sin: number | null, opt: number, o: Partial<EscenariosInforme> = {}): EscenariosInforme => ({
-  refAc: 11000, refMod: 1100, umbral: 30, recomendados: [0], hipotetico: false,
-  filas: [{ tipo: 'actual', mods: [], dc: 1, ac: 10000 }, { tipo: 'sin', mods: [0], dc: sin, ac: sin }, { tipo: 'opt', mods: [0], dc: 1, ac: opt }, { tipo: 'todos', mods: [0, 1], dc: 1, ac: opt - 20 }, { tipo: 'busqueda', mods: [], dc: 1, ac: 9800 }], ...o,
-});
+/** 10 paneles, base de 10.000 kWh: energía sin el panel 0 y con optimizador. Si sacar el 0 conviene (más de 5,5 kWh), el
+ * optimizador va en el 1 sobre la configuración sin el 0; si no, en el 0. */
+const caso = (sin: number | null, opt: number, o: Partial<EscenariosInforme> = {}): EscenariosInforme => {
+  const sacado = sin != null && sin - 10000 > 0.005 * 1100 ? 0 : null, r = sacado == null ? [0] : [1];
+  return {
+    refAc: 11000, refMod: 1100, umbral: 30, sacado, recomendados: r, hipotetico: false,
+    filas: [{ tipo: 'actual', mods: [], dc: 1, ac: 10000 }, { tipo: 'sin', mods: [0], dc: sin, ac: sin }, { tipo: 'opt', mods: r, dc: 1, ac: opt }, { tipo: 'todos', mods: [0, 1], dc: 1, ac: opt - 20 }, { tipo: 'busqueda', mods: [], dc: 1, ac: 9800 }], ...o,
+  };
+};
 const D = (q: EscenariosInforme, e = eco, global = true) => decidir(q, id, perd, global, e)!;
 
 describe('regla de la conclusión', () => {
   it('el panel aporta y el optimizador recupera menos que el umbral → está bien', () => { const d = D(caso(9200, 10010)); expect(d.nivel).toBe('bien'); expect(d.motivo).toContain('800 kWh/año'); });
   it('el optimizador recupera más que el umbral → optimizador, y es la fila destacada', () => { const d = D(caso(9200, 10090)); expect(d.nivel).toBe('optimizador'); expect(d.mejora).toBe(90); expect(d.filas.find(f => f.tipo === 'mejor')!.nombre).toBe('Optimizador solo en P0'); });
-  it('sin el panel se genera más → sacar; si el optimizador gana más que sacarlo, gana el optimizador', () => { expect(D(caso(10050, 10010)).nivel).toBe('sacar'); expect(D(caso(10050, 10090)).nivel).toBe('optimizador'); });
+  it('paso 1: sin el panel se genera más → sacar, aunque un optimizador en él recuperara más', () => {
+    const d = D(caso(10050, 10060)); expect(d.nivel).toBe('sacar'); expect(d.conOptimizador).toBe(false); expect(d.titulo).toBe('Conviene sacar el panel P0.');
+    expect(d.mejora).toBe(50); expect(d.puntos.join()).toContain('Ya sin el panel P0, ningún optimizador');
+  });
+  it('paso 2: los optimizadores se miden sobre la configuración sin el panel sacado', () => {
+    const d = D(caso(10050, 10090)); // +40 sobre la configuración sin P0: supera el umbral
+    expect(d.nivel).toBe('sacar'); expect(d.conOptimizador).toBe(true); expect(d.titulo).toMatch(/sacar el panel P0 y, después, poner un optimizador en el panel P1/);
+    expect(d.mejora).toBe(90); expect(d.filas.filter(f => f.tipo === 'mejor').map(f => f.nombre)).toEqual(['Sin el panel P0', 'Sin el panel P0, optimizador solo en P1']);
+    expect(d.puntos.join()).toContain('Ya sin el panel P0, optimizador en P1: recupera 40 kWh/año');
+  });
   it('aporta menos del 30 % de un panel sin sombra → evaluar', () => expect(D(caso(9800, 10010)).nivel).toBe('evaluar'));
   it('optimizador incompatible: nunca se recomienda y se explica por qué', () => {
     const d = D(caso(9200, 10090, { hipotetico: true }), { ...eco, motivos: ['Pmax sobre el máximo'] });
@@ -48,6 +61,11 @@ describe('escenarios del proyecto de ejemplo', () => {
   it('sin sombra es el máximo, y no se repiten conjuntos de optimizadores', () => {
     for (const x of q.filas) expect(x.ac!).toBeLessThan(q.refAc);
     const k = q.filas.filter(x => x.tipo === 'opt' || x.tipo === 'todos').map(x => x.mods.join()); expect(new Set(k).size).toBe(k.length);
+  });
+  it('paso 2: si conviene sacar un panel, ningún escenario con optimizador lo incluye', () => {
+    const sin = q.filas.find(x => x.tipo === 'sin' && x.mods[0] === q.sacado);
+    if (q.sacado != null) expect(sin!.ac! - f('actual').ac!).toBeGreaterThan(0);
+    for (const x of q.filas.filter(x => x.tipo === 'opt' || x.tipo === 'todos')) expect(x.mods).not.toContain(q.sacado);
   });
 }, 120000);
 
