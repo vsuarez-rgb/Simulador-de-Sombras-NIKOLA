@@ -20,7 +20,7 @@ describe('energía mensual', () => {
   it('por defecto, pérdidas del sistema separadas (supuestos) en vez de un % único', () => {
     const q = p.elec.perdidas;
     expect(q.suciedad).toEqual(Array(12).fill(0.03));
-    expect([q.cablesDc, q.cablesAc, q.mismatch, q.lid, q.degAnual, q.anio, q.disponibilidad, q.margen]).toEqual([0.015, 0.005, 0.015, 0.01, 0.004, 1, 0.01, 0.05]);
+    expect([q.cablesDc, q.cablesAc, q.mismatch, q.lid, q.degAnual, q.anio, q.disponibilidad, q.margen]).toEqual([0.015, 0.005, 0.015, 0.01, 0.004, 1, 0.01, 0.2]);
     // un proyecto guardado con el antiguo «perdOtras» se carga sin él y con las pérdidas por defecto
     const viejo = migrate({ ...p, elec: { ...p.elec, perdidas: undefined, perdOtras: 0.07 } } as unknown as Project);
     expect('perdOtras' in viejo.elec).toBe(false); expect(viejo.elec.perdidas).toEqual(PERDIDAS_DEFAULT);
