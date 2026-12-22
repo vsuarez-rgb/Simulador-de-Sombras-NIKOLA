@@ -251,6 +251,7 @@ function textos({ project: p, year: Y, rs }: ReportInput): Pick<ReportData, 'met
     supuestos: [
       `Pérdidas del sistema (supuestos a calibrar con la producción real): suciedad ${rangoPct(e.perdidas.suciedad)} por mes, mismatch de fabricación ${pct(e.perdidas.mismatch)}, LID ${pct(e.perdidas.lid)} + degradación ${pct(e.perdidas.degAnual)}/año (año ${e.perdidas.anio}), cables DC ${pct(e.perdidas.cablesDc)} y AC ${pct(e.perdidas.cablesAc)} a potencia STC, disponibilidad ${pct(e.perdidas.disponibilidad)}.`,
       `Eficiencia del inversor: ${pct(e.invEta)}${invById(e.invModelo)?.etaEuro != null ? ' (europea, de la ficha)' : ' (supuesto: falta la eficiencia de la ficha Huawei)'}.`,
+      ...(Y.elec && Y.elec.sis.ac > 0 ? [`Cifra conservadora: ${num(Y.elec.sis.ac * (1 - e.perdidas.margen))} kWh/año = producción esperada × (1 − ${pct(e.perdidas.margen)}). Es un margen de incertidumbre, no una pérdida física.`] : []),
       `Uc térmico por campo: ${p.fields.map(f => `${f.nombre} ${ucOf(f)} W/m²·K${f.uc != null ? ' (editado)' : ''}`).join('; ')}.`,
       `Albedo del suelo: ${num(p.site.albedo, 2)}.`,
       'Voc en frío a −5 °C de celda.',

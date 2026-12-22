@@ -245,6 +245,47 @@ export function perdidaTotal(e: ElecResult): (Perdidas & { total: number }) | nu
   return e.ref > 0 ? { total: 1 - e.actual / e.ref, ...perdidas({ ref: e.ref, irr: e.irr, mod: e.modMpp, free: e.free, act: e.actual }) } : null;
 }
 
+/** Una fila de la cadena completa de pérdidas: energía (kWh) después de esa pérdida. */
+export interface FilaCadena {
+  k: 'iam' | 'soil' | 'temp' | keyof Perdidas | 'mm' | 'lid' | 'cdc' | 'inv' | 'clip' | 'cac' | 'disp';
+  nombre: string; kwh: number;
+  /** sombra: las 4 filas de la cadena de sombra; supuesto: valor por defecto a calibrar; fisica: calculada por el modelo */
+  tipo: 'fisica' | 'sombra' | 'supuesto';
+}
+/**
+ * Cadena completa, de la energía DC a 25 °C con la irradiancia en el plano sin pérdidas (ini) a la energía AC (fin). Las
+ * pérdidas de las filas (anterior − actual) suman ini − fin. Las 4 de sombra son las de perdidas(), sin cambios.
+ */
+export function cadenaCompleta(e: ElecResult): { ini: number; filas: FilaCadena[]; fin: number } {
+  const s = e.sis;
+  const filas: FilaCadena[] = [
+    { k: 'iam', nombre: 'Reflexión (IAM)', kwh: s.iam, tipo: 'fisica' },
+    { k: 'soil', nombre: 'Suciedad', kwh: s.c25, tipo: 'supuesto' },
+    { k: 'temp', nombre: 'Temperatura de celda', kwh: e.ref, tipo: 'fisica' },
+    { k: 'irr', nombre: 'Irradiancia bloqueada', kwh: e.irr, tipo: 'sombra' },
+    { k: 'mod', nombre: 'Eléctrica dentro del módulo', kwh: e.modMpp, tipo: 'sombra' },
+    { k: 'str', nombre: 'Mismatch entre módulos (string / MPPT)', kwh: e.free, tipo: 'sombra' },
+    { k: 'win', nombre: 'Ventana de voltaje / seguimiento MPPT', kwh: e.actual, tipo: 'sombra' },
+    { k: 'mm', nombre: 'Mismatch de fabricación', kwh: s.mm, tipo: 'supuesto' },
+    { k: 'lid', nombre: 'LID y degradación', kwh: s.lid, tipo: 'supuesto' },
+    { k: 'cdc', nombre: 'Cables DC', kwh: s.cdc, tipo: 'supuesto' },
+    { k: 'inv', nombre: 'Inversor (eficiencia)', kwh: s.inv, tipo: 'supuesto' },
+    { k: 'clip', nombre: 'Recorte a la potencia AC del inversor', kwh: s.clip, tipo: 'fisica' },
+    { k: 'cac', nombre: 'Cables AC', kwh: s.cac, tipo: 'supuesto' },
+    { k: 'disp', nombre: 'Disponibilidad', kwh: s.ac, tipo: 'supuesto' },
+  ];
+  return { ini: s.nom, filas, fin: s.ac };
+}
+/**
+ * PR mensual y anual: E_AC / (H_plano · kWp), con H_plano la irradiación en el plano sin sombra (ni la del horizonte lejano)
+ * de cada módulo en string, ponderada por su potencia. mods: módulos en strings; kw: potencia de un módulo (kWp).
+ */
+export function prMensual(Y: Pick<YearResult, 'months' | 'irr'>, mods: number[], kw: number): { mes: number[]; anual: number } {
+  const hk = Array.from({ length: 12 }, (_, q) => mods.reduce((a, i) => a + (Y.irr[i]?.sinHz[q] ?? 0) * kw, 0));
+  const mes = Y.months.map((m, q) => (hk[q] > 0 ? m.ac / hk[q] : 0)), H = hk.reduce((a, b) => a + b, 0);
+  return { mes, anual: H > 0 ? Y.months.reduce((a, m) => a + m.ac, 0) / H : 0 };
+}
+
 /** Impacto de la sombra de un módulo sobre su string/MPPT (kWh del período). */
 export interface ModImpact {
   /** lo que pierde el módulo solo, en su propio MPP, frente a sin sombra */
