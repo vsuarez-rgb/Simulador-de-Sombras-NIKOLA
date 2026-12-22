@@ -12,10 +12,10 @@ export const DESIGN_STEPS: Tab[] = STEPS.slice(0, 4);
 export type Clima = 'despejado' | 'archivo' | 'pvgis';
 export type ColorBy = 'celda' | 'panel' | 'propia' | 'costo';
 
-/** Herramientas de la planta: las tres primeras dibujan la casa; el resto es de la interfaz técnica. */
-export type PlanTool = 'sel' | 'rect' | 'poly' | 'panel' | 'medir' | ObsType;
+/** Herramientas del plano: mover, rectángulo o figura. */
+export type PlanTool = 'sel' | 'rect' | 'poly';
 
-const KEY = 'nikola-sombras-v2', KEY_MODO = 'nikola-sombras-modo', MAX_UNDO = 100;
+const KEY = 'nikola-sombras-v2', MAX_UNDO = 100;
 /** Tamaño (px) de la barra lateral y del panel de resultados: límites y valor original. */
 export const PANEL_SIZE = { side: { min: 240, max: 640, def: 280 }, res: { min: 110, max: 900, def: 230 } };
 type PanelKind = keyof typeof PANEL_SIZE;
@@ -50,10 +50,6 @@ interface State {
   rec: (RecResult & { keys: string[] }) | null; recStale: boolean;
   pvgisCache: { key: string; w: Weather } | null;
   resetStorage: () => void;
-  /** Interfaz: técnica (todo a la vista) o guiada (los 6 pasos). Se recuerda en este navegador. */
-  modo: 'tecnico' | 'guiado'; setModo: (m: 'tecnico' | 'guiado') => void;
-  /** Vista central de la interfaz técnica. */
-  centro: 'planta' | '3d' | 'dividida';
   /** Ventana «Importar plano» abierta. */
   importar: boolean;
   /** Deshacer / rehacer: hasta 100 cambios; una edición continua (arrastre, escribir) cuenta como uno. */
@@ -220,9 +216,7 @@ export const useStore = create<State>((set, get) => {
   const anotarPlano = (project: Project) => { anotar(true); clearTimeout(saveT); saveT = setTimeout(save, 400); set({ project }); };
 
   return {
-    project: load(), past: [], future: [], importar: false, centro: 'dividida',
-    modo: (() => { try { return localStorage.getItem(KEY_MODO) === 'guiado' ? 'guiado' : 'tecnico'; } catch { return 'tecnico'; } })(),
-    setModo: modo => { set({ modo, planTool: 'sel' }); try { localStorage.setItem(KEY_MODO, modo); } catch { /* */ } },
+    project: load(), past: [], future: [], importar: false,
     undo: () => { const { past, future, project } = get(); if (past.length) volverA(past[past.length - 1], past.slice(0, -1), [project, ...future]); },
     redo: () => { const { past, future, project } = get(); if (future.length) volverA(future[0], [...past, project], future.slice(1)); },
     confirmar: id => { const p = get().project, x = p.plano?.pendientes.find(q => q.id === id); if (x) anotarPlano({ ...p, plano: { ...editado(p, x.claves).plano!, pendientes: p.plano!.pendientes.filter(q => q.id !== id) } }); },

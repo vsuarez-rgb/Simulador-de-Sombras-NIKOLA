@@ -107,9 +107,9 @@ function Revisar({ plano, nombre, setNombre, cerrar }: { plano: PlanoAbierto; no
       }
       const r = crearProyecto(pl, d, { panel, inversor, ajustes, pisos: altura.pisos, altoPiso: altura.altoPiso, oAltura: altura.o, oPanel: panel.id === d.panel?.id ? 'plano' : 'usuario', oInversor: inversor && inversor.id === d.inversor?.id ? 'plano' : 'usuario', site: site.s, oSite: site.o, nombre: nombre.trim() || 'Proyecto desde plano', foto: fondo, norteSupuesto: !h.norte });
       if (r.bloqueados) r.project.plano!.notas.push(`${r.bloqueados} módulo(s) no caben en el techo provisional y se ven en gris: agranda el techo.`);
-      const st = useStore.getState(); st.setProject(r.project); st.set({ intro: false, casaView: 'plano', centro: 'dividida', planTool: 'sel' });
+      const st = useStore.getState(); st.setProject(r.project); st.set({ intro: false, casaView: 'plano', planTool: 'sel' });
       try { localStorage.setItem('nikola-sombras-intro', '1'); } catch { /* */ }
-      goStep(st.modo === 'tecnico' ? 'paneles' : 'casa'); cerrar();
+      goStep('casa'); cerrar();
     } catch (e) { setErr(`No pude crear la distribución: ${(e as Error).message}`); setCreando(false); }
   };
 

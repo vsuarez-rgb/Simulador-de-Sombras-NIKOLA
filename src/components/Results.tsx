@@ -143,7 +143,7 @@ export default function Results() {
   const { lay, fdiff, es } = useSim();
   const mode = useStore(s => s.mode), set = useStore(s => s.set), busy = useStore(s => s.busy), error = useStore(s => s.error), stale = useStore(s => s.stale);
   const selModule = useStore(s => s.selModule), tab = useStore(s => s.tab), yearRes = useStore(s => s.yearRes), day = useStore(s => s.day);
-  const { rows, have } = useRows(), resH = useStore(s => s.resH), modo = useStore(s => s.modo), pend = useStore(s => s.project.plano?.pendientes);
+  const { rows, have } = useRows(), resH = useStore(s => s.resH), pend = useStore(s => s.project.plano?.pendientes);
   const [sort, setSort] = useState<{ k: keyof RowT; d: number } | null>(null);
   const list = useMemo(() => {
     if (!sort) return rows;
@@ -172,7 +172,7 @@ export default function Results() {
   }
   const colorKey = mode === 'instante' ? 'a' : 'c';
   // En los pasos de diseño (1–4) solo se muestra el diagrama solar; los resultados aparecen al simular.
-  if (DESIGN_STEPS.includes(tab) && modo !== 'tecnico') return (
+  if (DESIGN_STEPS.includes(tab)) return (
     <section className="res solo">
       <div className="col"><div className="tabs"><span className="lbl">Diagrama solar · trayectorias del sol y lo que lo tapa</span><BigSunChart /></div><SunChart height={Math.max(168, resH - 62)} /></div>
     </section>

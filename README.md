@@ -17,7 +17,8 @@ Simulador web de sombras por panel para instalaciones fijas (techo, suelo y carp
 - **Importar plano**: lee el PDF de AutoCAD (traspaso a contratista o set completo) en el navegador, sin enviarlo a ningún servidor, y crea
   los campos de paneles, un techo provisional, los strings y la foto aérea de fondo. Cada dato lleva su origen (plano, calculado, supuesto o tuyo)
   y los supuestos quedan en una lista por confirmar.
-- **Interfaz técnica** (por defecto) con herramientas, árbol del proyecto, propiedades y barra de estado, o **guiada** con los 6 pasos.
+- Interfaz guiada con los 6 pasos. En el plano de la casa, cada lado de un rectángulo o una figura se puede dibujar con el mouse
+  o escribir: largo (m) y ángulo (rumbo: 0° Norte, 90° Este).
   Deshacer y rehacer con Ctrl+Z / Ctrl+Y.
 - Guardar/abrir proyecto (.json) y exportar CSV.
 

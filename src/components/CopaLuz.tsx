@@ -1,4 +1,4 @@
-// Luz que deja pasar la copa de un árbol: nada (opaca) o un porcentaje por mes, que parte con valores de árbol caduco. La usan la interfaz guiada y la técnica.
+// Luz que deja pasar la copa de un árbol: nada (opaca) o un porcentaje por mes, que parte con valores de árbol caduco.
 import { transCaduco, transDe, type Obstacle } from '../engine/project';
 import { MESES } from '../sim/sunpath';
 import { useStore } from '../store';

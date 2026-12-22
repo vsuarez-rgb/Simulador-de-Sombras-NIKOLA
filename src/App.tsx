@@ -6,7 +6,6 @@ import Results, { rowsToCsv, useRows } from './components/Results';
 import ReportButton from './components/ReportButton';
 import Resizer from './components/Resizer';
 import Sidebar from './components/Sidebar';
-import Tecnico from './components/Tecnico';
 import { Seg } from './components/ui';
 import Viewer, { camBus } from './components/Viewer';
 import type { Project } from './engine/project';
@@ -73,7 +72,7 @@ function Legend() {
 
 function ViewButtons() {
   const showLabels = useStore(s => s.showLabels), showDims = useStore(s => s.showDims), showSunPath = useStore(s => s.showSunPath), set = useStore(s => s.set);
-  const hideSide = useStore(s => s.hideSide), hideRes = useStore(s => s.hideRes), full = hideSide && hideRes, tab = useStore(s => s.tab), tec = useStore(s => s.modo === 'tecnico');
+  const hideSide = useStore(s => s.hideSide), hideRes = useStore(s => s.hideRes), full = hideSide && hideRes, tab = useStore(s => s.tab);
   // Esc sale de la pantalla completa 3D (si el foco no está en un campo de texto)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -85,7 +84,7 @@ function ViewButtons() {
   }, []);
   return (
     <div className="ov viewbtns">
-      {!tec && tab === 'casa' && <button className="back" onClick={() => set({ casaView: 'plano' })}>← Volver al plano</button>}
+      {tab === 'casa' && <button className="back" onClick={() => set({ casaView: 'plano' })}>← Volver al plano</button>}
       <button onClick={() => camBus.fn('3d')}>Vista 3D</button>
       <button onClick={() => camBus.fn('top')}>Planta</button>
       <button onClick={() => camBus.fn('sun')}>Desde el sol</button>
@@ -94,10 +93,10 @@ function ViewButtons() {
       <button className={showLabels ? 'on' : ''} onClick={() => set({ showLabels: !showLabels })}>Etiquetas</button>
       <button className={showDims ? 'on' : ''} onClick={() => set({ showDims: !showDims })}>Cotas</button>
       <button className={showSunPath ? 'on' : ''} onClick={() => set({ showSunPath: !showSunPath })} title="Arcos del sol: día elegido, solsticios y equinoccio">Trayectoria solar</button>
-      {!tec && <><span className="sep" />
+      <span className="sep" />
       <button className={hideSide ? 'on' : ''} onClick={() => set({ hideSide: !hideSide })} title="Colapsa la barra lateral; el visor 3D ocupa su espacio">{hideSide ? 'Mostrar panel lateral' : 'Ocultar panel lateral'}</button>
       <button className={hideRes ? 'on' : ''} onClick={() => set({ hideRes: !hideRes })} title="Colapsa el panel de resultados">{hideRes ? 'Mostrar resultados' : 'Ocultar resultados'}</button>
-      <button className={full ? 'on' : ''} onClick={() => set({ hideSide: !full, hideRes: !full })} title="Oculta ambos paneles (Esc para salir)">{full ? 'Salir de pantalla completa' : 'Pantalla completa 3D'}</button></>}
+      <button className={full ? 'on' : ''} onClick={() => set({ hideSide: !full, hideRes: !full })} title="Oculta ambos paneles (Esc para salir)">{full ? 'Salir de pantalla completa' : 'Pantalla completa 3D'}</button>
     </div>
   );
 }
@@ -144,7 +143,7 @@ function Header() {
   const download = (name: string, text: string, type: string) => {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); URL.revokeObjectURL(a.href);
   };
-  const modo = useStore(s => s.modo), nPast = useStore(s => s.past.length), nFuture = useStore(s => s.future.length), { setModo, undo, redo } = useStore.getState();
+  const nPast = useStore(s => s.past.length), nFuture = useStore(s => s.future.length), { undo, redo } = useStore.getState();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || (e.target as HTMLElement | null)?.closest('input:not([type=range]):not([type=checkbox]),textarea') || useStore.getState().importar) return;
@@ -167,7 +166,6 @@ function Header() {
       <div className="sp" />
       {msg && <span className="flash">{msg}</span>}
       <button className="btn ter sm" onClick={() => useStore.getState().set({ intro: true })} title="Ver cómo funciona el simulador">Ayuda</button>
-      <div className="seg modo" title="Técnica: todo a la vista. Guiada: los 6 pasos."><button className={modo === 'tecnico' ? 'on' : ''} onClick={() => setModo('tecnico')}>Técnica</button><button className={modo === 'guiado' ? 'on' : ''} onClick={() => setModo('guiado')}>Guiada</button></div>
       <button className="btn sec sm ic" disabled={!nPast} onClick={undo} title="Deshacer (Ctrl+Z)" aria-label="Deshacer">↶</button>
       <button className="btn sec sm ic" disabled={!nFuture} onClick={redo} title="Rehacer (Ctrl+Y)" aria-label="Rehacer">↷</button>
       <button className="btn pri sm" onClick={() => useStore.getState().set({ importar: true })} title="Crea la distribución de paneles a partir del PDF del plano">Importar plano</button>
@@ -191,20 +189,13 @@ export default function App() {
   const hideSide = useStore(s => s.hideSide), hideRes = useStore(s => s.hideRes);
   const sideW = useStore(s => s.sideW), resH = useStore(s => s.resH);
   // paso 1: el centro muestra el plano para dibujar la casa (con opción de ver en 3D) y se ocultan los resultados
-  const modo = useStore(s => s.modo), centro = useStore(s => s.centro), tab = useStore(s => s.tab), casaView = useStore(s => s.casaView), plano = tab === 'casa' && casaView === 'plano';
+  const tab = useStore(s => s.tab), casaView = useStore(s => s.casaView), plano = tab === 'casa' && casaView === 'plano';
   return (
     <SimContext.Provider value={sim}>
       <Header />
       <Welcome />
       <ImportarPlano />
-      {modo === 'tecnico' ? <Tecnico>
-        <div className={'view' + (centro === 'dividida' ? ' split' : '')}>
-          <div className="v3d"><Viewer /></div>
-          {centro !== '3d' && <PlanEditor tec />}
-          {centro === 'dividida' && <div className="prev3d">3D · gira con el mouse</div>}
-          {centro === '3d' && <><ViewButtons /><SunInfo /><TimeBar /><Legend /></>}
-        </div>
-      </Tecnico> : <div className={'app' + (hideSide ? ' noside' : '')} style={{ '--side-px': `${sideW}px`, '--res-px': `${resH}px` } as CSSProperties}>
+      <div className={'app' + (hideSide ? ' noside' : '')} style={{ '--side-px': `${sideW}px`, '--res-px': `${resH}px` } as CSSProperties}>
         <Sidebar />
         {!hideSide && <Resizer kind="side" />}
         <main className={hideRes || tab === 'casa' ? 'nores' : ''}>
@@ -217,7 +208,7 @@ export default function App() {
           <Results />
           {!(hideRes || tab === 'casa') && <Resizer kind="res" />}
         </main>
-      </div>}
+      </div>
     </SimContext.Provider>
   );
 }
