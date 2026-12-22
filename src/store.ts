@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { assignToString, buildLayout, defaultProject, fillStrings, stringsOf, type StringCfg, exampleProject, fieldVolume, insideBlock, rangoDe, keepOnRoof, pitchedFace, freePitch, tableSize, fieldOrientation, structureOnRoof, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor } from './engine/project';
+import { assignToString, buildLayout, defaultProject, fillStrings, stringsOf, type StringCfg, exampleProject, fieldVolume, insideBlock, rangoDe, keepOnRoof, pitchedFace, freePitch, tableSize, fieldOrientation, structureOnRoof, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor, editado, type FotoFondo } from './engine/project';
 import type { RecResult } from './engine/recommend';
 import type { DayResult, YearResult } from './engine/sim';
 
@@ -12,7 +12,10 @@ export const DESIGN_STEPS: Tab[] = STEPS.slice(0, 4);
 export type Clima = 'despejado' | 'archivo' | 'pvgis';
 export type ColorBy = 'celda' | 'panel' | 'propia' | 'costo';
 
-const KEY = 'nikola-sombras-v2';
+/** Herramientas de la planta: las tres primeras dibujan la casa; el resto es de la interfaz técnica. */
+export type PlanTool = 'sel' | 'rect' | 'poly' | 'panel' | 'medir' | ObsType;
+
+const KEY = 'nikola-sombras-v2', KEY_MODO = 'nikola-sombras-modo', MAX_UNDO = 100;
 /** Tamaño (px) de la barra lateral y del panel de resultados: límites y valor original. */
 export const PANEL_SIZE = { side: { min: 240, max: 640, def: 280 }, res: { min: 110, max: 900, def: 230 } };
 type PanelKind = keyof typeof PANEL_SIZE;
@@ -47,6 +50,19 @@ interface State {
   rec: (RecResult & { keys: string[] }) | null; recStale: boolean;
   pvgisCache: { key: string; w: Weather } | null;
   resetStorage: () => void;
+  /** Interfaz: técnica (todo a la vista) o guiada (los 6 pasos). Se recuerda en este navegador. */
+  modo: 'tecnico' | 'guiado'; setModo: (m: 'tecnico' | 'guiado') => void;
+  /** Vista central de la interfaz técnica. */
+  centro: 'planta' | '3d' | 'dividida';
+  /** Ventana «Importar plano» abierta. */
+  importar: boolean;
+  /** Deshacer / rehacer: hasta 100 cambios; una edición continua (arrastre, escribir) cuenta como uno. */
+  past: Project[]; future: Project[]; undo: () => void; redo: () => void;
+  /** Da por bueno un supuesto del plano importado. */
+  confirmar: (id: string) => void;
+  /** Da vuelta 180° hacia dónde baja un techo de un agua o hacia dónde mira un campo, sin mover los módulos ni cambiarlos de string. */
+  invertir: (sel: { kind: 'vol' | 'field'; id: string }) => void;
+  setFoto: (f: Partial<FotoFondo>) => void;
   setProject: (p: Project) => void;
   setNombre: (nombre: string) => void;
   setSite: (s: Partial<Site>) => void;
@@ -87,7 +103,7 @@ interface State {
   /** En el paso Casa: plano 2D para dibujar o vista 3D. */
   casaView: 'plano' | '3d';
   /** Herramienta del plano: mover, rectángulo (Cuerpo o Bloque) o figura poligonal. */
-  planTool: 'sel' | 'rect' | 'poly'; planTipo: 'casa' | 'bloque';
+  planTool: PlanTool; planTipo: 'casa' | 'bloque';
   removeVol: (id: string) => void;
   dupVol: (id: string) => void;
   /** Cambia un campo; si va en un techo, su posición se limita a ese techo. */
@@ -175,7 +191,21 @@ export const useStore = create<State>((set, get) => {
   const recInputsChanged = (a: Project, b: Project) => a.elec.optimizados !== b.elec.optimizados
     ? JSON.stringify({ ...a, elec: { ...a.elec, optimizados: [] } }) !== JSON.stringify({ ...b, elec: { ...b.elec, optimizados: [] } })
     : a !== b;
+  let ultimo = 0;
+  /** Guarda el estado actual para deshacer; los cambios seguidos (< 500 ms) se juntan en uno. */
+  const anotar = (nuevo = false) => {
+    const t = Date.now(), st = get(), seguido = !nuevo && t - ultimo < 500 && st.past.length > 0; ultimo = nuevo ? 0 : t;
+    if (!seguido) set({ past: [...st.past, st.project].slice(-MAX_UNDO), future: [] });
+    else if (st.future.length) set({ future: [] });
+  };
+  const volverA = (project: Project, past: Project[], future: Project[]) => {
+    ultimo = 0; clearTimeout(saveT); saveT = setTimeout(save, 400);
+    const st = get(), sel = st.sel, existe = !sel || (sel.kind === 'vol' ? project.volumes : sel.kind === 'field' ? project.fields : project.obstacles).some(x => x.id === sel.id);
+    set({ project, past, future, sel: existe ? sel : null, selModule: -1, stale: st.stale || !!(st.day || st.yearRes), recStale: st.recStale || !!st.rec });
+  };
   const touch = (project0: Project, clear = false) => {
+    if (project0 === get().project) return;
+    anotar(clear);
     const vols = restack(project0.volumes), project = vols === project0.volumes ? project0 : { ...project0, volumes: vols };
     clearTimeout(saveT); saveT = setTimeout(save, 400);
     const st = get();
@@ -183,8 +213,28 @@ export const useStore = create<State>((set, get) => {
     else set({ project, stale: st.stale || !!(st.day || st.yearRes), recStale: st.recStale || (!!st.rec && recInputsChanged(st.project, project)) });
   };
 
+  /** Cambios que no tocan la geometría (confirmar un supuesto): se pueden deshacer y no dejan los resultados desactualizados. */
+  const anotarPlano = (project: Project) => { anotar(true); clearTimeout(saveT); saveT = setTimeout(save, 400); set({ project }); };
+
   return {
-    project: load(),
+    project: load(), past: [], future: [], importar: false, centro: 'dividida',
+    modo: (() => { try { return localStorage.getItem(KEY_MODO) === 'guiado' ? 'guiado' : 'tecnico'; } catch { return 'tecnico'; } })(),
+    setModo: modo => { set({ modo, planTool: 'sel' }); try { localStorage.setItem(KEY_MODO, modo); } catch { /* */ } },
+    undo: () => { const { past, future, project } = get(); if (past.length) volverA(past[past.length - 1], past.slice(0, -1), [project, ...future]); },
+    redo: () => { const { past, future, project } = get(); if (future.length) volverA(future[0], [...past, project], future.slice(1)); },
+    confirmar: id => { const p = get().project, x = p.plano?.pendientes.find(q => q.id === id); if (x) anotarPlano({ ...p, plano: { ...editado(p, x.claves).plano!, pendientes: p.plano!.pendientes.filter(q => q.id !== id) } }); },
+    invertir: ({ kind, id }) => {
+      const p = get().project, fs = p.fields.filter(f => (kind === 'field' ? f.id === id : f.vol === id && f.montaje === 'coplanar'));
+      // al dar vuelta un campo, el motor numera sus módulos desde el otro extremo: se renombran para que cada uno siga siendo el mismo
+      const de = new Map(fs.map(f => [f.id, f])), k2 = (k: string) => { const [fi, i, a, c] = k.split('|'), f = de.get(fi); return f ? `${fi}|${f.filas - 1 - +i}|${f.enAlto - 1 - +a}|${f.mods - 1 - +c}` : k; };
+      const e = p.elec;
+      touch(editado({
+        ...p, volumes: kind === 'vol' ? p.volumes.map(v => (v.id === id ? { ...v, rot: norm360(v.rot + 180) } : v)) : p.volumes,
+        fields: p.fields.map(f => (de.has(f.id) ? { ...f, azim: norm180(f.azim + 180), ...(f.quitados ? { quitados: f.quitados.map(k2) } : {}) } : f)),
+        elec: { ...e, strings: e.strings.map(s => ({ ...s, mods: s.mods.map(k2) })), optimizados: e.optimizados.map(k2), excluidos: e.excluidos.map(k2) },
+      }, [`${id}.${kind === 'vol' ? 'rot' : 'azim'}`]));
+    },
+    setFoto: f => { const p = get().project; if (p.plano?.foto) { set({ project: { ...p, plano: { ...p.plano, foto: { ...p.plano.foto, ...f } } } }); clearTimeout(saveT); saveT = setTimeout(save, 400); } },
     sel: null, tab: 'casa', mode: 'instante',
     fecha: `${year}-06-21`, hora: 15, sub: 2, clima: 'despejado', tool: 'string', activeString: null,
     showLabels: true, showDims: true, showSunPath: (() => { try { return localStorage.getItem('nikola-sombras-sol') === '1'; } catch { return false; } })(), selModule: -1,
@@ -195,10 +245,10 @@ export const useStore = create<State>((set, get) => {
     resetStorage: () => { clearTimeout(saveT); saveT = undefined; try { localStorage.removeItem(KEY); } catch { /* */ } },
     setProject: p => { touch(migrate(p), true); set({ sel: null, selModule: -1, activeString: null }); },
     setNombre: nombre => { clearTimeout(saveT); saveT = setTimeout(save, 400); set({ project: { ...get().project, nombre } }); },
-    setSite: s => touch({ ...get().project, site: { ...get().project.site, ...s } }),
-    setModulo: m => touch({ ...get().project, modulo: { ...get().project.modulo, ...m } }),
+    setSite: s => touch(editado({ ...get().project, site: { ...get().project.site, ...s } }, ['site'])),
+    setModulo: m => touch(editado({ ...get().project, modulo: { ...get().project.modulo, ...m } }, ['modulo'])),
     setPerdOtras: v => { const p = get().project; set({ project: { ...p, elec: { ...p.elec, perdOtras: v } } }); clearTimeout(saveT); saveT = setTimeout(save, 400); },
-    setElec: e => touch({ ...get().project, elec: { ...get().project.elec, ...e } }),
+    setElec: e => touch(editado({ ...get().project, elec: { ...get().project.elec, ...e } }, Object.keys(e).map(k => `elec.${k}`))),
     setClimaData: w => { touch({ ...get().project, clima: w }); set({ clima: w ? 'archivo' : 'despejado' }); },
     clickModuleElec: key => {
       const st = get(), e = st.project.elec, toggle = (arr: string[]) => (arr.includes(key) ? arr.filter(k => k !== key) : [...arr, key]);
@@ -228,10 +278,10 @@ export const useStore = create<State>((set, get) => {
       const nv = { ...old, ...v };
       // si cambia la forma del techo, los campos montados se vuelven a centrar en el mejor faldón
       const reroof = v.techo !== undefined && v.techo !== old.techo;
-      touch({
+      touch(editado({
         ...p, volumes: p.volumes.map(x => (x.id === id ? nv : x)),
         fields: reroof ? p.fields.map(f => (f.vol === id ? { ...f, ...clean(spotFor(nv, p.site.lat, p.modulo, f.orient)) } : f)) : p.fields,
-      });
+      }, Object.keys(v).map(k => `${id}.${k}`)));
     },
     casaView: 'plano', planTool: 'sel', planTipo: 'casa',
     loadExample: () => { const st = get(); st.setProject(exampleProject()); goStep('casa'); },
@@ -303,7 +353,7 @@ export const useStore = create<State>((set, get) => {
     removeCable: id => touch({ ...get().project, cables: get().project.cables.filter(x => x.id !== id) }),
     setField: (id, f) => {
       const p = get().project, mueve = FIELD_GEOM.some(k => k in f);
-      touch({ ...p, fields: p.fields.map(x => {
+      touch(editado({ ...p, fields: p.fields.map(x => {
         if (x.id !== id) return x;
         const { x: nx = x.x, y: ny = x.y, ...rest } = f, n = { ...x, ...rest };
         if (!mueve) return n;
@@ -313,7 +363,7 @@ export const useStore = create<State>((set, get) => {
         if (n.montaje !== 'inclinada' || f.azim !== undefined || !a || !b || a.azim === b.azim) return { ...n, ...pos };
         const g = { ...n, azim: norm180(n.azim + b.azim - a.azim) };
         return { ...g, ...keepOnRoof(p, g, nx, ny) };
-      }) });
+      }) }, Object.keys(f).map(k => `${id}.${k}`)));
     },
     setMontaje: (id, montaje) => {
       const p = get().project;
@@ -372,7 +422,7 @@ export const useStore = create<State>((set, get) => {
         const v = (get().sel?.kind === 'vol' && p.volumes.find(x => x.id === (get().sel as { id: string }).id)) || biggest(p.volumes);
         if (v) { const w = toWorld(v, v.ancho / 4 - k / 3, 0, v.fondo / 4); o.x = r2(w[0]); o.y = r2(-w[2]); } else { o.x = 0; o.y = 0; }
       }
-      touch({ ...p, obstacles: [...p.obstacles, o] }); set({ sel: { kind: 'obs', id: o.id }, tab: 'objetos' });
+      touch(editado({ ...p, obstacles: [...p.obstacles, o] }, ['obstacles'])); set({ sel: { kind: 'obs', id: o.id }, tab: 'objetos' });
     },
     dropField: id => {
       const p = get().project, f = p.fields.find(x => x.id === id); if (!f) return;
@@ -421,11 +471,11 @@ export const useStore = create<State>((set, get) => {
           const ex = o.x - v.x, ny = o.y - v.y;
           return { ...o, x: r2(v.x + ex * c + ny * s), y: r2(v.y - ex * s + ny * c) };
         };
-        touch({
+        touch(editado({
           ...p, volumes: p.volumes.map(x => (r.vol(x) ? { ...rot(x), rot: norm360(x.rot + d) } : x)),
           fields: p.fields.map(f => (r.field(f) ? { ...rot(f), azim: f.montaje === 'inclinada' ? norm180(f.azim + d) : f.azim } : f)),
           obstacles: p.obstacles.map(o => (r.obs(o) ? { ...rot(o), rot: norm360(o.rot + d) } : o)),
-        });
+        }, [`${v.id}.rot`]));
       } else if (sel.kind === 'field') { const f = p.fields.find(q => q.id === sel.id); if (f) get().setField(f.id, { azim: norm180(f.azim + d) }); }
       else touch({ ...p, obstacles: p.obstacles.map(o => (o.id === sel.id ? { ...o, rot: norm360(o.rot + d) } : o)) });
     },

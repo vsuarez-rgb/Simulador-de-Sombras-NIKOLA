@@ -4,9 +4,13 @@
 // · Rectángulo: clic donde empieza la fachada, clic donde termina y clic hacia el fondo (Cuerpo o Bloque).
 // · Figura: clic en cada vértice; se cierra con clic en el primer punto, doble clic o Enter. Se extruye a 2,5 m.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { insideBlock, toWorld, wallTop, type Volume } from '../engine/project';
+// En la interfaz técnica además se eligen y arrastran campos y objetos, se agregan con un clic y se miden distancias.
+import { insideBlock, rumboCorto, toWorld, volumeAt, wallTop, type Field, type ObsType, type Obstacle, type Volume } from '../engine/project';
+import { useFoto } from '../plano/fondo';
+import { STRING_COLORS } from '../sim/viz';
+import { useCursor } from '../sim/cursor';
 import { useSim } from '../sim/useSim';
-import { useStore } from '../store';
+import { useStore, type PlanTool } from '../store';
 
 type P = [number, number]; // planta: X Este, Y Norte (m)
 const D2R = Math.PI / 180;
@@ -24,32 +28,66 @@ const snap5 = (v: number) => Math.round(v * 20) / 20;
 /** Volumen más alto bajo un punto (el que se ve desde arriba). */
 const topAt = (vs: Volume[], w: P) => vs.filter(v => insideBlock(v, w[0], w[1])).sort((a, b) => wallTop(b) - wallTop(a))[0];
 
-export default function PlanEditor() {
+const OBS_TOOLS: Record<ObsType, string> = { arbol: 'el árbol', edificio: 'el edificio vecino', muro: 'el muro', poste: 'el poste', chimenea: 'la chimenea o ducto' };
+const esObs = (t: PlanTool): t is ObsType => t in OBS_TOOLS;
+/** Contorno en planta de un objeto con lados (los redondos se dibujan como círculo). */
+function obsOutline(o: Obstacle): P[] | null {
+  if (o.tipo === 'arbol' || o.tipo === 'poste') return null;
+  const r = o.rot * D2R, W = o.ancho / 2, L = o.largo / 2;
+  return ([[-W, -L], [W, -L], [W, L], [-W, L]] as P[]).map(([a, b]) => [o.x + a * Math.cos(r) - b * Math.sin(r), o.y - a * Math.sin(r) - b * Math.cos(r)]);
+}
+const inside = (ps: P[], w: P) => { let c = false; for (let i = 0, j = ps.length - 1; i < ps.length; j = i++) if ((ps[i][1] > w[1]) !== (ps[j][1] > w[1]) && w[0] < ((ps[j][0] - ps[i][0]) * (w[1] - ps[i][1])) / (ps[j][1] - ps[i][1]) + ps[i][0]) c = !c; return c; };
+type Toma = { kind: 'vol' | 'field' | 'obs'; id: string };
+
+export default function PlanEditor({ tec = false }: { tec?: boolean }) {
   const vs = useStore(s => s.project.volumes), obstacles = useStore(s => s.project.obstacles), sel = useStore(s => s.sel);
   const tool = useStore(s => s.planTool), tipo = useStore(s => s.planTipo);
   const { addVolRect, addVolPoly, moveVol, dropVol, set } = useStore.getState();
   const setTool = (t: typeof tool) => set({ planTool: t });
-  const { fieldInfo } = useSim();
+  const { fieldInfo, lay, rs } = useSim();
+  const foto = useStore(s => s.project.plano?.foto), fotoData = useFoto(foto?.key), selModule = useStore(s => s.selModule), centro = useStore(s => s.centro), fields = useStore(s => s.project.fields);
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 800, h: 500 });
   const [view, setView] = useState({ cx: 0, cy: 0, s: 22 }); // centro (m) y escala (px/m)
   const [pts, setPts] = useState<P[]>([]);           // puntos ya fijados
   const [hover, setHover] = useState<{ p: P; corner: boolean } | null>(null);
-  const drag = useRef<{ x: number; y: number; cx: number; cy: number; moved: boolean; id: number; vol?: { id: string; w0: P; o0: P } } | null>(null);
+  const drag = useRef<{ x: number; y: number; cx: number; cy: number; moved: boolean; id: number; vol?: Toma & { w0: P; o0: P; montaje?: Field['montaje'] } } | null>(null);
 
   useEffect(() => {
     const ro = new ResizeObserver(e => setSize({ w: e[0].contentRect.width, h: e[0].contentRect.height }));
     if (box.current) ro.observe(box.current); return () => ro.disconnect();
   }, []);
-  useEffect(() => { if (!vs.length && tool === 'sel') set({ planTool: 'rect' }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!tec && !vs.length && tool === 'sel') set({ planTool: 'rect' }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setPts([]); }, [tool]);
 
   const toS = (p: P): P => [size.w / 2 + (p[0] - view.cx) * view.s, size.h / 2 - (p[1] - view.cy) * view.s];
   const toW = (sx: number, sy: number): P => [view.cx + (sx - size.w / 2) / view.s, view.cy - (sy - size.h / 2) / view.s];
 
+  /** Esquinas en planta de cada módulo (para dibujarlos y elegirlos). */
+  const mods = useMemo(() => lay.modules.map(m => {
+    const t = lay.tables[m.table], q = (a: number, b: number): P => [t.P[0] + t.u[0] * a + t.v[0] * b, -(t.P[2] + t.u[2] * a + t.v[2] * b)];
+    return [q(m.a0, m.b0), q(m.a0 + m.mw, m.b0), q(m.a0 + m.mw, m.b0 + m.ml), q(m.a0, m.b0 + m.ml)];
+  }), [lay]);
+  /** Lo que está bajo el puntero: objeto, módulo (su campo) o volumen, en ese orden. */
+  const bajo = (w: P): (Toma & { mod?: number }) | null => {
+    if (tec) {
+      const o = [...obstacles].reverse().find(x => { const ps = obsOutline(x); return ps ? inside(ps, w) || len(sub(w, [x.x, x.y])) < 6 / view.s : len(sub(w, [x.x, x.y])) < Math.max(8 / view.s, x.tipo === 'arbol' ? x.copa / 2 : x.ancho / 2); });
+      if (o) return { kind: 'obs', id: o.id };
+      const i = mods.findIndex(ps => inside(ps, w)); if (i >= 0) return { kind: 'field', id: fields[lay.modules[i].field].id, mod: i };
+    }
+    const v = topAt(vs, w); return v ? { kind: 'vol', id: v.id } : null;
+  };
+  const elegir = (t: Toma | null, mod = -1) => {
+    if (!tec) { set({ sel: t }); return; }
+    const st = useStore.getState();
+    // en Eléctrico, un clic en un módulo usa la herramienta elegida (string, optimizador, excluir)
+    if (st.tab === 'electrico' && mod >= 0) { set({ selModule: mod }); st.clickModuleElec(lay.modules[mod].key); return; }
+    set({ sel: t, selModule: mod, ...(t ? { tab: t.kind === 'vol' ? 'casa' as const : t.kind === 'field' ? 'paneles' as const : 'objetos' as const } : {}) });
+  };
+
   /** Encuadra todos los volúmenes (o el origen si no hay). */
   const fit = () => {
-    const all = vs.flatMap(volOutline);
+    const all = [...vs.flatMap(volOutline), ...(tec ? mods.flat() : [])];
     if (!all.length) { setView({ cx: 0, cy: 0, s: 22 }); return; }
     const xs = all.map(p => p[0]), ys = all.map(p => p[1]);
     const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
@@ -58,6 +96,7 @@ export default function PlanEditor() {
   };
   const fitted = useRef(false);
   useEffect(() => { if (!fitted.current && size.w > 100) { fitted.current = true; fit(); } });
+  useEffect(() => { if (tec && fitted.current) fit(); }, [foto?.key, centro]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Punto con imán: vértices de volúmenes y del dibujo (10 px), ángulos de 15° desde el último punto, grilla de 0,5 m. */
   const snap = (sx: number, sy: number): { p: P; corner: boolean } => {
@@ -100,8 +139,15 @@ export default function PlanEditor() {
       if (pts.length && len(sub(h.p, pts[pts.length - 1])) < 0.2) return;
       setPts([...pts, h.p]); return;
     }
-    const hit = topAt(vs, toW(sx, sy));
-    set({ sel: hit ? { kind: 'vol', id: hit.id } : null });
+    const w = toW(sx, sy), st = useStore.getState();
+    if (tool === 'medir') { setPts(pts.length === 1 ? [pts[0], w] : [w]); return; }
+    if (tool === 'panel') {
+      const v = volumeAt(st.project, w[0], w[1]);
+      if (v) { st.addField('techo', v.id); const s2 = useStore.getState().sel; if (s2) st.setField(s2.id, { x: snap5(w[0]), y: snap5(w[1]) }); } else st.addField('suelo', undefined, w);
+      setTool('sel'); return;
+    }
+    if (esObs(tool)) { st.addObs(tool); const s2 = useStore.getState().sel; if (s2) st.setObs(s2.id, { x: snap5(w[0]), y: snap5(w[1]) }); setTool('sel'); return; }
+    const hit = bajo(w); elegir(hit && { kind: hit.kind, id: hit.id }, hit?.mod);
   };
 
   // teclado: Esc cancela el dibujo, Retroceso borra el último punto, Enter cierra la figura
@@ -109,6 +155,7 @@ export default function PlanEditor() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement | null)?.closest('input,select,textarea')) return;
       if (e.key === 'Escape') { if (pts.length) setPts([]); else setTool('sel'); }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === 'Backspace' && pts.length) { e.preventDefault(); setPts(pts.slice(0, -1)); }
       if (e.key === 'Enter' && tool === 'poly') closePoly();
     };
@@ -121,27 +168,34 @@ export default function PlanEditor() {
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
     const [sx, sy] = rel(e), w = toW(sx, sy);
     // en Seleccionar, tomar un volumen lo arrastra (botón izquierdo); si no, se desplaza la vista
-    const v = tool === 'sel' && e.button === 0 ? topAt(vs, w) : undefined;
-    drag.current = { x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy, moved: false, id: e.pointerId, vol: v ? { id: v.id, w0: w, o0: [v.x, v.y] } : undefined };
+    const st = useStore.getState(), t = tool === 'sel' && e.button === 0 && !(tec && st.tab === 'electrico') ? bajo(w) : null;
+    // un techo grande no se arrastra sin querer: en la interfaz técnica primero hay que elegirlo
+    const libre = t && (!tec || t.kind !== 'vol' || (sel?.kind === 'vol' && sel.id === t.id)) ? t : null;
+    const v = libre && (libre.kind === 'vol' ? vs : libre.kind === 'field' ? st.project.fields : obstacles).find(x => x.id === libre.id);
+    drag.current = { x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy, moved: false, id: e.pointerId, vol: v && libre ? { kind: libre.kind, id: v.id, w0: w, o0: [v.x, v.y], montaje: 'montaje' in v ? v.montaje : undefined } : undefined };
   };
   const onMove = (e: React.PointerEvent) => {
     const [sx, sy] = rel(e); setHover(snap(sx, sy));
+    if (tec) { const w = toW(sx, sy); useCursor.setState({ x: w[0], y: w[1], s: view.s }); }
     const d = drag.current; if (!d || d.id !== e.pointerId) return;
     const dx = e.clientX - d.x, dy = e.clientY - d.y;
     if (!d.moved && Math.hypot(dx, dy) < 5) return;
-    if (!d.moved && d.vol) set({ sel: { kind: 'vol', id: d.vol.id } });
+    if (!d.moved && d.vol) elegir({ kind: d.vol.kind, id: d.vol.id });
     d.moved = true;
     if (d.vol) {
-      const w = toW(sx, sy), cur = useStore.getState().project.volumes.find(v => v.id === d.vol!.id); if (!cur) return;
+      const w = toW(sx, sy), st = useStore.getState(), cur = d.vol.kind === 'vol' ? st.project.volumes.find(v => v.id === d.vol!.id) : d.vol.kind === 'field' ? st.project.fields.find(v => v.id === d.vol!.id) : st.project.obstacles.find(v => v.id === d.vol!.id); if (!cur) return;
       const tx = snap5(d.vol.o0[0] + w[0] - d.vol.w0[0]), ty = snap5(d.vol.o0[1] + w[1] - d.vol.w0[1]);
-      if (tx !== cur.x || ty !== cur.y) moveVol(cur.id, tx - cur.x, ty - cur.y);
+      if (tx === cur.x && ty === cur.y) return;
+      if (d.vol.kind === 'vol') moveVol(cur.id, tx - cur.x, ty - cur.y);
+      else if (d.vol.kind === 'field') st.dragField(cur.id, tx, ty, d.vol.montaje);
+      else st.setObs(cur.id, { x: tx, y: ty });
       return;
     }
     setView(v => ({ ...v, cx: d.cx - dx / v.s, cy: d.cy + dy / v.s })); // arrastrar el fondo = desplazar la vista
   };
   const onUp = (e: React.PointerEvent) => {
     const d = drag.current; drag.current = null;
-    if (d && d.moved && d.vol) { dropVol(d.vol.id); return; }
+    if (d && d.moved && d.vol) { if (d.vol.kind === 'vol') dropVol(d.vol.id); else if (d.vol.kind === 'field') useStore.getState().dropField(d.vol.id); return; }
     if (d && !d.moved && d.id === e.pointerId && (e.pointerType !== 'mouse' || e.button === 0)) { const [sx, sy] = rel(e); click(sx, sy); }
   };
   const onWheel = (e: React.WheelEvent) => {
@@ -175,7 +229,10 @@ export default function PlanEditor() {
   };
   const centroid = (ps: P[]): P => [ps.reduce((s, p) => s + p[0], 0) / ps.length, ps.reduce((s, p) => s + p[1], 0) / ps.length];
 
-  const hint = tool === 'sel'
+  const hint = tool === 'medir' ? 'Clic en el primer punto y clic en el segundo · Esc para salir'
+    : tool === 'panel' ? 'Clic donde va el nuevo campo de paneles (techo o suelo) · Esc para cancelar'
+    : esObs(tool) ? `Clic donde está ${OBS_TOOLS[tool]} · Esc para cancelar`
+    : tec && tool === 'sel' ? '' : tool === 'sel'
     ? (vs.length ? 'Arrastra un volumen para moverlo (si lo sueltas sobre otro, queda apilado) · arrastra el fondo para desplazarte · rueda para zoom' : 'Elige “Rectángulo” o “Figura” para empezar')
     : tool === 'poly'
       ? (pts.length < 3 ? `Clic en cada vértice de la figura${pts.length ? ' · Retroceso borra el último' : ''}` : 'Sigue agregando vértices · clic en el primer punto, doble clic o Enter para cerrar')
@@ -188,9 +245,10 @@ export default function PlanEditor() {
     <div className="planed" ref={box}>
       <svg width={size.w} height={size.h} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setHover(null)} onWheel={onWheel}
         onDoubleClick={() => { if (tool === 'poly') closePoly(); }}
-        style={{ cursor: tool !== 'sel' ? 'crosshair' : hover && topAt(vs, hover.p) ? 'grab' : 'default' }}>
+        style={{ cursor: tool !== 'sel' ? 'crosshair' : hover && bajo(hover.p) ? (tec ? 'pointer' : 'grab') : 'default' }}>
+        {foto?.visible && fotoData && (() => { const c = toS([foto.x, foto.y]), w = foto.w * view.s, h = foto.h * view.s; return <image href={fotoData} x={c[0] - w / 2} y={c[1] - h / 2} width={w} height={h} opacity={foto.opacidad} transform={`rotate(${foto.rot} ${c[0]} ${c[1]})`} preserveAspectRatio="none" />; })()}
         {grid.map((g, i) => { const a = toS(g.a), b = toS(g.b); return <line key={i} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} className={g.major ? 'gmaj' : 'gmin'} />; })}
-        {obstacles.map(o => { const c = toS([o.x, o.y]); const r = Math.max(3, (o.tipo === 'arbol' ? o.copa / 2 : Math.max(o.ancho, o.largo) / 2) * view.s); return <circle key={o.id} cx={c[0]} cy={c[1]} r={r} className="pobs" />; })}
+        {obstacles.map(o => { const c = toS([o.x, o.y]), ps = obsOutline(o), cl = 'pobs' + (sel?.kind === 'obs' && sel.id === o.id ? ' on' : ''); return ps ? <polygon key={o.id} points={poly(ps)} className={cl} /> : <circle key={o.id} cx={c[0]} cy={c[1]} r={Math.max(3, (o.tipo === 'arbol' ? o.copa / 2 : o.ancho / 2) * view.s)} className={cl} />; })}
         {sorted.map(v => {
           const cs = volOutline(v), on = selV?.id === v.id, c = toS(centroid(cs)), rect = !v.poly;
           const fm: P = [(cs[0][0] + cs[1][0]) / 2, (cs[0][1] + cs[1][1]) / 2], r = v.rot * D2R;
@@ -206,6 +264,16 @@ export default function PlanEditor() {
               {on && !rect && cs.map((a, i) => <g key={i}>{dimLabel(a, cs[(i + 1) % cs.length], fmt(len(sub(cs[(i + 1) % cs.length], a))), centroid(cs))}</g>)}
             </g>
           );
+        })}
+        {mods.map((ps, i) => {
+          const si = rs.stringOf[i], on = sel?.kind === 'field' && fields[lay.modules[i].field]?.id === sel.id;
+          return <polygon key={lay.modules[i].key} points={poly(ps)} className={'pmod' + (on ? ' on' : '') + (i === selModule ? ' uno' : '')} style={{ fill: si >= 0 ? STRING_COLORS[si % STRING_COLORS.length] : '#5d6670' }} />;
+        })}
+        {fieldInfo.flatMap(fi => fi.bloqueados.map(b => <polygon key={b.key} points={poly(b.corners.map(c => [c[0], -c[2]] as P))} className="pbloq"><title>{b.motivo}</title></polygon>))}
+        {tec && fieldInfo.map(fi => {
+          // flecha hacia donde miran los módulos del campo
+          const f = fields.find(x => x.id === fi.id); if (!f || !fi.corners.length) return null;
+          const a = fi.azim * D2R, p = toS([f.x, f.y]), k = Math.min(26, 0.7 * view.s); return <line key={'a' + fi.id} x1={p[0] - Math.sin(a) * k * 0.6} y1={p[1] + Math.cos(a) * k * 0.6} x2={p[0] + Math.sin(a) * k} y2={p[1] - Math.cos(a) * k} className="pazim" markerEnd="url(#pa)" />;
         })}
         {fieldInfo.map(fi => Array.from({ length: fi.corners.length / 4 }, (_, k) => (
           <polygon key={fi.id + k} points={poly(fi.corners.slice(k * 4, k * 4 + 4).map(c => [c[0], -c[2]] as P))} className="pfield" />)))}
@@ -224,6 +292,10 @@ export default function PlanEditor() {
           <polygon points={poly(hover ? [...pts, hover.p] : pts)} className="pprev" />
           {hover && dimLabel(pts[pts.length - 1], hover.p, fmt(len(sub(hover.p, pts[pts.length - 1]))))}
         </>}
+        {tool === 'medir' && pts.length > 0 && (() => {
+          const q = pts[1] ?? (hover ? toW(...toS(hover.p)) : pts[0]), a = toS(pts[0]), b = toS(q), d = sub(q, pts[0]), az = ((Math.atan2(d[0], d[1]) / D2R) + 360) % 360;
+          return <><line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} className="pdraw" />{len(d) > 0.05 && dimLabel(pts[0], q, `${fmt(len(d))} · ${az.toFixed(0)}° (${rumboCorto(az)})`)}</>;
+        })()}
         {pts.map((p, i) => { const s = toS(p); return <circle key={i} cx={s[0]} cy={s[1]} r={i === 0 && tool === 'poly' && pts.length >= 3 ? 7 : 4} className={'ppt' + (i === 0 && tool === 'poly' && pts.length >= 3 ? ' first' : '')} />; })}
         {tool !== 'sel' && hover && (() => { const s = toS(hover.p); return <circle cx={s[0]} cy={s[1]} r={hover.corner ? 7 : 4} className={'psnap' + (hover.corner ? ' corner' : '')} />; })()}
         <defs><marker id="pa" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#fff" /></marker></defs>
@@ -231,23 +303,24 @@ export default function PlanEditor() {
         <g transform={`translate(16,${size.h - 46})`}><line x1={0} y1={0} x2={scaleM * view.s} y2={0} className="pscale" /><line x1={0} y1={-4} x2={0} y2={4} className="pscale" /><line x1={scaleM * view.s} y1={-4} x2={scaleM * view.s} y2={4} className="pscale" /><text x={scaleM * view.s / 2} y={-6} textAnchor="middle" className="psub">{scaleM} m</text></g>
       </svg>
       <div className="ptools">
-        <div className="seg">
+        {!tec && <div className="seg">
           <button className={tool === 'sel' ? 'on' : ''} onClick={() => setTool('sel')} title="Elegir y arrastrar volúmenes">✥ Mover</button>
           <button className={tool === 'rect' ? 'on' : ''} onClick={() => setTool('rect')} title="Dibujar un cuerpo rectangular">▭ Rectángulo</button>
           <button className={tool === 'poly' ? 'on' : ''} onClick={() => setTool('poly')} title="Dibujar una planta con cualquier forma y extruirla">⬠ Figura</button>
-        </div>
+        </div>}
         {tool === 'rect' && <div className="seg">
           <button className={tipo === 'casa' ? 'on' : ''} onClick={() => set({ planTipo: 'casa' })} title="Con techo a elegir">Cuerpo</button>
           <button className={tipo === 'bloque' ? 'on' : ''} onClick={() => set({ planTipo: 'bloque' })} title="Caja simple, techo plano">Bloque</button>
         </div>}
         <span className="sp" />
+        {foto && fotoData && <label className="fotoctl" title="Foto aérea del plano"><input type="checkbox" checked={foto.visible} onChange={e => useStore.getState().setFoto({ visible: e.target.checked })} />Foto<input type="range" aria-label="Opacidad de la foto" min={0.1} max={1} step={0.05} value={foto.opacidad} onChange={e => useStore.getState().setFoto({ opacidad: +e.target.value })} /></label>}
         <button onClick={fit} title="Encuadrar todo">Encuadrar</button>
         <button onClick={() => zoom(1 / 1.25)} title="Alejar">−</button>
         <button onClick={() => zoom(1.25)} title="Acercar">+</button>
-        <button className="pri" onClick={() => set({ casaView: '3d' })} title="Ver solo el 3D, en grande">Ampliar 3D</button>
+        {!tec && <button className="pri" onClick={() => set({ casaView: '3d' })} title="Ver solo el 3D, en grande">Ampliar 3D</button>}
       </div>
-      <div className="phint">{hint}</div>
-      {!vs.length && tool === 'rect' && pts.length === 0 && <div className="pempty">
+      {hint && <div className="phint">{hint}</div>}
+      {!tec && !vs.length && tool === 'rect' && pts.length === 0 && <div className="pempty">
         <b>Dibuja la casa</b>
         <span>1. Clic en una esquina del frente · 2. Clic en la otra esquina · 3. Clic hacia el fondo.</span>
         <span>Con «Figura» dibujas cualquier planta (L, U…) y le das altura. Los cuerpos se apilan arrastrando uno sobre otro.</span>

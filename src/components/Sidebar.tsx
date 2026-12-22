@@ -9,14 +9,9 @@ import { STRING_COLORS, pct } from '../sim/viz';
 import { perdidaTotal } from '../engine/sim';
 import { goStep, NUDGE, panelTargetOf, STEPS, useStore, type Clima, type Sel, type Tab } from '../store';
 import { parseFecha, useSim } from '../sim/useSim';
+import { CIUDADES } from '../ciudades';
 import { H3, Num, Row, Seg } from './ui';
 
-const CIUDADES: [string, number, number][] = [
-  ['Arica', -18.48, -70.31], ['Iquique', -20.21, -70.15], ['Antofagasta', -23.65, -70.4], ['Calama', -22.46, -68.93],
-  ['Copiapó', -27.37, -70.33], ['La Serena', -29.9, -71.25], ['Valparaíso', -33.05, -71.61], ['Santiago', -33.45, -70.66],
-  ['Rancagua', -34.17, -70.74], ['Talca', -35.43, -71.66], ['Concepción', -36.83, -73.05], ['Temuco', -38.74, -72.6],
-  ['Puerto Montt', -41.47, -72.94], ['Punta Arenas', -53.16, -70.92],
-];
 const OBS_LBL: Record<ObsType, string> = { arbol: 'Árbol', poste: 'Poste', edificio: 'Edificio vecino', muro: 'Muro', chimenea: 'Chimenea / ducto' };
 const ico = (d: ReactNode) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{d}</svg>;
 const OBS_ICON: Record<ObsType, ReactNode> = {
@@ -99,7 +94,7 @@ const STEP_INFO: Record<Tab,{ t: string; short: string; d: string }> = {
 };
 
 // ---------- 2. Ubicación ----------
-function Sitio() {
+export function Sitio() {
   const p = useStore(s => s.project), { setSite, set } = useStore.getState(), fecha = useStore(s => s.fecha), showSunPath = useStore(s => s.showSunPath);
   const { y } = parseFecha(fecha), inv = daySummary(p.site, y, 6, 21), ver = daySummary(p.site, y, 12, 21), sur = p.site.lat < 0;
   const [w, s] = sur ? [inv, ver] : [ver, inv];
@@ -138,7 +133,7 @@ const VOL_ADD: [VolTipo | 'dibujar', string, string, ReactNode][] = [
 ];
 
 // ---------- 1. Diseño de la casa ----------
-function Casa() {
+export function Casa() {
   const vs = useStore(s => s.project.volumes), sel = useStore(s => s.sel), fields = useStore(s => s.project.fields);
   const { setVol, addVol, removeVol, dupVol, set } = useStore.getState();
   const v = sel?.kind === 'vol' ? vs.find(x => x.id === sel.id) : undefined;
@@ -213,7 +208,7 @@ function Casa() {
 }
 
 // ---------- 3. Paneles ----------
-function Paneles() {
+export function Paneles() {
   const p = useStore(s => s.project), sel = useStore(s => s.sel), { setField, setMontaje, addField, mountField, removeField, setModulo, set } = useStore.getState();
   const { fieldInfo, lay } = useSim(), panelTool = useStore(s => s.panelTool);
   const panelTarget = useStore(s => s.panelTarget), groundPoint = useStore(s => s.groundPoint);
@@ -272,7 +267,7 @@ function Paneles() {
             <Num label="Altura" unit="m" value={f.altura} min={0} onChange={altura => setField(f.id, { altura })} />
           </Row>
           <Row cols={3}>
-            <Num label="En alto" value={f.enAlto} step={1} min={1} max={4} onChange={v => setField(f.id, { enAlto: Math.round(v) })} />
+            <Num label="En alto" value={f.enAlto} step={1} min={1} max={10} onChange={v => setField(f.id, { enAlto: Math.round(v) })} />
             {f.montaje === 'inclinada' && <Num label="Distancia filas" unit="m" value={f.pitch} min={0.5} onChange={pitch => setField(f.id, { pitch })} />}
             {f.montaje === 'inclinada' && <Num label="Azimut" unit="°" value={f.azim} step={1} onChange={azim => setField(f.id, { azim })} />}
           </Row>
@@ -348,7 +343,7 @@ function CablesPoste({ o }: { o: Obstacle }) {
   );
 }
 
-function Objetos() {
+export function Objetos() {
   const p = useStore(s => s.project), sel = useStore(s => s.sel), { setObs, addObs, removeObs, set } = useStore.getState();
   const o = sel?.kind === 'obs' ? p.obstacles.find(x => x.id === sel.id) : undefined;
   const dist = o ? distanceToHouse(p, o) : null;
@@ -426,7 +421,7 @@ function ClimaBox() {
   );
 }
 
-function Simular() {
+export function Simular() {
   const sim = useSim();
   const mode = useStore(s => s.mode), clima = useStore(s => s.clima), sub = useStore(s => s.sub), fecha = useStore(s => s.fecha);
   const busy = useStore(s => s.busy), error = useStore(s => s.error), day = useStore(s => s.day), yearRes = useStore(s => s.yearRes), stale = useStore(s => s.stale);
@@ -481,7 +476,7 @@ function Simular() {
 
 // ---------- 6. Eléctrico ----------
 /** Selector de modelo de panel (catálogo o personalizado) con aviso para proyectos antiguos. */
-function ModuloPicker() {
+export function ModuloPicker() {
   const m = useStore(s => s.project.modulo), { setModulo } = useStore.getState(), cat = panelById(m.modelo);
   return (
     <>
@@ -489,7 +484,7 @@ function ModuloPicker() {
         {PANELES.map(c => <option key={c.id} value={c.id}>{c.nombre} · {c.parte}</option>)}
         <option value="custom">Personalizado (datos a mano)</option></select></label>
       <p className="note">{m.pmax} W · {m.tipo === 'half' ? `half-cut ${m.celdas}` : `${m.celdas} celdas`} · {(m.largo * 1000).toFixed(0)} × {(m.ancho * 1000).toFixed(0)} mm{m.bifacial > 0 ? ` · bifacial ${Math.round(m.bifacial * 100)} %` : ''}</p>
-      {m.modelo === 'legacy' && <div className="warn">⚠ Proyecto antiguo: el módulo se cargó como celda entera ({m.celdas} celdas). Si el panel es half-cut (los 6 del catálogo lo son), elige su modelo para simularlo como tal.</div>}
+      {m.modelo === 'legacy' && <div className="warn">⚠ Proyecto antiguo: el módulo se cargó como celda entera ({m.celdas} celdas). Si el panel es half-cut (los del catálogo lo son), elige su modelo para simularlo como tal.</div>}
     </>
   );
 }
@@ -591,7 +586,7 @@ function InversorCfg({ kwp }: { kwp: number }) {
   );
 }
 
-function Electrico() {
+export function Electrico() {
   const p = useStore(s => s.project), tool = useStore(s => s.tool), active = useStore(s => s.activeString);
   const { setElec, set } = useStore.getState(), { rs, lay } = useSim();
   const e = p.elec;

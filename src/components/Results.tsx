@@ -142,7 +142,7 @@ export default function Results() {
   const { lay, fdiff, es } = useSim();
   const mode = useStore(s => s.mode), set = useStore(s => s.set), busy = useStore(s => s.busy), error = useStore(s => s.error), stale = useStore(s => s.stale);
   const selModule = useStore(s => s.selModule), tab = useStore(s => s.tab), yearRes = useStore(s => s.yearRes), day = useStore(s => s.day);
-  const { rows, have } = useRows(), resH = useStore(s => s.resH);
+  const { rows, have } = useRows(), resH = useStore(s => s.resH), modo = useStore(s => s.modo), pend = useStore(s => s.project.plano?.pendientes);
   const [sort, setSort] = useState<{ k: keyof RowT; d: number } | null>(null);
   const list = useMemo(() => {
     if (!sort) return rows;
@@ -171,7 +171,7 @@ export default function Results() {
   }
   const colorKey = mode === 'instante' ? 'a' : 'c';
   // En los pasos de diseño (1–4) solo se muestra el diagrama solar; los resultados aparecen al simular.
-  if (DESIGN_STEPS.includes(tab)) return (
+  if (DESIGN_STEPS.includes(tab) && modo !== 'tecnico') return (
     <section className="res solo">
       <div className="col"><div className="tabs"><span className="lbl">Diagrama solar · trayectorias del sol y lo que lo tapa</span><BigSunChart /></div><SunChart height={Math.max(168, resH - 62)} /></div>
     </section>
@@ -188,6 +188,7 @@ export default function Results() {
         {error && <div className="warn">⚠ {error}</div>}
         {!have && <div className="stale">Aún no hay resultados del {mode === 'dia' ? 'día' : 'año'}: presiona “Simular”.</div>}
         {have && stale && mode !== 'instante' && <div className="warn">⚠ Resultados desactualizados: la geometría o la configuración cambió desde la última simulación. Vuelve a simular el {mode === 'dia' ? 'día' : 'año'}.</div>}
+        {have && mode !== 'instante' && !!pend?.length && <div className="warn"><b>Preliminar.</b> Quedan {pend.length} supuesto(s) por confirmar: {pend.map(p => p.texto.split(':')[0].toLowerCase()).filter((t, i, a) => a.indexOf(t) === i).join(', ')}.</div>}
         <div className="kpis">{kpis.map(([k, v, s]) => <div className="kpi" key={k}><div className="k">{k}</div><div className="v">{v}</div><div className="s">{s}</div></div>)}</div>
         {have && <table>
           <thead><tr>{[{ k: 'id' as const, t: 'Módulo', tip: undefined as string | undefined }, ...COLS[mode]].map(c => {

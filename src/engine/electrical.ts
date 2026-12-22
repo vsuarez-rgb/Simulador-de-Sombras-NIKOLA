@@ -3,9 +3,9 @@
 import { halfOf, substringOf, type Layout, type ModStep } from './engine';
 
 export type TipoCelda = 'entera' | 'half';
-export type Celdas = 60 | 72 | 108 | 120 | 132 | 144;
-/** Combinaciones válidas: celdas enteras 60/72; half-cut 108–144 (cuenta medias celdas). */
-export const CELDAS_VALIDAS: Record<TipoCelda, Celdas[]> = { entera: [60, 72], half: [108, 120, 132, 144] };
+export type Celdas = 60 | 72 | 96 | 108 | 120 | 132 | 144;
+/** Combinaciones válidas: celdas enteras 60/72; half-cut 96–144 (cuenta medias celdas). */
+export const CELDAS_VALIDAS: Record<TipoCelda, Celdas[]> = { entera: [60, 72], half: [96, 108, 120, 132, 144] };
 export interface ModuleElec { pmax: number; voc: number; isc: number; vmp: number; imp: number; celdas: Celdas; tipo: TipoCelda; gammaP: number; noct: number }
 /**
  * Modelo de celda (diodo simple). `isc` es la corriente de UNA celda (media celda en half-cut: Isc/2).

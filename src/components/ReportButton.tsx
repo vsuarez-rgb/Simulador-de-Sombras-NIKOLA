@@ -40,13 +40,14 @@ export default function ReportButton() {
 
   return (
     <>
-      <button className="btn sec sm" onClick={() => { setMsg(''); setOpen(true); }}>Descargar informe PDF</button>
+      <button className="btn sec sm" onClick={() => { setMsg(''); setOpen(true); }}>Informe PDF</button>
       {open && <div className="modal" onClick={() => setOpen(false)}>
         <div className="modalbox informe" role="dialog" aria-label="Informe PDF" onClick={e => e.stopPropagation()}>
           <div className="modalhead"><span className="lbl">Informe PDF</span><button className="btn ter sm" onClick={() => setOpen(false)}>Cerrar</button></div>
           {listo
             ? <p className="note">Se usará la simulación anual vigente: <b>{yearRes.fuente}</b> · {lay.modules.length} módulos.</p>
             : <div className="warn">{!lay.modules.length ? 'Agrega paneles al proyecto para generar el informe.' : stale && yearRes ? 'El proyecto cambió desde la última simulación del año: vuelve a simular antes de generar el informe.' : 'El informe necesita la simulación del año.'}</div>}
+          {listo && !!project.plano?.pendientes.length && <div className="warn">Resultado preliminar: quedan {project.plano.pendientes.length} supuestos del plano por confirmar. El informe PDF no los lista.</div>}
           {listo && !yearRes.entradas.real && <div className="warn">{AVISO_DESPEJADO} El informe lo indica en la primera página. Para estimar energía, elige «Archivo» o «PVGIS» en el paso Simular.</div>}
           {!listo && lay.modules.length > 0 && <button className="btn sec" disabled={ocupado} onClick={() => analyzeYear(sim)}>Simular año</button>}
           {busy != null && <div className="prog"><div style={{ width: `${Math.round(busy * 100)}%` }} /></div>}

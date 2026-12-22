@@ -51,7 +51,7 @@ export interface Obstacle { id: string; tipo: ObsType; x: number; y: number; alt
 export interface ModuleSpec {
   largo: number; ancho: number; gap: number;
   pmax: number; voc: number; isc: number; vmp: number; imp: number; gammaP: number; noct: number;
-  /** celdas enteras (60/72) o half-cut (108–144, cuenta medias celdas). Grilla: 6 × celdas/6. */
+  /** celdas enteras (60/72) o half-cut (96–144, cuenta medias celdas). Grilla: 6 × celdas/6. */
   tipo: TipoCelda; celdas: Celdas;
   /** coeficiente de Voc (%/°C) y bifacialidad (0 = monofacial; por ahora solo se guarda) */
   betaVoc: number; bifacial: number;
@@ -92,6 +92,24 @@ export interface Project {
   fields: Field[]; obstacles: Obstacle[]; elec: ElecConfig; clima?: Weather | null;
   /** cables entre postes */
   cables: Cable[];
+  /** proyecto creado desde un plano: origen de cada dato, supuestos por confirmar y foto de fondo */
+  plano?: PlanoInfo;
+}
+/** De dónde sale un dato: leído del plano, deducido del dibujo, estándar supuesto o puesto por el usuario. */
+export type Origen = 'plano' | 'calculado' | 'supuesto' | 'usuario';
+/** Supuesto por confirmar. `claves` («id.campo») son los datos que lo resuelven al editarlos; `sel`, dónde se cambian. */
+export interface Pendiente { id: string; texto: string; claves: string[]; sel?: { kind: 'vol' | 'field'; id: string }; paso: 'casa' | 'paneles' | 'sitio' | 'electrico' | 'objetos' }
+/** Foto de fondo en metros (centro, ancho, alto y giro horario). La imagen se guarda aparte, en IndexedDB. */
+export interface FotoFondo { key: string; x: number; y: number; w: number; h: number; rot: number; opacidad: number; visible: boolean; /** solo al exportar con la foto */ data?: string }
+export interface PlanoInfo { origen: Record<string, Origen>; pendientes: Pendiente[]; notas: string[]; foto?: FotoFondo; /** campos del mismo grupo de módulos del plano: comparten inclinación y azimut */ grupos?: string[][] }
+/** Punto cardinal abreviado de un azimut (O = Oeste). */
+export const rumboCorto = (az: number) => ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'][Math.round((((az % 360) + 360) % 360) / 45) % 8];
+/** Marca datos como editados por el usuario y quita los supuestos que dependían de ellos. */
+export function editado(p: Project, claves: string[]): Project {
+  const pl = p.plano; if (!pl) return p;
+  const cambia = claves.filter(k => pl.origen[k] && pl.origen[k] !== 'usuario'), quedan = pl.pendientes.filter(x => !x.claves.some(k => claves.includes(k)));
+  if (!cambia.length && quedan.length === pl.pendientes.length) return p;
+  return { ...p, plano: { ...pl, origen: { ...pl.origen, ...Object.fromEntries(cambia.map(k => [k, 'usuario' as Origen])) }, pendientes: quedan } };
 }
 /** Cable colgado entre las puntas de dos postes, con comba (flecha) en metros. */
 export interface Cable { id: string; a: string; b: string; flecha: number; diam: number }

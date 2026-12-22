@@ -12,7 +12,8 @@ import { DESIGN_STEPS, panelTargetOf, useStore, type Sel, type Tab } from '../st
  */
 function pick(sel: Sel, tab: Tab, extra: { selModule?: number } = {}) {
   const st = useStore.getState();
-  if (st.tab === tab) st.set({ sel, ...extra });
+  // en la interfaz técnica no hay pasos: se elige lo que se toca (en Eléctrico y Simular, los módulos)
+  if (st.tab === tab || (st.modo === 'tecnico' && !(extra.selModule !== undefined && !DESIGN_STEPS.includes(st.tab)))) st.set({ sel, tab, ...extra });
   else if (extra.selModule !== undefined && !DESIGN_STEPS.includes(st.tab)) st.set(extra);
 }
 
@@ -32,7 +33,7 @@ function useDrag() {
   const controls = useThree(s => s.controls) as unknown as { enabled: boolean } | null;
   const start = useCallback((t: DragTarget) => (e: ThreeEvent<PointerEvent>) => {
     const st = useStore.getState();
-    if (st.tab !== TAB_OF[t.kind] || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if ((st.modo === 'tecnico' ? !(st.sel?.kind === t.kind && st.sel.id === t.id) || !DESIGN_STEPS.includes(st.tab) : st.tab !== TAB_OF[t.kind]) || (e.pointerType === 'mouse' && e.button !== 0)) return;
     if (t.kind === 'field' && st.panelTool === 'modulos') return;
     const o = t.kind === 'field' ? st.project.fields.find(x => x.id === t.id) : t.kind === 'vol' ? st.project.volumes.find(x => x.id === t.id) : st.project.obstacles.find(x => x.id === t.id);
     if (!o) return;
@@ -89,6 +90,7 @@ function useDrag() {
   }), [gl]);
   return { start, hover };
 }
+import { useFoto } from '../plano/fondo';
 import { parseFecha, useSim } from '../sim/useSim';
 import { drawModule, drawModuleElec, pct, PX } from '../sim/viz';
 import { moduleImpact } from '../engine/sim';
@@ -160,14 +162,14 @@ function TriMesh({ tris, material, onClick, ev }: { tris: Prim[]; material: THRE
 
 // ---------- volúmenes (casa, ampliaciones, quincho…) ----------
 function VolumeMesh({ v, others }: { v: Volume; others: Volume[] }) {
-  const selected = useStore(s => (s.tab === 'casa' && s.sel?.kind === 'vol' && s.sel.id === v.id) || (s.tab === 'paneles' && s.panelTool === 'mover' && panelTargetOf(s.project.volumes, s.panelTarget) === v.id)), drag = useDrag();
+  const selected = useStore(s => (s.tab === 'casa' && s.sel?.kind === 'vol' && s.sel.id === v.id) || (s.modo !== 'tecnico' && s.tab === 'paneles' && s.panelTool === 'mover' && panelTargetOf(s.project.volumes, s.panelTarget) === v.id)), drag = useDrag();
   const ev = { onPointerDown: drag.start({ kind: 'vol', id: v.id }), ...drag.hover('vol') };
   const prims = useMemo(() => volumePrims(v, others), [v, others]);
   const click = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
     const st = useStore.getState();
     // en Paneles, un clic en un cuerpo lo elige como destino del próximo campo
-    if (st.tab === 'paneles') { if (e.delta < 5) st.set({ panelTarget: v.id, groundPoint: null }); return; }
+    if (st.tab === 'paneles' && st.modo !== 'tecnico') { if (e.delta < 5) st.set({ panelTarget: v.id, groundPoint: null }); return; }
     pick({ kind: 'vol', id: v.id }, 'casa');
   };
   const roofMat = useMemo(() => {
@@ -585,7 +587,7 @@ function Focusable({ children }: { children: React.ReactNode }) {
 
 /** Punto del suelo elegido como destino del próximo campo (paso Paneles). */
 function GroundTarget() {
-  const show = useStore(s => s.tab === 'paneles' && s.panelTarget === 'suelo'), pt = useStore(s => s.groundPoint);
+  const show = useStore(s => s.modo !== 'tecnico' && s.tab === 'paneles' && s.panelTarget === 'suelo'), pt = useStore(s => s.groundPoint);
   if (!show || !pt) return null;
   return (
     <mesh position={[pt[0], 0.03, -pt[1]]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
@@ -603,10 +605,21 @@ function Compass() {
   );
 }
 
+/** Foto aérea del plano sobre el suelo, a la misma escala, giro y origen que los módulos. */
+function FotoSuelo() {
+  const f = useStore(s => s.project.plano?.foto), data = useFoto(f?.key);
+  const tex = useMemo(() => { if (!data) return null; const t = new THREE.TextureLoader().load(data); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; }, [data]);
+  useEffect(() => () => tex?.dispose(), [tex]);
+  if (!f?.visible || !tex) return null;
+  return <mesh position={[f.x, 0.01, -f.y]} rotation={[-Math.PI / 2, 0, -f.rot * D2R]} receiveShadow raycast={() => null}><planeGeometry args={[f.w, f.h]} /><meshStandardMaterial map={tex} transparent opacity={f.opacidad} roughness={1} /></mesh>;
+}
+
 export default function Viewer() {
   const set = useStore(s => s.set), showSunPath = useStore(s => s.showSunPath);
+  // mientras se lee un plano (o el 3D está tapado por la planta) no se dibuja, para no quitarle procesador
+  const quieto = useStore(s => s.importar || (s.modo === 'tecnico' && s.centro === 'planta'));
   return (
-    <Canvas shadows camera={{ position: [-13, 14, -22], fov: 45, near: 0.1, far: 2000 }} onPointerMissed={() => set({ sel: null, selModule: -1 })}>
+    <Canvas shadows frameloop={quieto ? 'never' : 'always'} camera={{ position: [-13, 14, -22], fov: 45, near: 0.1, far: 2000 }} onPointerMissed={() => set({ sel: null, selModule: -1 })}>
       <color attach="background" args={['#cfdbe3']} />
       <hemisphereLight args={['#ffffff', '#8a8a7a', 0.9]} />
       <Sun />
@@ -614,9 +627,10 @@ export default function Viewer() {
         <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow onClick={e => {
           // en Paneles, un clic en el suelo lo elige como destino del próximo campo (en ese punto)
           const st = useStore.getState();
-          if (st.tab !== 'paneles' || e.delta > 4) return;
+          if (st.tab !== 'paneles' || st.modo === 'tecnico' || e.delta > 4) return;
           e.stopPropagation(); st.set({ panelTarget: 'suelo', groundPoint: [Math.round(e.point.x * 20) / 20, Math.round(-e.point.z * 20) / 20], sel: null });
         }}><planeGeometry args={[400, 400]} /><meshStandardMaterial color="#d8d2c2" roughness={1} /></mesh>
+        <FotoSuelo />
         <GroundTarget />
         <Volumes />
         <Fields />

@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import type { Origen } from '../engine/project';
 
 export function Num({ label, value, onChange, step = 0.1, min, max, unit }: {
   label: string; value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number; unit?: string;
@@ -24,3 +25,8 @@ export function Seg<T extends string>({ value, options, onChange }: { value: T; 
 }
 export const Row = ({ children, cols = 2 }: { children: ReactNode; cols?: 2 | 3 }) => <div className={'row' + (cols === 3 ? ' three' : '')}>{children}</div>;
 export const H3 = ({ children }: { children: ReactNode }) => <h3>{children}</h3>;
+const ORIGEN: Record<Origen, [string, string]> = {
+  plano: ['plano', 'Leído del plano'], calculado: ['calculado', 'Deducido del dibujo'], supuesto: ['supuesto', 'Valor estándar: confírmalo'], usuario: ['tuyo', 'Lo pusiste o confirmaste tú'],
+};
+/** Etiqueta con el origen de un dato importado. */
+export const OrigenTag = ({ o }: { o?: Origen }) => (o ? <i className={`org ${o}`} title={ORIGEN[o][1]}>{ORIGEN[o][0]}</i> : null);

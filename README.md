@@ -14,6 +14,11 @@ Simulador web de sombras por panel para instalaciones fijas (techo, suelo y carp
   strings en paralelo por MPPT, ventana de voltaje del inversor, temperatura (NOCT).
 - Escenarios: sin sombra, configuración actual, string sin optimizadores, optimizadores en todos. Recomendaciones automáticas:
   dónde poner optimizadores (selectivos, tipo buck) y qué módulos conviene eliminar.
+- **Importar plano**: lee el PDF de AutoCAD (traspaso a contratista o set completo) en el navegador, sin enviarlo a ningún servidor, y crea
+  los campos de paneles, un techo provisional, los strings y la foto aérea de fondo. Cada dato lleva su origen (plano, calculado, supuesto o tuyo)
+  y los supuestos quedan en una lista por confirmar.
+- **Interfaz técnica** (por defecto) con herramientas, árbol del proyecto, propiedades y barra de estado, o **guiada** con los 6 pasos.
+  Deshacer y rehacer con Ctrl+Z / Ctrl+Y.
 - Guardar/abrir proyecto (.json) y exportar CSV.
 
 ## Desarrollo
@@ -35,5 +40,12 @@ npx vercel dev       # incluye la función /api/pvgis
 - `src/engine/electrical.ts` — curvas IV, bypass, strings, MPPT, optimizadores, análisis marginal.
 - `src/engine/weather.ts` — lectura de archivos de clima y alineación horaria.
 - `src/engine/sim.ts` / `worker.ts` — simulación día/año en un Web Worker.
+- `src/plano/leerPlano.ts` — módulos, vistas, norte y strings desde los trazos del PDF (pdfjs-dist con versión fija: usa su formato interno).
+- `src/plano/datosPlano.ts` — panel, inversor y potencia desde el texto del plano o por OCR (tesseract.js, servido por la propia app).
+- `src/plano/aProyecto.ts` — de la lectura al proyecto: filas, techo provisional, strings y supuestos.
 - `src/components/*` — visor 3D (react-three-fiber), barra lateral, resultados.
 - `api/pvgis.ts` — proxy a PVGIS TMY (evita CORS y cachea 30 días).
+
+## Planos de prueba
+El repositorio es público: no subas planos, fotos ni datos de clientes. Los PDF locales van en `/planos-privados/` (ignorada por git).
+`src/plano/fixtures/planos.json` solo tiene la geometría de 7 casos, sin nombres ni direcciones.
