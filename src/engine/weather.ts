@@ -155,7 +155,24 @@ export function parseWeather(text: string, fileName: string, fallback: { lat: nu
   return W;
 }
 
+const DIAS_MES = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+/**
+ * Horas de un año que representa cada fila, por mes. Un archivo de un año horario da 1. Uno con varios años (Explorador
+ * Solar 2004–2016 trae 13) o con paso menor que la hora da la fracción que lo lleva a un año medio: sin esto, las
+ * energías salen multiplicadas por la cantidad de años.
+ */
+export function pesosMes(w: Pick<Weather, 'm'>): number[] {
+  const n = Array<number>(12).fill(0); for (const m of w.m) n[m - 1]++;
+  return w.m.length < 1.5 * 8760 ? n.map(() => 1) : n.map((x, i) => (x > 0 ? (DIAS_MES[i] * 24) / x : 0));
+}
+/** Paso y período promediado, para el informe y la barra lateral. */
+export function describirPaso(w: Pick<Weather, 'm'>): string {
+  const k = w.m.length / 8760;
+  return k < 1.5 ? `1 h, ${w.m.length} horas` : `${w.m.length} filas (≈ ${k.toFixed(1).replace('.', ',').replace(',0', '')} años horarios), llevadas a un año medio`;
+}
+
 export function weatherSummary(w: Weather) {
-  const sum = (a: number[]) => a.reduce((s, x) => s + x, 0) / 1000;
-  return { ghi: sum(w.ghi), dni: sum(w.dni), dhi: sum(w.dhi), tmed: w.ta.reduce((s, x) => s + x, 0) / w.ta.length, n: w.ghi.length };
+  const p = pesosMes(w), sum = (a: number[]) => a.reduce((s, x, i) => s + x * p[w.m[i] - 1], 0) / 1000;
+  const horas = w.m.reduce((s, m) => s + p[m - 1], 0);
+  return { ghi: sum(w.ghi), dni: sum(w.dni), dhi: sum(w.dhi), tmed: (sum(w.ta) * 1000) / horas, n: w.ghi.length };
 }

@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { distanceToHouse, filasDelPlano, laderaA, laderaFondo, LADERA_PEND, isSimple, stackedOn, wallTop, TILT_MIN, TILT_MAX, rangoDe, newString, optimizerOf, stringsOf, ucDefault, ucOf, UC_MONTAJE, umbralKwh, validCeldas, type StringCfg, type ElecTool, type ModuleSpec, type Obstacle, type ObsType, type RoofType, type VolTipo, type Field } from '../engine/project';
 import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from '../engine/electrical';
 import { etaDeFicha, INVERSORES, invById, invSpec, OPTIMIZADORES, PANELES, panelById, panelSpec } from '../engine/catalog';
-import { parseWeather, weatherSummary } from '../engine/weather';
+import { describirPaso, parseWeather, weatherSummary } from '../engine/weather';
 import { analyzeDay, analyzeYear, fetchHorizonte } from '../sim/analyze';
 import { daySummary, hhmm } from '../sim/sunpath';
 import { STRING_COLORS, pct } from '../sim/viz';
@@ -461,7 +461,7 @@ function ClimaBox() {
       {err && <div className="warn">⚠ {err}</div>}
       {clima && sum && <div className="card thin">
         <div className="eff"><span>{clima.fuente}</span><b>{clima.nombre}</b></div>
-        <p className="note">{sum.n} horas · GHI {sum.ghi.toFixed(0)} kWh/m²·año · T media {sum.tmed.toFixed(1)} °C · UTC{clima.tz >= 0 ? '+' : ''}{clima.tz}</p>
+        <p className="note">{describirPaso(clima)} · GHI {sum.ghi.toFixed(0)} kWh/m²·año · T media {sum.tmed.toFixed(1)} °C · UTC{clima.tz >= 0 ? '+' : ''}{clima.tz}</p>
       </div>}
     </>
   );

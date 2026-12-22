@@ -1,6 +1,7 @@
 import { accumulate, arrayStats, clearSky, computeStep, dayOfYear, newAcc, summarize, sunPosition, sunVector, type Irr, type Difusa, type Layout, type Horizonte, type ModSummary, type StepOpts, type V3 } from './engine';
 import { applyModuleLoss, electricalStep, hasShade, stepThermal, uniformMpp, type ElecSetup, type SisSetup, type StepElec } from './electrical';
 import type { Weather } from './project';
+import { describirPaso, pesosMes } from './weather';
 
 export interface SimParams {
   lat: number; lon: number; tz: number; albedo: number; sub: number;
@@ -201,19 +202,19 @@ export function reducedYearSteps(sp: SimParams, y: number): Step[] {
 export function climaMensual(w: Weather | null, steps: Step[]): ClimaMes {
   const ghi = Array<number>(12).fill(0), dhi = Array<number>(12).fill(0);
   if (!w) { for (const s of steps) { ghi[s.month - 1] += s.irr.ghi * s.w / 1000; dhi[s.month - 1] += s.irr.dhi * s.w / 1000; } return { ghi, dhi, ta: null }; }
-  const ta = Array<number>(12).fill(0), n = Array<number>(12).fill(0);
-  w.m.forEach((m, i) => { ghi[m - 1] += w.ghi[i] / 1000; dhi[m - 1] += w.dhi[i] / 1000; ta[m - 1] += w.ta[i]; n[m - 1]++; });
+  const ta = Array<number>(12).fill(0), n = Array<number>(12).fill(0), peso = pesosMes(w);
+  w.m.forEach((m, i) => { ghi[m - 1] += w.ghi[i] * peso[m - 1] / 1000; dhi[m - 1] += w.dhi[i] * peso[m - 1] / 1000; ta[m - 1] += w.ta[i]; n[m - 1]++; });
   // el lector de clima pone 20 °C fijos cuando el archivo no trae temperatura: eso no es un dato
   return { ghi, dhi, ta: w.ta.every(x => x === 20) ? null : ta.map((x, i) => x / Math.max(1, n[i])) };
 }
-/** Año con clima horario: pasos con sol sobre el horizonte. */
+/** Año con clima horario: pasos con sol sobre el horizonte. Varios años en el archivo pesan como un año medio. */
 export function weatherSteps(sp: SimParams, w: Weather): Step[] {
-  const steps: Step[] = [];
+  const steps: Step[] = [], peso = pesosMes(w);
   for (let i = 0; i < w.ghi.length; i++) {
     if (w.ghi[i] <= 0) continue;
     const pos = sunPosition(sp.lat, sp.lon, 0, 2023, w.m[i], w.d[i], w.h[i]);
     if (pos.el <= 0.5) continue;
-    steps.push({ sv: sunVector(pos.el, pos.az), el: pos.el, irr: { ghi: w.ghi[i], dni: w.dni[i], dhi: w.dhi[i] }, doy: dayOfYear(2023, w.m[i], w.d[i]), ta: w.ta[i], w: 1, month: w.m[i], h: w.h[i] });
+    steps.push({ sv: sunVector(pos.el, pos.az), el: pos.el, irr: { ghi: w.ghi[i], dni: w.dni[i], dhi: w.dhi[i] }, doy: dayOfYear(2023, w.m[i], w.d[i]), ta: w.ta[i], w: peso[w.m[i] - 1], month: w.m[i], h: w.h[i] });
   }
   return steps;
 }
@@ -229,7 +230,7 @@ export function simulateYearClear(lay: Layout, fdiff: Difusa, sp: SimParams, es:
 export function simulateYearWeather(lay: Layout, fdiff: Difusa, sp: SimParams, es: ElecSetup | null, w: Weather, onProgress?: (f: number) => void): YearResult {
   const steps = weatherSteps(sp, w), r = run(lay, fdiff, sp, steps, es, true, onProgress);
   return { kind: 'anio', mods: r.mods, months: r.months, fuente: `${w.fuente} · ${w.nombre}`, elec: r.elec, irr: r.irr, clima: climaMensual(w, steps),
-    entradas: { real: true, periodo: w.periodo ?? null, paso: `1 h, ${w.ghi.length} horas`, sub: sp.sub } };
+    entradas: { real: true, periodo: w.periodo ?? null, paso: describirPaso(w), sub: sp.sub } };
 }
 
 /** Energía de toda la instalación (kWh del período) con y sin un módulo, y con optimizador en él. */
