@@ -5,7 +5,7 @@ Simulador web de sombras por panel para instalaciones fijas (techo, suelo y carp
 ## Qué hace
 - Casa configurable: pisos, alto por piso, ancho/fondo, rotación, techo plano / 1 agua / 2 aguas / 4 aguas, pendiente, alero, parapeto.
 - Campos de paneles ubicados libremente (arrastrables): coplanares al faldón o sobre bases inclinables 10–15°, 15–30°, 30–60°.
-- Objetos que dan sombra (árbol, poste, edificio vecino, muro, chimenea) arrastrables, con cota en vivo hasta la casa.
+- Objetos que dan sombra (árbol, poste, edificio vecino, muro, chimenea, ladera) arrastrables, con cota en vivo hasta la casa.
 - Sombra por celda (72 celdas/módulo) con raytracing analítico, difusa isotrópica bloqueada, pérdida eléctrica con 3 diodos bypass.
 - Análisis instante / día / año. Año con cielo despejado, archivo de clima horario o PVGIS (TMY, vía `/api/pvgis`).
 - Clima: archivos del **Explorador Solar** (Descargas → “Datos Horarios TMY SAM” o “Datos Horarios PVsyst”), EPW, PVGIS CSV/JSON

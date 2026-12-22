@@ -5,7 +5,7 @@
 // · Figura: clic en cada vértice; se cierra con clic en el primer punto, doble clic o Enter. Se extruye a 2,5 m.
 import { useEffect, useMemo, useRef, useState } from 'react';
 // En la interfaz técnica además se eligen y arrastran campos y objetos, se agregan con un clic y se miden distancias.
-import { insideBlock, rumboCorto, toWorld, volumeAt, wallTop, type Field, type ObsType, type Obstacle, type Volume } from '../engine/project';
+import { insideBlock, obstacleOutline, rumboCorto, toWorld, volumeAt, wallTop, type Field, type ObsType, type Volume } from '../engine/project';
 import { useFoto } from '../plano/fondo';
 import { STRING_COLORS } from '../sim/viz';
 import { useCursor } from '../sim/cursor';
@@ -28,14 +28,8 @@ const snap5 = (v: number) => Math.round(v * 20) / 20;
 /** Volumen más alto bajo un punto (el que se ve desde arriba). */
 const topAt = (vs: Volume[], w: P) => vs.filter(v => insideBlock(v, w[0], w[1])).sort((a, b) => wallTop(b) - wallTop(a))[0];
 
-const OBS_TOOLS: Record<ObsType, string> = { arbol: 'el árbol', edificio: 'el edificio vecino', muro: 'el muro', poste: 'el poste', chimenea: 'la chimenea o ducto' };
+const OBS_TOOLS: Record<ObsType, string> = { arbol: 'el árbol', edificio: 'el edificio vecino', muro: 'el muro', poste: 'el poste', chimenea: 'la chimenea o ducto', ladera: 'el pie de la ladera' };
 const esObs = (t: PlanTool): t is ObsType => t in OBS_TOOLS;
-/** Contorno en planta de un objeto con lados (los redondos se dibujan como círculo). */
-function obsOutline(o: Obstacle): P[] | null {
-  if (o.tipo === 'arbol' || o.tipo === 'poste') return null;
-  const r = o.rot * D2R, W = o.ancho / 2, L = o.largo / 2;
-  return ([[-W, -L], [W, -L], [W, L], [-W, L]] as P[]).map(([a, b]) => [o.x + a * Math.cos(r) - b * Math.sin(r), o.y - a * Math.sin(r) - b * Math.cos(r)]);
-}
 const inside = (ps: P[], w: P) => { let c = false; for (let i = 0, j = ps.length - 1; i < ps.length; j = i++) if ((ps[i][1] > w[1]) !== (ps[j][1] > w[1]) && w[0] < ((ps[j][0] - ps[i][0]) * (w[1] - ps[i][1])) / (ps[j][1] - ps[i][1]) + ps[i][0]) c = !c; return c; };
 type Toma = { kind: 'vol' | 'field' | 'obs'; id: string };
 
@@ -71,7 +65,7 @@ export default function PlanEditor({ tec = false }: { tec?: boolean }) {
   /** Lo que está bajo el puntero: objeto, módulo (su campo) o volumen, en ese orden. */
   const bajo = (w: P): (Toma & { mod?: number }) | null => {
     if (tec) {
-      const o = [...obstacles].reverse().find(x => { const ps = obsOutline(x); return ps ? inside(ps, w) || len(sub(w, [x.x, x.y])) < 6 / view.s : len(sub(w, [x.x, x.y])) < Math.max(8 / view.s, x.tipo === 'arbol' ? x.copa / 2 : x.ancho / 2); });
+      const o = [...obstacles].reverse().find(x => { const ps = obstacleOutline(x); return ps ? inside(ps, w) || len(sub(w, [x.x, x.y])) < 6 / view.s : len(sub(w, [x.x, x.y])) < Math.max(8 / view.s, x.tipo === 'arbol' ? x.copa / 2 : x.ancho / 2); });
       if (o) return { kind: 'obs', id: o.id };
       const i = mods.findIndex(ps => inside(ps, w)); if (i >= 0) return { kind: 'field', id: fields[lay.modules[i].field].id, mod: i };
     }
@@ -248,7 +242,11 @@ export default function PlanEditor({ tec = false }: { tec?: boolean }) {
         style={{ cursor: tool !== 'sel' ? 'crosshair' : hover && bajo(hover.p) ? (tec ? 'pointer' : 'grab') : 'default' }}>
         {foto?.visible && fotoData && (() => { const c = toS([foto.x, foto.y]), w = foto.w * view.s, h = foto.h * view.s; return <image href={fotoData} x={c[0] - w / 2} y={c[1] - h / 2} width={w} height={h} opacity={foto.opacidad} transform={`rotate(${foto.rot} ${c[0]} ${c[1]})`} preserveAspectRatio="none" />; })()}
         {grid.map((g, i) => { const a = toS(g.a), b = toS(g.b); return <line key={i} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} className={g.major ? 'gmaj' : 'gmin'} />; })}
-        {obstacles.map(o => { const c = toS([o.x, o.y]), ps = obsOutline(o), cl = 'pobs' + (sel?.kind === 'obs' && sel.id === o.id ? ' on' : ''); return ps ? <polygon key={o.id} points={poly(ps)} className={cl} /> : <circle key={o.id} cx={c[0]} cy={c[1]} r={Math.max(3, (o.tipo === 'arbol' ? o.copa / 2 : o.ancho / 2) * view.s)} className={cl} />; })}
+        {obstacles.map(o => { const c = toS([o.x, o.y]), ps = obstacleOutline(o), cl = 'pobs' + (sel?.kind === 'obs' && sel.id === o.id ? ' on' : ''); return ps ? <g key={o.id}><polygon points={poly(ps)} className={cl} />{o.tipo === 'ladera' && (() => {
+          // flecha hacia donde sube
+          const q = toS([(ps[0][0] + ps[1][0]) / 2, (ps[0][1] + ps[1][1]) / 2]), t = Math.min(1, 46 / Math.max(1, Math.hypot(q[0] - c[0], q[1] - c[1])));
+          return <line x1={c[0]} y1={c[1]} x2={c[0] + (q[0] - c[0]) * t} y2={c[1] + (q[1] - c[1]) * t} className="parrow" markerEnd="url(#pa)" />;
+        })()}</g> : <circle key={o.id} cx={c[0]} cy={c[1]} r={Math.max(3, (o.tipo === 'arbol' ? o.copa / 2 : o.ancho / 2) * view.s)} className={cl} />; })}
         {sorted.map(v => {
           const cs = volOutline(v), on = selV?.id === v.id, c = toS(centroid(cs)), rect = !v.poly;
           const fm: P = [(cs[0][0] + cs[1][0]) / 2, (cs[0][1] + cs[1][1]) / 2], r = v.rot * D2R;

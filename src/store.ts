@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { assignToString, buildLayout, defaultProject, fillStrings, stringsOf, type StringCfg, exampleProject, fieldVolume, insideBlock, rangoDe, keepOnRoof, pitchedFace, freePitch, tableSize, fieldOrientation, structureOnRoof, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type PerdidasSistema, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor, editado, type FotoFondo } from './engine/project';
+import { assignToString, buildLayout, defaultProject, fillStrings, stringsOf, type StringCfg, exampleProject, fieldVolume, insideBlock, rangoDe, keepOnRoof, pitchedFace, freePitch, tableSize, fieldOrientation, structureOnRoof, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type PerdidasSistema, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor, editado, LADERA_PEND, type FotoFondo } from './engine/project';
 import type { RecResult } from './engine/recommend';
 import type { DayResult, YearResult } from './engine/sim';
 
@@ -151,6 +151,7 @@ const OBS_NEW: Record<ObsType, Omit<Obstacle, 'id'>> = {
   edificio: { tipo: 'edificio', x: 0, y: 16, alto: 7, ancho: 8, largo: 6, rot: 0, copa: 0 },
   muro: { tipo: 'muro', x: 0, y: 9, alto: 2.5, ancho: 10, largo: 0.2, rot: 0, copa: 0 },
   chimenea: { tipo: 'chimenea', x: 0, y: 0, alto: 1.2, ancho: 0.6, largo: 0.6, rot: 0, copa: 0 },
+  ladera: { tipo: 'ladera', x: 0, y: 12, alto: 6, ancho: 40, largo: 0, rot: 0, copa: 0, pend: LADERA_PEND },
 };
 
 /** Dónde aparece un volumen nuevo respecto del volumen de referencia (pegado al costado, quincho separado detrás). */
@@ -419,6 +420,7 @@ export const useStore = create<State>((set, get) => {
         edificio: [x1 + 4 + o.ancho / 2 + k, cy],                   // vecino al oriente
         muro: [cx + k, y0 - 3],                                     // deslinde al sur
         chimenea: [0, 0],
+        ladera: [cx, y1 + 5 + k],                                   // el pie al norte de la casa, subiendo hacia el norte
       };
       [o.x, o.y] = at[t].map(r2) as [number, number];
       if (t === 'chimenea') {

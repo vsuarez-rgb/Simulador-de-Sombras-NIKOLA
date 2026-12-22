@@ -53,6 +53,8 @@ export interface ReportData {
   site: Site; anio: number;
   emplazamiento: Fila[]; sistema: Fila[]; campos: CampoRep[]; kpis: Kpi[];
   planta: Planta | null;
+  /** qué tapa la zona gris del diagrama solar y si incluye el horizonte lejano */
+  notaHorizonte: string;
   horizontes: Horizonte[];
   clima: { fuente: string; periodo: string; Ghm: Dato<Serie>; Ghd: Dato<Serie>; Dhd: Dato<Serie>; T24: Dato<Serie> };
   inclinado: TablaInclinado[];

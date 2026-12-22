@@ -106,6 +106,11 @@ describe('avisos y casos especiales', { timeout: 60000 }, () => {
     expect(d.avisos.join()).toMatch(/1 de 10 módulos/); expect(d.modulos!.filter(m => m.kwh == null)).toHaveLength(1);
     expect(serie(d.produccion!.Etm).anual / serie(d.produccion!.Esm).anual).toBeCloseTo((9 * p.modulo.pmax) / 1000, 6);
   });
+  it('la nota del diagrama solar dice si el horizonte lejano está incluido', () => {
+    expect(informe().notaHorizonte).toContain('no está incluido');
+    const con = informe(p => ({ ...p, site: { ...p.site, horizonte: { fuente: 'PVGIS v5.3', lat: p.site.lat, lon: p.site.lon, az: [0, 90, 180, 270], el: [5, 5, 5, 5] } } })).notaHorizonte;
+    expect(con).toContain('Incluye el horizonte lejano (cerros): perfil de PVGIS v5.3'); expect(con).not.toContain('no está');
+  });
   it('varios campos: una tabla y un horizonte por campo', () => {
     const d = informe(p => ({ ...p, fields: [...p.fields, { ...p.fields[0], id: 'z', nombre: 'Suelo', vol: undefined, montaje: 'inclinada', tilt: 20, azim: 40, x: 0, y: 14, altura: 0.6 }] }));
     expect(d.inclinado.map(t => t.campo)).toEqual(['Techo norte', 'Suelo']); expect(d.horizontes).toHaveLength(2);

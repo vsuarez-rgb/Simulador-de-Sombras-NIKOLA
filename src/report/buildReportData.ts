@@ -3,7 +3,7 @@
 import { invById, OPTIMIZADORES, panelById, vocCold } from '../engine/catalog';
 import type { Layout } from '../engine/engine';
 import { add, mul } from '../engine/engine';
-import { cablePoints, lidTotal, optimizerOf, toWorld, ucOf, type FieldInfo, type Obstacle, type Project, type ResolvedStrings, type Volume } from '../engine/project';
+import { cablePoints, lidTotal, obstacleOutline, optimizerOf, toWorld, ucOf, type FieldInfo, type Obstacle, type Project, type ResolvedStrings, type Volume } from '../engine/project';
 import { perdidaTotal, type IrrMes, type YearResult } from '../engine/sim';
 import { centralModule, horizonMask } from '../sim/horizon';
 import { DIAS, dms, num, numeroInforme, pct, suma } from './fmt';
@@ -58,7 +58,7 @@ export function cascada(incidente: number, pasos: ({ nombre: string; energia: nu
 }
 
 // ---------- planta ----------
-const OBJ: Record<Obstacle['tipo'], string> = { arbol: 'Árbol', poste: 'Poste', edificio: 'Edificio', muro: 'Muro', chimenea: 'Chimenea' };
+const OBJ: Record<Obstacle['tipo'], string> = { arbol: 'Árbol', poste: 'Poste', edificio: 'Edificio', muro: 'Muro', chimenea: 'Chimenea', ladera: 'Ladera' };
 const circulo = (x: number, y: number, r: number): P2[] => Array.from({ length: 28 }, (_, i) => [x + r * Math.cos((i * Math.PI) / 14), y + r * Math.sin((i * Math.PI) / 14)]);
 export function plantaDe(p: Project, lay: Layout): Planta {
   const at = (v: Volume, lx: number, lz: number): P2 => { const w = toWorld(v, lx, 0, lz); return [w[0], -w[2]]; };
@@ -74,8 +74,7 @@ export function plantaDe(p: Project, lay: Layout): Planta {
     objetos: p.obstacles.map(o => {
       const nombre = `${OBJ[o.tipo]} ${num(o.alto, 1)} m`;
       if (o.tipo === 'arbol' || o.tipo === 'poste') return { nombre, pts: circulo(o.x, o.y, o.tipo === 'arbol' ? o.copa / 2 : Math.max(0.05, o.ancho / 2)) };
-      const t = (o.rot * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t), W = o.ancho / 2, L = o.largo / 2;
-      return { nombre, pts: ([[-W, -L], [W, -L], [W, L], [-W, L]] as P2[]).map(([a, b]): P2 => [o.x + a * c - b * s, o.y - a * s - b * c]) };
+      return { nombre, pts: obstacleOutline(o)! };
     }),
     cables: (p.cables ?? []).flatMap(c => { const q = cablePoints(p, c); return q ? [q.map((w): P2 => [w[0], -w[2]])] : []; }),
     modulos: lay.modules.map(m => {
@@ -210,6 +209,8 @@ export function buildReportData(q: ReportInput): ReportData {
   return {
     marcaAgua: null, numero: numeroInforme(p.nombre, q.fecha), fecha: q.fecha, version: q.version, commit: q.commit, proyecto: p.nombre, avisos, site: p.site, anio: q.anio,
     emplazamiento, sistema, campos, kpis, planta: plantaDe(p, lay),
+    notaHorizonte: 'Zona gris: casa, objetos y otros campos que tapan el cielo, calculados con el mismo trazado de rayos de la simulación. '
+      + (p.site.horizonte ? `Incluye el horizonte lejano (cerros): perfil de ${p.site.horizonte.fuente}.` : 'El horizonte lejano (cerros) no está incluido: no se cargó su perfil (paso Sitio).') + ' Horas en la zona horaria del proyecto.',
     horizontes: p.fields.flatMap((f, fi) => { const i = centralModule(lay, fi); return i < 0 ? [] : [{ campo: f.nombre, modulo: lay.modules[i].id, mask: horizonMask(lay, i, p.site.horizonte) }]; }),
     clima, inclinado, produccion: prod, arbol, modulos, perdidaModulo: Y.mods.map(m => m.perdElec), strings, avisosElec, escenarios,
     perdidaMensual: hayE ? Y.months.map(({ irr, mod: m, str, win }) => ({ irr, mod: m, str, win })) : null,

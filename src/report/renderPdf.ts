@@ -155,7 +155,7 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
     sub(h.mask ? `${h.campo} · visto desde el módulo ${h.modulo} (centro del campo)` : `${h.campo} · sin perfil de obstáculos`, 200);
     await grafico(cartaSolarSvg(d.site, d.anio, h.mask)); await paso(0.35);
   }
-  if (d.horizontes.some(h => h.mask)) parrafo('Zona gris: casa, objetos y otros campos que tapan el cielo, calculados con el mismo trazado de rayos de la simulación. El horizonte lejano (cerros) no está modelado. Horas en la zona horaria del proyecto.', 7);
+  if (d.horizontes.some(h => h.mask)) parrafo(d.notaHorizonte, 7);
   sub('Duración del día (sol sobre el horizonte, sin obstáculos)', 110); await grafico(duracionDiaSvg(d.site, d.anio));
   await paso(0.42);
 

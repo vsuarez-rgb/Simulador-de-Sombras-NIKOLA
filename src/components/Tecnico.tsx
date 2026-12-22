@@ -2,7 +2,7 @@
 // resultados abajo y barra de estado. Reusa los paneles del modo guiado para sitio, eléctrico y simulación.
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { invById, panelById } from '../engine/catalog';
-import { rangoDe, rumboCorto, TILT_MAX, TILT_MIN, type Field, type Obstacle, type ObsType, type Origen, type Pendiente, type RoofType, type Volume } from '../engine/project';
+import { distanceToHouse, laderaA, laderaFondo, LADERA_PEND, rangoDe, rumboCorto, TILT_MAX, TILT_MIN, type Field, type Obstacle, type ObsType, type Origen, type Pendiente, type RoofType, type Volume } from '../engine/project';
 import { useCursor } from '../sim/cursor';
 import { useSim } from '../sim/useSim';
 import { STRING_COLORS } from '../sim/viz';
@@ -23,9 +23,10 @@ const HERR: [PlanTool, string, string, string, ReactNode][] = [
   ['muro', 'Muro', 'U', 'Agregar un muro', <><rect x="2" y="8" width="20" height="9" /><path d="M2 12.5h20M9 8v4.5M15 12.5V17" /></>],
   ['poste', 'Poste', 'O', 'Agregar un poste', <path d="M12 2v20M7 6h10M8 22h8" />],
   ['chimenea', 'Ducto', 'C', 'Agregar una chimenea o ducto sobre el techo', <><path d="M3 21l9-8 9 8" /><rect x="14" y="7" width="4" height="9" /></>],
+  ['ladera', 'Ladera', 'L', 'Agregar una ladera o talud cercano', <><path d="M2 20h20V6z" /><path d="M14 20v-3M18 20v-6" /></>],
   ['medir', 'Medir', 'D', 'Medir una distancia', <><path d="M3 17L17 3l4 4L7 21z" /><path d="M8 12l2 2M11 9l2 2M14 6l2 2" /></>],
 ];
-const OBS_N: Record<ObsType, string> = { arbol: 'Árbol', poste: 'Poste', edificio: 'Vecino', muro: 'Muro', chimenea: 'Ducto' };
+const OBS_N: Record<ObsType, string> = { arbol: 'Árbol', poste: 'Poste', edificio: 'Vecino', muro: 'Muro', chimenea: 'Ducto', ladera: 'Ladera' };
 const TECHOS: [RoofType, string][] = [['plano', 'Plano'], ['una_agua', '1 agua'], ['dos_aguas', '2 aguas'], ['cuatro_aguas', '4 aguas']];
 const es = (v: number, k = 2) => v.toFixed(k).replace('.', ',');
 const VACIO: Pendiente[] = [];
@@ -140,11 +141,18 @@ function PropVolumen({ v }: { v: Volume }) {
 }
 
 function PropObjeto({ o }: { o: Obstacle }) {
-  const st = useStore.getState(), pon = (x: Partial<Obstacle>) => st.setObs(o.id, x), caja = o.tipo !== 'arbol' && o.tipo !== 'poste';
+  const st = useStore.getState(), pon = (x: Partial<Obstacle>) => st.setObs(o.id, x), lad = o.tipo === 'ladera', caja = !lad && o.tipo !== 'arbol' && o.tipo !== 'poste';
+  const p = useStore(s => s.project), dist = lad ? distanceToHouse(p, o) : null;
   return <>
     <Prop n={o.tipo === 'chimenea' ? 'Alto sobre el techo' : 'Alto'}><N u="m" v={o.alto} min={0.1} set={alto => pon({ alto })} /></Prop>
     {o.tipo === 'arbol' && <Prop n="Diámetro de la copa"><N u="m" v={o.copa} min={0.5} set={copa => pon({ copa })} /></Prop>}
     {o.tipo === 'poste' && <Prop n="Diámetro"><N u="m" v={o.ancho} min={0.05} set={ancho => pon({ ancho })} /></Prop>}
+    {lad && <>
+      <Prop n="Inclinación" ayuda="Ángulo del terreno con la horizontal"><N u="°" v={o.pend ?? LADERA_PEND} paso={1} min={1} max={89} set={pend => pon({ pend })} /></Prop>
+      {dist && (dist.inside ? <div className="warn">⚠ La ladera se cruza con la casa</div> : <Prop n="Distancia del pie a la casa"><N u="m" v={+dist.d.toFixed(2)} paso={0.5} min={0.1} set={d => { const q = laderaA(p, o, d); if (q) pon(q); }} /></Prop>)}
+      <Prop n={`Sube hacia (${rumboCorto(o.rot)})`} ayuda="0° norte, 90° este, 180° sur, 270° oeste"><N u="°" v={o.rot} paso={5} min={0} max={360} set={rot => pon({ rot })} /></Prop>
+      <Prop n="Largo"><N u="m" v={o.ancho} paso={1} min={1} set={ancho => pon({ ancho })} /></Prop>
+      <p className="note">Alto: desde el suelo de la casa hasta la cima. Avanza {es(laderaFondo(o), 1)} m del pie a la cima. Las medidas iniciales son de ejemplo: cámbialas por las del terreno. X e Y son el centro del pie.</p></>}
     {caja && <><Prop n={o.tipo === 'muro' ? 'Largo' : 'Ancho'}><N u="m" v={o.ancho} min={0.1} set={ancho => pon({ ancho })} /></Prop>
       <Prop n={o.tipo === 'muro' ? 'Espesor' : 'Fondo'}><N u="m" v={o.largo} min={0.05} set={largo => pon({ largo })} /></Prop>
       <Prop n="Giro"><N u="°" v={o.rot} paso={5} min={0} max={360} set={rot => pon({ rot })} /></Prop></>}

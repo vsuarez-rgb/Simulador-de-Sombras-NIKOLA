@@ -54,8 +54,26 @@ export const UC_MONTAJE = { suelo: 29, techoInclinada: 20, coplanar: 15 } as con
 export const ucDefault = (f: Pick<Field, 'montaje' | 'vol'>) => (f.montaje === 'coplanar' ? UC_MONTAJE.coplanar : f.vol ? UC_MONTAJE.techoInclinada : UC_MONTAJE.suelo);
 /** Uc que se usa en el cálculo: el editado o el del montaje. */
 export const ucOf = (f: Pick<Field, 'montaje' | 'vol' | 'uc'>) => (f.uc != null && f.uc > 0 ? f.uc : ucDefault(f));
-export type ObsType = 'arbol' | 'poste' | 'edificio' | 'muro' | 'chimenea';
-export interface Obstacle { id: string; tipo: ObsType; x: number; y: number; alto: number; ancho: number; largo: number; rot: number; copa: number }
+export type ObsType = 'arbol' | 'poste' | 'edificio' | 'muro' | 'chimenea' | 'ladera';
+export interface Obstacle {
+  id: string; tipo: ObsType; x: number; y: number; alto: number; ancho: number; largo: number; rot: number; copa: number;
+  /** solo ladera: inclinación del terreno (°). En la ladera, x e y son el centro del pie y rot el azimut hacia donde sube (0 = norte, horario) */
+  pend?: number;
+}
+export const LADERA_PEND = 30;
+/** Avance horizontal de la ladera, del pie a la cima (m). */
+export const laderaFondo = (o: Pick<Obstacle, 'alto' | 'pend'>) => o.alto / Math.tan(Math.min(89, Math.max(1, o.pend ?? LADERA_PEND)) * D2R);
+/** Contorno en planta (X Este, Y Norte) de un objeto con lados, con `m` metros de holgura; null en los redondos (árbol y poste). */
+export function obstacleOutline(o: Obstacle, m = 0): [number, number][] | null {
+  if (o.tipo === 'arbol' || o.tipo === 'poste') return null;
+  const lad = o.tipo === 'ladera';
+  return franja(o, o.ancho / 2 + m, (lad ? -laderaFondo(o) : -o.largo / 2) - m, (lad ? 0 : o.largo / 2) + m);
+}
+/** Rectángulo en ejes locales del objeto → planta. Misma rotación que boxPrim: con rot = 0, b negativo es el norte. */
+function franja(o: Obstacle, W: number, b0: number, b1: number): [number, number][] {
+  const c = Math.cos(o.rot * D2R), s = Math.sin(o.rot * D2R);
+  return ([[-W, b0], [W, b0], [W, b1], [-W, b1]] as [number, number][]).map(([a, b]) => [o.x + a * c - b * s, o.y - a * s - b * c]);
+}
 export interface ModuleSpec {
   largo: number; ancho: number; gap: number;
   pmax: number; voc: number; isc: number; vmp: number; imp: number; gammaP: number; noct: number;
@@ -617,10 +635,9 @@ function keepoutsOf(p: Project): Keepout[] {
     const y0 = obstacleBase(p, o), m = 0.1; // 10 cm de holgura alrededor del objeto
     if (o.tipo === 'arbol') { const r = o.copa / 2, cy = y0 + o.alto - r; return [{ poly: circle(o.x, o.y, r + m), y0: cy - r, y1: cy + r }, { poly: circle(o.x, o.y, 0.15 + m), y0, y1: cy }]; }
     if (o.tipo === 'poste') return [{ poly: circle(o.x, o.y, Math.max(0.05, o.ancho / 2) + m), y0, y1: y0 + o.alto }];
-    const r = o.rot * D2R, W = o.ancho / 2 + m, L = o.largo / 2 + m;
-    // misma rotación que boxPrim: eje local x = (cos r, sin r) en (x, z) → en planta (cos r, −sin r)
-    const ex: [number, number] = [Math.cos(r), -Math.sin(r)], ez: [number, number] = [-Math.sin(r), -Math.cos(r)];
-    return [{ poly: ([[-W, -L], [W, -L], [W, L], [-W, L]] as [number, number][]).map(([a, b]) => [o.x + a * ex[0] + b * ez[0], o.y + a * ex[1] + b * ez[1]]), y0, y1: y0 + o.alto }];
+    // la ladera sube de a poco: se parte en franjas para no bloquear lo que pasa por encima de su parte baja
+    if (o.tipo === 'ladera') { const n = 12, F = laderaFondo(o); return Array.from({ length: n }, (_, i) => ({ poly: franja(o, o.ancho / 2 + m, (-F * (i + 1)) / n, (-F * i) / n), y0, y1: y0 + (o.alto * (i + 1)) / n })); }
+    return [{ poly: obstacleOutline(o, m)!, y0, y1: y0 + o.alto }];
   });
 }
 /** ¿El módulo (4 esquinas 3D) se cruza con la zona del objeto? Separación de ejes en planta + traslape en altura. */
@@ -748,6 +765,12 @@ export function obstaclePrims(p: Project, ob: Obstacle): Prim[] {
   switch (ob.tipo) {
     case 'edificio': case 'muro': case 'chimenea':
       return [boxPrim([x, y0 + ob.alto / 2, z], [ob.ancho / 2, ob.alto / 2, ob.largo / 2], ob.rot, ob.tipo)];
+    case 'ladera': {
+      // cuña cerrada: plano inclinado del pie a la cima, cara posterior vertical y los dos costados
+      const [b0, b1, a1, a0] = obstacleOutline(ob)!, P = (q: [number, number], y: number): V3 => [q[0], y, -q[1]], h = y0 + ob.alto;
+      const A0 = P(a0, y0), A1 = P(a1, y0), B0 = P(b0, y0), B1 = P(b1, y0), C0 = P(b0, h), C1 = P(b1, h), t = (a: V3, b: V3, c: V3) => triPrim(a, b, c, 'ladera');
+      return [t(A0, A1, C1), t(A0, C1, C0), t(B1, B0, C0), t(B1, C0, C1), t(A0, C0, B0), t(A1, B1, C1)];
+    }
     case 'arbol': {
       const r = ob.copa / 2, cy = y0 + ob.alto - r;
       return [{ type: 'sph', c: [x, cy, z], r, kind: 'copa' }, { type: 'cyl', c: [x, z], r: 0.15, y0, y1: Math.max(y0 + 0.1, cy - r * 0.5), kind: 'tronco' }];
@@ -786,6 +809,7 @@ export function distanceToHouse(p: Project, ob: Obstacle): { d: number; a: [numb
   return best;
 }
 function blockDistance(h: Block, ob: Obstacle): { d: number; a: [number, number]; b: [number, number]; inside: boolean } | null {
+  if (ob.tipo === 'ladera') return polyDistance(obstacleOutline(ob)!, ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([i, j]) => { const w = toWorld(h, (i * h.ancho) / 2, 0, (j * h.fondo) / 2); return [w[0], -w[2]]; }));
   const { lx, lz } = toLocal(h, ob.x, ob.y), W2 = h.ancho / 2, D2 = h.fondo / 2;
   const cx = Math.max(-W2, Math.min(W2, lx)), cz = Math.max(-D2, Math.min(D2, lz));
   const inside = Math.abs(lx) <= W2 && Math.abs(lz) <= D2;
@@ -793,6 +817,31 @@ function blockDistance(h: Block, ob: Obstacle): { d: number; a: [number, number]
   const dc = Math.hypot(lx - cx, lz - cz);
   const w = toWorld(h, cx, 0, cz);
   return { d: inside ? 0 : Math.max(0, dc - rad), a: [ob.x, ob.y], b: [w[0], -w[2]], inside };
+}
+/** Distancia exacta entre dos polígonos convexos en planta, con el punto más cercano de cada uno. */
+function polyDistance(A: [number, number][], B: [number, number][]): { d: number; a: [number, number]; b: [number, number]; inside: boolean } {
+  const separados = [A, B].some(q => q.some((p1, i) => {
+    const p2 = q[(i + 1) % q.length], nx = p1[1] - p2[1], ny = p2[0] - p1[0], pa = A.map(v => v[0] * nx + v[1] * ny), pb = B.map(v => v[0] * nx + v[1] * ny);
+    return Math.max(...pa) < Math.min(...pb) || Math.max(...pb) < Math.min(...pa);
+  }));
+  if (!separados) return { d: 0, a: A[0], b: A[0], inside: true };
+  let best = { d: Infinity, a: A[0], b: B[0], inside: false };
+  const prueba = (V: [number, number][], Q: [number, number][], alReves: boolean) => V.forEach(v => Q.forEach((p1, i) => {
+    const p2 = Q[(i + 1) % Q.length], dx = p2[0] - p1[0], dy = p2[1] - p1[1], t = Math.max(0, Math.min(1, ((v[0] - p1[0]) * dx + (v[1] - p1[1]) * dy) / Math.max(1e-12, dx * dx + dy * dy)));
+    const c: [number, number] = [p1[0] + t * dx, p1[1] + t * dy], d = Math.hypot(v[0] - c[0], v[1] - c[1]);
+    if (d < best.d) best = { d, a: alReves ? c : v, b: alReves ? v : c, inside: false };
+  }));
+  prueba(A, B, false); prueba(B, A, true);
+  return best;
+}
+/** Pie de la ladera movido en la dirección en que sube hasta quedar a `d` metros de la casa; null si así no se llega. */
+export function laderaA(p: Project, o: Obstacle, d: number): { x: number; y: number } | null {
+  const ux = Math.sin(o.rot * D2R), uy = Math.cos(o.rot * D2R), en = (s: number) => distanceToHouse(p, { ...o, x: o.x + ux * s, y: o.y + uy * s });
+  // desde muy adentro hacia afuera la distancia solo crece: bisección
+  let lo = -500, hi = 1000; if (!en(hi) || en(hi)!.d < d) return null;
+  while (lo < hi && en(lo)!.d > d) { lo += 5; if (lo >= hi) return null; }
+  for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (en(m)!.d < d) lo = m; else hi = m; }
+  return { x: Math.round((o.x + ux * hi) * 1000) / 1000, y: Math.round((o.y + uy * hi) * 1000) / 1000 };
 }
 
 // ---------- Strings ----------

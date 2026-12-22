@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { distanceToHouse, isSimple, stackedOn, wallTop, TILT_MIN, TILT_MAX, rangoDe, newString, optimizerOf, stringsOf, ucDefault, ucOf, UC_MONTAJE, umbralKwh, validCeldas, type StringCfg, type ElecTool, type ModuleSpec, type Obstacle, type ObsType, type RoofType, type VolTipo, type Field } from '../engine/project';
+import { distanceToHouse, laderaA, laderaFondo, LADERA_PEND, isSimple, stackedOn, wallTop, TILT_MIN, TILT_MAX, rangoDe, newString, optimizerOf, stringsOf, ucDefault, ucOf, UC_MONTAJE, umbralKwh, validCeldas, type StringCfg, type ElecTool, type ModuleSpec, type Obstacle, type ObsType, type RoofType, type VolTipo, type Field } from '../engine/project';
 import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from '../engine/electrical';
 import { ETA_INV_SUPUESTA, INVERSORES, invById, invSpec, OPTIMIZADORES, PANELES, panelById, panelSpec } from '../engine/catalog';
 import { parseWeather, weatherSummary } from '../engine/weather';
@@ -12,7 +12,7 @@ import { parseFecha, useSim } from '../sim/useSim';
 import { CIUDADES } from '../ciudades';
 import { H3, Num, Row, Seg } from './ui';
 
-const OBS_LBL: Record<ObsType, string> = { arbol: 'Árbol', poste: 'Poste', edificio: 'Edificio vecino', muro: 'Muro', chimenea: 'Chimenea / ducto' };
+const OBS_LBL: Record<ObsType, string> = { arbol: 'Árbol', poste: 'Poste', edificio: 'Edificio vecino', muro: 'Muro', chimenea: 'Chimenea / ducto', ladera: 'Ladera' };
 const ico = (d: ReactNode) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{d}</svg>;
 const OBS_ICON: Record<ObsType, ReactNode> = {
   arbol: ico(<><circle cx="12" cy="9" r="6" /><path d="M12 15v7M9 22h6" /></>),
@@ -20,6 +20,7 @@ const OBS_ICON: Record<ObsType, ReactNode> = {
   edificio: ico(<><rect x="5" y="3" width="14" height="19" rx="1" /><path d="M9 7h2M13 7h2M9 11h2M13 11h2M9 15h2M13 15h2M11 22v-3h2v3" /></>),
   muro: ico(<><rect x="2" y="8" width="20" height="10" rx="1" /><path d="M2 13h20M8 8v5M16 8v5M12 13v5" /></>),
   chimenea: ico(<><path d="M3 21l9-8 9 8" /><rect x="14" y="7" width="4" height="9" /><path d="M15 4c0 1 1 1 1 2" /></>),
+  ladera: ico(<><path d="M2 20h20V6z" /><path d="M14 20v-3M18 20v-6" /></>),
 };
 const ROOF: [RoofType, string][] = [['plano', 'Plano'], ['una_agua', '1 agua'], ['dos_aguas', '2 aguas'], ['cuatro_aguas', '4 aguas']];
 
@@ -397,6 +398,17 @@ export function Objetos() {
           {o.tipo === 'arbol' && <Num label="Diámetro copa" unit="m" value={o.copa} min={0.5} onChange={copa => setObs(o.id, { copa })} />}
           {o.tipo === 'poste' && <Num label="Diámetro" unit="m" value={o.ancho} min={0.05} onChange={ancho => setObs(o.id, { ancho })} />}
         </Row>
+        {o.tipo === 'ladera' && <>
+          <Row>
+            <Num label="Inclinación" unit="°" value={o.pend ?? LADERA_PEND} step={1} min={1} max={89} onChange={pend => setObs(o.id, { pend })} />
+            <Num label="Largo" unit="m" value={o.ancho} step={1} min={1} onChange={ancho => setObs(o.id, { ancho })} />
+          </Row>
+          <Row>
+            {dist && !dist.inside && <Num label="Distancia del pie" unit="m" value={+dist.d.toFixed(2)} step={0.5} min={0.1} onChange={d => { const q = laderaA(p, o, d); if (q) setObs(o.id, q); }} />}
+            <Num label={`Sube hacia (${rumbo(o.rot)})`} unit="°" value={o.rot} step={5} min={0} max={360} onChange={rot => setObs(o.id, { rot })} />
+          </Row>
+          <p className="note">Alto: desde el suelo de la casa hasta la cima. Avanza {laderaFondo(o).toFixed(1)} m del pie a la cima. Las medidas iniciales son de ejemplo: <b>cámbialas por las del terreno</b>. Para cerros lejanos usa el horizonte de PVGIS (paso Sitio).</p>
+        </>}
         <label className="lblsm">Posición{['edificio', 'muro', 'chimenea'].includes(o.tipo) ? ' y giro' : ''}</label>
         <Mover target={{ kind: 'obs', id: o.id }} x={o.x} y={o.y} rot={['edificio', 'muro', 'chimenea'].includes(o.tipo) ? o.rot : undefined} />
         <More label="Posición exacta (metros)">

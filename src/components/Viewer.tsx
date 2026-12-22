@@ -3,7 +3,7 @@ import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import type { Box, Module, Prim, Table } from '../engine/engine';
-import { blockRoofHeight, cablePoints, distanceToHouse, fieldVolume, obstaclePrims, surfaceHeight, volumePrims, wallTop, type Volume } from '../engine/project';
+import { blockRoofHeight, cablePoints, distanceToHouse, fieldVolume, obstaclePrims, surfaceHeight, volumePrims, wallTop, type Obstacle, type Volume } from '../engine/project';
 import { DESIGN_STEPS, panelTargetOf, useStore, type Sel, type Tab } from '../store';
 
 /**
@@ -119,6 +119,7 @@ const MAT = {
   parapeto: new THREE.MeshStandardMaterial({ color: '#cfc9bd', roughness: 0.9 }),
   edificio: new THREE.MeshStandardMaterial({ color: '#b3b8bd', roughness: 0.9 }),
   muro: new THREE.MeshStandardMaterial({ color: '#9ea6ad', roughness: 0.9 }),
+  ladera: new THREE.MeshStandardMaterial({ color: '#8a9a6b', roughness: 1, side: THREE.DoubleSide }),
   chimenea: new THREE.MeshStandardMaterial({ color: '#7a6a62', roughness: 0.9 }),
   tronco: new THREE.MeshStandardMaterial({ color: '#6b4f35', roughness: 1 }),
   copa: new THREE.MeshStandardMaterial({ color: '#4f7a46', roughness: 1 }),
@@ -158,6 +159,12 @@ function TriMesh({ tris, material, onClick, ev }: { tris: Prim[]; material: THRE
   }, [tris]);
   useEffect(() => () => geo.dispose(), [geo]);
   return <mesh geometry={geo} material={material} castShadow receiveShadow onClick={onClick} {...ev} />;
+}
+
+function LaderaMesh({ ob, selected, onClick, ev }: { ob: Obstacle; selected: boolean; onClick: ClickFn; ev: MeshEv }) {
+  const p = useStore(s => s.project), tris = useMemo(() => obstaclePrims(p, ob), [ob]); // eslint-disable-line react-hooks/exhaustive-deps
+  const mat = useMemo(() => { if (!selected) return MAT.ladera; const m = MAT.ladera.clone(); m.emissive = SEL_EMISSIVE; m.emissiveIntensity = 0.2; return m; }, [selected]);
+  return <TriMesh tris={tris} material={mat} onClick={onClick} ev={ev} />;
 }
 
 // ---------- volúmenes (casa, ampliaciones, quincho…) ----------
@@ -389,10 +396,12 @@ function Obstacles() {
       {project.obstacles.map(ob => {
         const selected = sel?.kind === 'obs' && sel.id === ob.id;
         const click = (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); pick({ kind: 'obs', id: ob.id }, 'objetos'); };
+        const ev = { onPointerDown: drag.start({ kind: 'obs', id: ob.id }), ...drag.hover('obs') };
         const dist = showDims || selected ? distanceToHouse(project, ob) : null;
         return (
           <group key={ob.id}>
-            {obstaclePrims(project, ob).map((p, i) => <PrimMesh key={i} p={p} selected={selected} onClick={click} ev={{ onPointerDown: drag.start({ kind: 'obs', id: ob.id }), ...drag.hover('obs') }} />)}
+            {ob.tipo === 'ladera' ? <LaderaMesh ob={ob} selected={selected} onClick={click} ev={ev} />
+              : obstaclePrims(project, ob).map((p, i) => <PrimMesh key={i} p={p} selected={selected} onClick={click} ev={ev} />)}
             {dist && !dist.inside && (
               <>
                 <Line points={[[dist.a[0], 0.06, -dist.a[1]], [dist.b[0], 0.06, -dist.b[1]]]} color={selected ? '#FAB704' : '#082537'} lineWidth={selected ? 2.5 : 1.5} dashed dashSize={0.3} gapSize={0.2} />
