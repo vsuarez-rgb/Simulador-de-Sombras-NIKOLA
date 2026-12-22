@@ -1,4 +1,4 @@
-import { accumulate, arrayStats, clearSky, computeStep, dayOfYear, newAcc, summarize, sunPosition, sunVector, type Irr, type Layout, type ModSummary, type StepOpts, type V3 } from './engine';
+import { accumulate, arrayStats, clearSky, computeStep, dayOfYear, newAcc, summarize, sunPosition, sunVector, type Irr, type Layout, type Horizonte, type ModSummary, type StepOpts, type V3 } from './engine';
 import { applyModuleLoss, electricalStep, hasShade, stepThermal, uniformMpp, type ElecSetup, type SisSetup, type StepElec } from './electrical';
 import type { Weather } from './project';
 
@@ -6,10 +6,12 @@ export interface SimParams {
   lat: number; lon: number; tz: number; albedo: number; sub: number;
   /** suciedad por mes (12 fracciones); se descuenta de la irradiancia antes del modelo eléctrico */
   soil?: number[];
+  /** horizonte lejano (PVGIS): tapa la directa y la circunsolar; la difusa que tapa va en fdiff (diffuseShading) */
+  horizon?: Horizonte | null;
 }
 /** Opciones de computeStep para un paso de la simulación (albedo, resolución, Pérez, suciedad del mes). */
 export const stepOpts = (sp: SimParams, st: Pick<Step, 'doy' | 'el' | 'month'>): StepOpts =>
-  ({ albedo: sp.albedo, sub: sp.sub, doy: st.doy, el: st.el, soil: sp.soil?.[st.month - 1] ?? 0 });
+  ({ albedo: sp.albedo, sub: sp.sub, doy: st.doy, el: st.el, soil: sp.soil?.[st.month - 1] ?? 0, horizon: sp.horizon });
 /**
  * Pérdidas por sombra de la cadena (fracciones de la energía sin sombra; se suman a la pérdida total):
  * irr = irradiancia que no llega, mod = eléctrica dentro de cada módulo (bypass), str = mismatch entre módulos
@@ -79,7 +81,11 @@ export interface DayResult { kind: 'dia'; mods: ModSummary[]; prof: DayProfile[]
  * Irradiación mensual en el plano de un módulo (kWh/m², 12 valores): ref = sin sombra; ef = la que llega con sombra cercana
  * (directa y circunsolar tapadas celda a celda, difusa del cielo bloqueada), y de ella dif = difusa y alb = reflejada por el suelo.
  */
-export interface IrrMes { ref: number[]; ef: number[]; dif: number[]; alb: number[] }
+export interface IrrMes {
+  ref: number[]; ef: number[]; dif: number[]; alb: number[];
+  /** como ref, sin el horizonte lejano (igual a ref si no hay perfil de horizonte) */
+  sinHz: number[];
+}
 /** Clima mensual en plano horizontal (kWh/m²) y temperatura media de 24 h (°C; null si el clima no la trae). */
 export interface ClimaMes { ghi: number[]; dhi: number[]; ta: number[] | null }
 /** Con qué se calculó el año: clima horario real o cielo despejado, período del archivo y resolución. */
@@ -108,7 +114,7 @@ export function run(lay: Layout, fdiff: number[], sp: SimParams, steps: Step[], 
   const zero = (): Chain => ({ ref: 0, irr: 0, mod: 0, free: 0, act: 0 });
   const months = Array.from({ length: 12 }, () => ({ acc: newAcc(lay), c: zero(), ac: 0 }));
   const E = newElec(lay, es), prof: DayProfile[] = [];
-  const doce = () => Array<number>(12).fill(0), irr: IrrMes[] = lay.modules.map(() => ({ ref: doce(), ef: doce(), dif: doce(), alb: doce() }));
+  const doce = () => Array<number>(12).fill(0), irr: IrrMes[] = lay.modules.map(() => ({ ref: doce(), ef: doce(), dif: doce(), alb: doce(), sinHz: doce() }));
   let pmaxSeen: number[] = es ? es.strings.map(() => 0) : [];
   const every = Math.max(1, Math.floor(steps.length / 50));
   steps.forEach((st, k) => {
@@ -117,7 +123,7 @@ export function run(lay: Layout, fdiff: number[], sp: SimParams, steps: Step[], 
     res.forEach((r, i) => {
       const M = irr[i], q = st.month - 1, w = st.w / 1000, ef = r.Gef0;
       const alb = st.irr.ghi * sp.albedo * (1 - lay.tables[lay.modules[i].table].n[1]) / 2;
-      M.ref[q] += r.G0 * w; M.ef[q] += ef * w; M.alb[q] += alb * w; M.dif[q] += Math.max(0, ef - r.Gb0 * (1 - r.geom) - alb) * w;
+      M.ref[q] += r.G0 * w; M.sinHz[q] += r.G0nh * w; M.ef[q] += ef * w; M.alb[q] += alb * w; M.dif[q] += Math.max(0, ef - r.Gb0 * (1 - r.geom) - alb) * w;
     });
     let ch = zero(), step: StepElec | undefined;
     if (es && E) {

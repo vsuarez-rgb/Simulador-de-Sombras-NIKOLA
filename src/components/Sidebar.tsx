@@ -3,7 +3,7 @@ import { distanceToHouse, isSimple, stackedOn, wallTop, TILT_MIN, TILT_MAX, rang
 import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from '../engine/electrical';
 import { ETA_INV_SUPUESTA, INVERSORES, invById, invSpec, OPTIMIZADORES, PANELES, panelById, panelSpec } from '../engine/catalog';
 import { parseWeather, weatherSummary } from '../engine/weather';
-import { analyzeDay, analyzeYear } from '../sim/analyze';
+import { analyzeDay, analyzeYear, fetchHorizonte } from '../sim/analyze';
 import { daySummary, hhmm } from '../sim/sunpath';
 import { STRING_COLORS, pct } from '../sim/viz';
 import { perdidaTotal } from '../engine/sim';
@@ -119,6 +119,7 @@ function Sitio() {
         <div><span className="lbl">Invierno · 21 {sur ? 'jun' : 'dic'}</span><b>{w.horas.toFixed(1)} h de sol</b><span>sol máx. {w.maxEl.toFixed(0)}° · {w.sale !== null ? `${hhmm(w.sale)}–${hhmm(w.pone!)}` : '—'}</span></div>
         <div><span className="lbl">Verano · 21 {sur ? 'dic' : 'jun'}</span><b>{s.horas.toFixed(1)} h de sol</b><span>sol máx. {s.maxEl.toFixed(0)}° · {s.sale !== null ? `${hhmm(s.sale)}–${hhmm(s.pone!)}` : '—'}</span></div>
       </div>
+      <HorizonteBox />
       <label className="check"><input type="checkbox" checked={showSunPath} onChange={e => set({ showSunPath: e.target.checked })} /> Mostrar el recorrido del sol en el 3D</label>
       <p className="note">Con el recorrido visible, usa los botones <b>Ene … Dic</b> bajo el visor para ver cómo cambia durante el año. También se activa o desactiva con el botón “Trayectoria solar”.</p>
       <More>
@@ -128,6 +129,30 @@ function Sitio() {
         </Row>
       </More>
     </>
+  );
+}
+
+/** Horizonte lejano (cerros, cordillera) de PVGIS: tapa el sol bajo y parte del cielo. */
+function HorizonteBox() {
+  const site = useStore(s => s.project.site), { setSite } = useStore.getState(), hz = site.horizonte;
+  const [busy, setBusy] = useState(false), [err, setErr] = useState('');
+  const lejos = hz && (Math.abs(hz.lat - site.lat) > 0.01 || Math.abs(hz.lon - site.lon) > 0.01);
+  const max = hz ? hz.el.reduce((b, e, i) => (e > hz.el[b] ? i : b), 0) : -1;
+  const cargar = async () => {
+    setBusy(true); setErr('');
+    try { setSite({ horizonte: await fetchHorizonte(site.lat, site.lon) }); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card thin">
+      <div className="eff"><span>Horizonte lejano (cerros, cordillera)</span><b>{hz ? `hasta ${hz.el[max].toFixed(0)}° hacia el ${rumbo(hz.az[max])}` : 'sin cargar'}</b></div>
+      <div className="addrow">
+        <button className="btn ter sm" disabled={busy} onClick={cargar}>{busy ? 'Cargando…' : hz ? 'Volver a cargar' : 'Cargar de PVGIS'}</button>
+        {hz && <button className="btn ter sm" onClick={() => setSite({ horizonte: null })}>Quitar</button>}
+      </div>
+      {lejos && <div className="warn">⚠ El horizonte es de otras coordenadas ({hz!.lat.toFixed(3)}, {hz!.lon.toFixed(3)}): vuelve a cargarlo.</div>}
+      {err && <div className="warn">⚠ {err}</div>}
+      <p className="note">Perfil de PVGIS (modelo de elevación del terreno, requiere internet). Con el sol bajo el horizonte no hay directa; el cielo que tapa se resta de la difusa. Se ve en gris en el diagrama solar.</p>
+    </div>
   );
 }
 

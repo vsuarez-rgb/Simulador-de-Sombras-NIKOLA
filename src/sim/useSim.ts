@@ -19,13 +19,14 @@ export function useSimState(): SimCtx {
   const project = useStore(s => s.project), fecha = useStore(s => s.fecha), hora = useStore(s => s.hora), sub = useStore(s => s.sub);
   const { lay, fieldInfo } = useMemo(() => buildLayout(project), [project]);
   // El factor de difusa es caro: se recalcula con un pequeño retardo tras cada cambio
-  const [fdiff, setFdiff] = useState<number[]>(() => diffuseShading(lay));
+  const horizonte = project.site.horizonte ?? null;
+  const [fdiff, setFdiff] = useState<number[]>(() => diffuseShading(lay, horizonte));
   useEffect(() => {
     if (fdiff.length !== lay.modules.length) setFdiff(lay.modules.map(() => 0));
-    const t = setTimeout(() => setFdiff(diffuseShading(lay)), 250);
+    const t = setTimeout(() => setFdiff(diffuseShading(lay, horizonte)), 250);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lay]);
+  }, [lay, horizonte]);
   const sun = useMemo(() => {
     const { y, m, d } = parseFecha(fecha), s = project.site;
     const pos = sunPosition(s.lat, s.lon, s.tz, y, m, d, hora), irr = clearSky(pos.el);
@@ -34,9 +35,9 @@ export function useSimState(): SimCtx {
   const instant = useMemo(() => {
     if (sun.el <= 0 || fdiff.length !== lay.modules.length) return null;
     const { y, m, d } = parseFecha(fecha);
-    const res = computeStep(lay, sun.vec, sun.irr, fdiff, { albedo: project.site.albedo, sub, doy: dayOfYear(y, m, d), el: sun.el, soil: project.elec.perdidas.suciedad[m - 1] });
+    const res = computeStep(lay, sun.vec, sun.irr, fdiff, { albedo: project.site.albedo, sub, doy: dayOfYear(y, m, d), el: sun.el, soil: project.elec.perdidas.suciedad[m - 1], horizon: horizonte });
     return applyModuleLoss(lay, res, fitCell(project.modulo));
-  }, [lay, fdiff, sun, sub, project.site.albedo, project.modulo, project.elec.perdidas, fecha]);
+  }, [lay, fdiff, sun, sub, project.site.albedo, project.modulo, project.elec.perdidas, horizonte, fecha]);
   const { rs, es } = useMemo(() => elecSetup(project, lay), [project, lay]);
   return { lay, fieldInfo, fdiff, sun, instant, rs, es };
 }

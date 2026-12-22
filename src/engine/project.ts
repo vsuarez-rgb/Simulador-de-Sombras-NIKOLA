@@ -1,7 +1,7 @@
 // Modelo del proyecto y conversión a geometría de cálculo.
 import { compatibilidad, ETA_INV_SUPUESTA, INV_DEFAULT, invById, vocCold, OPT_DEFAULT, OPTIMIZADORES, PANEL_DEFAULT, panelById, panelSpec, type Compat, type OptimizerSpec } from './catalog';
 import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from './electrical';
-import { add, boxPrim, D2R, mul, sub, triPrim, type Layout, type Module, type Prim, type Table, type V3 } from './engine';
+import { add, boxPrim, D2R, mul, sub, triPrim, type Horizonte, type Layout, type Module, type Prim, type Table, type V3 } from './engine';
 
 export type RoofType = 'plano' | 'una_agua' | 'dos_aguas' | 'cuatro_aguas';
 /** Geometría de un cuerpo rectangular con techo (casa, ampliación, quincho…). */
@@ -122,7 +122,13 @@ export interface Weather {
   // horas UTC del año: mes, día, hora UTC decimal (centro del intervalo), irradiancias W/m², temperatura °C
   m: number[]; d: number[]; h: number[]; ghi: number[]; dni: number[]; dhi: number[]; ta: number[];
 }
-export interface Site { nombre: string; lat: number; lon: number; tz: number; albedo: number }
+export interface Site {
+  nombre: string; lat: number; lon: number; tz: number; albedo: number;
+  /** perfil de horizonte lejano (montañas, cerros) descargado de PVGIS para lat/lon; null o ausente = sin horizonte */
+  horizonte?: PerfilHorizonte | null;
+}
+/** Horizonte lejano con su origen y el punto para el que se calculó. */
+export interface PerfilHorizonte extends Horizonte { fuente: string; lat: number; lon: number }
 export interface Project {
   version: 2; nombre: string; site: Site; modulo: ModuleSpec;
   volumes: Volume[];

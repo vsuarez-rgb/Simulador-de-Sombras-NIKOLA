@@ -1,15 +1,16 @@
 // Silueta de lo que tapa el sol (casa, objetos, otros campos) vista desde un módulo, con el mismo trazador de rayos del motor.
-import { cellPoint, occluded, sunVector, type Layout } from '../engine/engine';
+import { cellPoint, horizonEl, occluded, sunVector, type Horizonte, type Layout } from '../engine/engine';
 
 export const STEP = 2; // resolución de la silueta (grados)
 
-/** Celdas (azimut, elevación) de STEP° en las que el sol queda tapado, vistas desde el centro del módulo. */
-export function horizonMask(lay: Layout, idx: number): Uint8Array | null {
+/** Celdas (azimut, elevación) de STEP° en las que el sol queda tapado, vistas desde el centro del módulo (y bajo el horizonte lejano, si se da). */
+export function horizonMask(lay: Layout, idx: number, lejano?: Horizonte | null): Uint8Array | null {
   const m = lay.modules[idx]; if (!m) return null;
   const p = cellPoint(lay, m, Math.floor(m.nu / 2), Math.floor(m.nv / 2));
   const nA = 360 / STEP, nE = 90 / STEP, out = new Uint8Array(nA * nE);
   for (let i = 0; i < nA; i++) for (let j = 0; j < nE; j++) {
-    if (occluded(p, sunVector((j + 0.5) * STEP, (i + 0.5) * STEP), lay, m.table)) out[i * nE + j] = 1;
+    const el = (j + 0.5) * STEP, az = (i + 0.5) * STEP;
+    if ((lejano && el < horizonEl(lejano, az)) || occluded(p, sunVector(el, az), lay, m.table)) out[i * nE + j] = 1;
   }
   return out;
 }

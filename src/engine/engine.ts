@@ -221,19 +221,43 @@ export const substringOf = (m: Module, iu: number, iv: number) => (m.portrait ? 
 /** Mitad (0 = A, 1 = B) de un módulo half-cut: posición sobre el eje largo. */
 export const halfOf = (m: Module, iu: number, iv: number) => (m.portrait ? (iv >= m.nv / 2 ? 1 : 0) : (iu >= m.nu / 2 ? 1 : 0));
 
-/** Fracción de la difusa isotrópica bloqueada para cada módulo (ponderada por coseno). */
-export function diffuseShading(lay: Layout): number[] {
-  const dirs: [V3, number][] = [];
-  for (let el = 3; el < 90; el += 6) for (let az = 0; az < 360; az += 10) dirs.push([sunVector(el, az), Math.cos(el * D2R)]);
+// ---------- Horizonte lejano (topografía) ----------
+/** Perfil de horizonte: elevación (°) en cada azimut (°, 0 = Norte, sentido horario, creciente en [0, 360]). */
+export interface Horizonte { az: number[]; el: number[] }
+/** Elevación del horizonte en un azimut (interpolación lineal, periódica). */
+export function horizonEl(h: Horizonte, az: number): number {
+  const n = h.az.length; if (!n) return 0;
+  const a = ((az % 360) + 360) % 360;
+  for (let i = 0; i < n; i++) {
+    const a0 = h.az[i], a1 = i + 1 < n ? h.az[i + 1] : h.az[0] + 360;
+    if (a >= a0 && a <= a1) return a1 > a0 ? h.el[i] + ((a - a0) / (a1 - a0)) * ((i + 1 < n ? h.el[i + 1] : h.el[0]) - h.el[i]) : h.el[i];
+  }
+  // antes del primer punto: entre el último y el primero (pasando por 360)
+  const aL = h.az[n - 1] - 360, t = (a - aL) / Math.max(1e-9, h.az[0] - aL);
+  return h.el[n - 1] + t * (h.el[0] - h.el[n - 1]);
+}
+/** Azimut (°, 0 = Norte, horario) de una dirección. */
+export const azOf = (s: V3) => ((Math.atan2(s[0], -s[2]) * R2D) % 360 + 360) % 360;
+
+/**
+ * Fracción de la difusa isotrópica bloqueada para cada módulo (ponderada por coseno): objetos cercanos (trazado de rayos)
+ * y, si se da, el horizonte lejano (la parte de cada banda de 6° de elevación que queda bajo él).
+ */
+export function diffuseShading(lay: Layout, horizonte?: Horizonte | null): number[] {
+  const dirs: [V3, number, number][] = [], BANDA = 6;
+  for (let el = BANDA / 2; el < 90; el += BANDA) for (let az = 0; az < 360; az += 10) {
+    const hz = horizonte ? Math.max(0, Math.min(1, (horizonEl(horizonte, az) - (el - BANDA / 2)) / BANDA)) : 0;
+    dirs.push([sunVector(el, az), Math.cos(el * D2R), hz]);
+  }
   return lay.modules.map(m => {
     const n = lay.tables[m.table].n;
     const pts = [[m.nu / 2 - 0.5, m.nv / 2 - 0.5], [0, 0], [m.nu - 1, 0], [0, m.nv - 1], [m.nu - 1, m.nv - 1]];
     let tot = 0, blk = 0;
     for (const [iu, iv] of pts) {
       const p = cellPoint(lay, m, iu, iv);
-      for (const [s, w0] of dirs) {
+      for (const [s, w0, hz] of dirs) {
         const w = w0 * dot(s, n); if (w <= 0) continue;
-        tot += w; if (occluded(p, s, lay, m.table)) blk += w;
+        tot += w; blk += w * (hz >= 1 || occluded(p, s, lay, m.table) ? 1 : hz);
       }
     }
     return tot > 0 ? blk / tot : 0;
@@ -305,6 +329,8 @@ export interface StepOpts {
   iam?: boolean;
   /** suciedad (fracción de la irradiancia que no pasa, 0–1); se aplica antes del modelo eléctrico */
   soil?: number;
+  /** horizonte lejano: con el sol bajo él no hay directa ni circunsolar (la difusa que tapa va en fdiff) */
+  horizon?: Horizonte | null;
 }
 /**
  * Un instante. Por módulo:
@@ -317,10 +343,11 @@ export interface StepOpts {
  *  - G0: irradiancia en el plano sin sombra (lo que mide un piranómetro en el plano)
  *  - Gb0: directa en el plano; Gef0: la que llega con la sombra cercana (directa y circunsolar por celda, difusa bloqueada)
  * Giam: G0 con IAM, sin suciedad ni sombra (Gref = Giam × (1 − suciedad)).
+ * G0 ya descuenta la directa y la circunsolar tapadas por el horizonte lejano; G0nh es la misma sin horizonte.
  */
 export interface ModStep {
   geom: number; Gb: number; Gbc: number; Gdu: number; Gref: number; GdLost: number; Gtot: number; Psh: number; cells: Float32Array; Isub: number[];
-  G0: number; Gb0: number; Gef0: number; Giam: number;
+  G0: number; Gb0: number; Gef0: number; Giam: number; G0nh: number;
 }
 export function computeStep(lay: Layout, sv: V3, irr: Irr, fdiff: number[], opts: StepOpts = {}): ModStep[] {
   const albedo = opts.albedo ?? 0.2, sub = opts.sub ?? 2, conIam = opts.iam ?? true, ks = 1 - Math.max(0, Math.min(1, opts.soil ?? 0));
@@ -329,13 +356,16 @@ export function computeStep(lay: Layout, sv: V3, irr: Irr, fdiff: number[], opts
   const cz = Math.max(Math.cos(85 * D2R), sv[1]);
   const offs: number[] = []; for (let i = 0; i < sub; i++) offs.push((i + 0.5) / sub);
   const ns = sub * sub;
+  // sol tapado por el horizonte lejano: sin directa ni circunsolar en ningún módulo
+  const trasHz = !!opts.horizon && sv[1] > 0 && el < horizonEl(opts.horizon, azOf(sv));
   return lay.modules.map((m, mi) => {
     const t = lay.tables[m.table], cb = t.n[1], sb = Math.sqrt(Math.max(0, 1 - cb * cb));
     const cosAOI = dot(sv, t.n);
-    // sin IAM
-    const Gb0 = sv[1] > 0 ? irr.dni * Math.max(0, cosAOI) : 0;
+    // sin IAM (nh: sin horizonte lejano)
+    const Gb0nh = sv[1] > 0 ? irr.dni * Math.max(0, cosAOI) : 0, Gcirc0nh = irr.dhi * F1 * Math.max(0, cosAOI) / cz;
+    const Gb0 = trasHz ? 0 : Gb0nh;
     const Giso0 = irr.dhi * (1 - F1) * (1 + cb) / 2;
-    const Gcirc0 = irr.dhi * F1 * Math.max(0, cosAOI) / cz;
+    const Gcirc0 = trasHz ? 0 : Gcirc0nh;
     const Ghor0 = irr.dhi * F2 * sb;
     const Gr0 = irr.ghi * albedo * (1 - cb) / 2;
     // con IAM: directa y circunsolar con θ = AOI; difusa y albedo con el equivalente integrado según la inclinación
@@ -386,7 +416,8 @@ export function computeStep(lay: Layout, sv: V3, irr: Irr, fdiff: number[], opts
     const geom = Gb0 > 0 ? shaded / nc : 0;
     const G0 = Math.max(0, Gb0 + Gcirc0 + Giso0 + Ghor0 + Gr0);
     const Gef0 = Math.max(0, (Gb0 + Gcirc0) * (1 - geom) + (Giso0 + Ghor0) * (1 - fd) + Gr0);
-    return { geom, Gb, Gbc, Gdu, Gref, GdLost: (Giso + Ghor) * fd, Gtot: Gref, Psh: best / 3, cells, Isub, G0, Gb0, Gef0, Giam: GiamTot };
+    const G0nh = Math.max(0, Gb0nh + Gcirc0nh + Giso0 + Ghor0 + Gr0);
+    return { geom, Gb, Gbc, Gdu, Gref, GdLost: (Giso + Ghor) * fd, Gtot: Gref, Psh: best / 3, cells, Isub, G0, Gb0, Gef0, Giam: GiamTot, G0nh };
   });
 }
 

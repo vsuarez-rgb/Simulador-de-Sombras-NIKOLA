@@ -28,7 +28,7 @@ const cociente = (a: number[], b: number[]): Serie => ({ mes: a.map((x, i) => (b
 /** Irradiación media de un grupo de módulos (kWh/m² por mes). Todos tienen la misma área: basta el promedio simple. */
 function irrMedia(irr: IrrMes[], ids: number[]): IrrMes {
   const m = (k: keyof IrrMes) => Array.from({ length: 12 }, (_, q) => ids.reduce((s, i) => s + irr[i][k][q], 0) / Math.max(1, ids.length));
-  return { ref: m('ref'), ef: m('ef'), dif: m('dif'), alb: m('alb') };
+  return { ref: m('ref'), ef: m('ef'), dif: m('dif'), alb: m('alb'), sinHz: m('sinHz') };
 }
 /** Pérdida de irradiancia por sombra cercana: 1 − con sombra / sin sombra. */
 const shloss = (g: IrrMes): Serie => { const c = cociente(g.ef, g.ref), f = (x: number) => Math.max(0, 1 - x); return { mes: c.mes.map(f), anual: f(c.anual) }; };
@@ -94,12 +94,13 @@ export function buildReportData(q: ReportInput): ReportData {
   if (Y.mods.length !== N || Y.irr.length !== N) throw new Error('La simulación no corresponde a los módulos actuales: vuelve a simular el año.');
   const todos = lay.modules.map((_, i) => i), enString = rs.strings.flatMap(s => s.mods);
   const base = enString.length ? enString : todos, kw = mod.pmax / 1000, kwp = N * kw, kwpE = enString.length * kw;
-  const G = irrMedia(Y.irr, base), Gref = suma(G.ref), Gef = suma(G.ef), sh = shloss(G);
+  const G = irrMedia(Y.irr, base), Gref = suma(G.ref), Gef = suma(G.ef), sh = shloss(G), hz = p.site.horizonte;
   const hayE = !!E && kwpE > 0 && E.actual > 0, ps = e.perdidas, pTot = hayE ? perdidaTotal(E) : null;
   const SIN_E = 'No hay módulos asignados a strings en la simulación: no se calculó energía.';
 
   // producción: energía AC con sombra y las pérdidas del sistema (supuestos)
-  const kwhMes = Y.months.map(m => m.ac), prod = hayE ? produccion(kwhMes, kwpE, G.ref) : null;
+  // con horizonte lejano el PR va sobre la irradiación sin ninguna sombra (ni la del horizonte), como en PVsyst
+  const kwhMes = Y.months.map(m => m.ac), prod = hayE ? produccion(kwhMes, kwpE, hz ? G.sinHz : G.ref) : null;
   const val = (s: Dato<Serie>) => (s.tipo === 'no_modelado' ? NaN : s.valor.anual);
   const kpi = (etiqueta: string, v: number, unidad: string, dec: number, nota: string): Kpi => ({ etiqueta, unidad, dec, nota, dato: hayE ? calc(v) : noModelado(SIN_E) });
 
@@ -165,8 +166,8 @@ export function buildReportData(q: ReportInput): ReportData {
   // ---------- árbol ----------
   // misma cadena que la app: de la irradiación sin sombra (kWh/m²) a energías por kWp; los supuestos van marcados
   const u = (x: number) => x / (kwpE || 1), S = E?.sis, sup = 'Supuesto a calibrar';
-  const arbol = cascada(Gref, [
-    { nombre: 'Horizonte lejano / topográfico', motivo: 'Solo se modelan objetos cercanos' },
+  const arbol = cascada(hz ? suma(G.sinHz) : Gref, [
+    hz ? { nombre: 'Horizonte lejano / topográfico', energia: Gref } : { nombre: 'Horizonte lejano / topográfico', motivo: 'No se cargó el perfil de horizonte (paso Sitio)' },
     ...(hayE && S ? [
       { nombre: 'Conversión a DC a 25 °C (eficiencia del módulo, baja irradiancia)', energia: u(S.nom) },
       { nombre: 'Reflectividad (IAM)', energia: u(S.iam) },
@@ -209,7 +210,7 @@ export function buildReportData(q: ReportInput): ReportData {
   return {
     marcaAgua: null, numero: numeroInforme(p.nombre, q.fecha), fecha: q.fecha, version: q.version, commit: q.commit, proyecto: p.nombre, avisos, site: p.site, anio: q.anio,
     emplazamiento, sistema, campos, kpis, planta: plantaDe(p, lay),
-    horizontes: p.fields.flatMap((f, fi) => { const i = centralModule(lay, fi); return i < 0 ? [] : [{ campo: f.nombre, modulo: lay.modules[i].id, mask: horizonMask(lay, i) }]; }),
+    horizontes: p.fields.flatMap((f, fi) => { const i = centralModule(lay, fi); return i < 0 ? [] : [{ campo: f.nombre, modulo: lay.modules[i].id, mask: horizonMask(lay, i, p.site.horizonte) }]; }),
     clima, inclinado, produccion: prod, arbol, modulos, perdidaModulo: Y.mods.map(m => m.perdElec), strings, avisosElec, escenarios,
     perdidaMensual: hayE ? Y.months.map(({ irr, mod: m, str, win }) => ({ irr, mod: m, str, win })) : null,
     comparacion: q.referencia ? comparar(q.referencia, inclinado, prod, p.fields.length ? campos.length : 0) : null,
@@ -242,6 +243,7 @@ function textos({ project: p, year: Y, rs }: ReportInput): Pick<ReportData, 'met
       'Irradiancia en el plano: modelo de Pérez 1990 (directa, circunsolar, isotrópica, horizonte) más reflejada por el suelo.',
       `Sombra cercana: trazado de rayos hacia el sol desde ${n} ${n === 1 ? 'punto' : 'puntos'} por celda, contra casa, objetos, cables y otros campos. La circunsolar se sombrea como la directa; la difusa se reduce según el cielo bloqueado para cada módulo.`,
       'Electricidad: curva I-V por celda (un diodo, ajustada a la ficha), 3 diodos bypass por módulo, módulos en serie, strings en paralelo por MPPT y ventana de voltaje del inversor.',
+      ...(p.site.horizonte ? [`Horizonte lejano: perfil de ${p.site.horizonte.fuente}. Con el sol bajo él no hay directa ni circunsolar; la difusa del cielo que tapa se suma al cielo bloqueado por los objetos (va en la sombra cercana). Si el clima es el TMY de PVGIS, la directa tapada ya viene descontada en el archivo (no se descuenta dos veces).`] : []),
       'Reflexión: IAM ASHRAE (b0 = 0,05) con el ángulo de incidencia para la directa y la circunsolar, y su promedio sobre el hemisferio para la difusa y el albedo.',
       `Temperatura de celda: modelo PVsyst, Tc = Ta + 0,9·G·(1 − η)/Uc, con la irradiancia de cada módulo y Uc según el montaje de su campo (${p.fields.map(f => `${f.nombre}: ${ucOf(f)} W/m²·K`).join('; ')}). Inversor con búsqueda ${e.mpptGlobal ? 'global' : 'local'} del punto de máxima potencia.`,
       'Después del MPPT, hora a hora: mismatch de fabricación, LID y degradación, cables DC (pérdida ∝ P²), eficiencia del inversor, recorte a su potencia AC, cables AC y disponibilidad.',
@@ -256,7 +258,7 @@ function textos({ project: p, year: Y, rs }: ReportInput): Pick<ReportData, 'met
       ...(Y.entradas.real && Y.clima.ta ? [] : ['Temperatura ambiente fija de 20 °C.']),
     ],
     limitaciones: [
-      'No se modelan: horizonte lejano, pérdida espectral ni la eficiencia del inversor según su carga (se usa una constante).',
+      `No se modelan: ${p.site.horizonte ? '' : 'horizonte lejano (no se cargó el perfil), '}pérdida espectral ni la eficiencia del inversor según su carga (se usa una constante).`,
       'Los árboles son esferas opacas, sin hojas ni transparencia según la estación.',
       mod.tipo === 'half' ? 'Las celdas half-cut se modelan como dos mitades en paralelo por cada diodo bypass.' : 'El módulo se modela con celdas enteras; si es half-cut, la pérdida por sombra parcial queda sobrestimada.',
       ...(mod.bifacial > 0 ? ['La ganancia por la cara trasera del módulo bifacial no se calcula.'] : []),
