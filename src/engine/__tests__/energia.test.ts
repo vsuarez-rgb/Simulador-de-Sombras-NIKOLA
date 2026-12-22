@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { elecSetup } from '../../sim/useSim';
 import { diffuseShading } from '../engine';
-import { buildLayout, exampleProject } from '../project';
+import { buildLayout, exampleProject, migrate, PERDIDAS_DEFAULT, type Project } from '../project';
 import { simulateYearClear } from '../sim';
 
 describe('energía mensual', () => {
@@ -17,7 +17,16 @@ describe('energía mensual', () => {
   it('en Santiago diciembre produce más que junio', () => {
     expect(r.months[11].kwh).toBeGreaterThan(r.months[5].kwh * 1.3);
   });
-  it('por defecto se descuentan 2 % de otras pérdidas', () => {
-    expect(p.elec.perdOtras).toBe(0.02);
+  it('por defecto, pérdidas del sistema separadas (supuestos) en vez de un % único', () => {
+    const q = p.elec.perdidas;
+    expect(q.suciedad).toEqual(Array(12).fill(0.03));
+    expect([q.cablesDc, q.cablesAc, q.mismatch, q.lid, q.degAnual, q.anio, q.disponibilidad, q.margen]).toEqual([0.015, 0.005, 0.015, 0.01, 0.004, 1, 0.01, 0.05]);
+    // un proyecto guardado con el antiguo «perdOtras» se carga sin él y con las pérdidas por defecto
+    const viejo = migrate({ ...p, elec: { ...p.elec, perdidas: undefined, perdOtras: 0.07 } } as unknown as Project);
+    expect('perdOtras' in viejo.elec).toBe(false); expect(viejo.elec.perdidas).toEqual(PERDIDAS_DEFAULT);
+  });
+  it('la energía AC de los meses suma la del año y es menor que la DC', () => {
+    expect(r.months.reduce((a, m) => a + m.ac, 0)).toBeCloseTo(r.elec!.sis.ac, 6);
+    expect(r.elec!.sis.ac).toBeLessThan(r.elec!.actual);
   });
 });

@@ -182,7 +182,7 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
   // ---------- producción ----------
   seccion('Producción de energía', 300);
   if (d.produccion) {
-    if (!d.marcaAgua) parrafo('Energía DC con sombra menos las otras pérdidas supuestas.', 8.5, C.azul);
+    if (!d.marcaAgua) parrafo('Energía AC: con sombra, IAM, temperatura, inversor y las pérdidas del sistema (supuestos a calibrar con la producción real).', 8.5, C.azul);
     const p = d.produccion;
     mensual([
       ['Esm', 'producción específica mensual (kWh/kWp)', p.Esm, 1], ['Esd', 'específica diaria media (kWh/kWp)', p.Esd, 2], ['Etm', 'producción total mensual (kWh)', p.Etm, 0], ['Eshare', 'parte de la producción anual (%)', p.Eshare, 1, 100],
@@ -227,7 +227,7 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
   if (d.modulos) {
     tabla(['Módulo', 'Campo', 'String', 'MPPT', 'Optim.', 'kWh/año', 'Sombra directa', 'Pérd. irrad.', 'Pérd. eléctrica'],
       d.modulos.map(m => [m.id, m.campo, m.string ?? 'sin string', m.mppt ? num(m.mppt) : '—', m.opt ? 'Sí' : 'No', m.kwh == null ? '—' : num(m.kwh), pct(m.sombra), pct(m.irr), { content: pct(m.elec), styles: { fontStyle: 'bold' } }]), { izq: [0, 1, 2], size: 7.3 });
-    parrafo('Ordenados de mayor a menor pérdida eléctrica. kWh/año: energía DC del módulo en su propio punto de máxima potencia, antes del mismatch del string y de otras pérdidas; por eso la suma es mayor que la producción. Sombra directa: parte de la luz directa anual tapada. Pérdida eléctrica: total del módulo, incluye la de irradiancia.', 7);
+    parrafo('Ordenados de mayor a menor pérdida eléctrica. kWh/año: energía DC del módulo en su propio punto de máxima potencia, antes del mismatch del string y de las pérdidas del sistema; por eso la suma es mayor que la producción. Sombra directa: parte de la luz directa anual tapada. Pérdida eléctrica: total del módulo, incluye la de irradiancia.', 7);
   } else vacio(SIN_MODULOS);
   await paso(0.86);
 
@@ -240,7 +240,7 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
     parrafo('Voc en frío a −5 °C de celda. Vmp pico: voltaje en el instante de mayor potencia del año, a temperatura de celda. Pérdida frente a la energía del string sin sombra.', 7);
   } else vacio(SIN_MODULOS);
   if (d.escenarios) {
-    sub('Comparación de escenarios (energía DC, antes de otras pérdidas)', 110);
+    sub('Comparación de escenarios (energía DC, antes de las pérdidas del sistema)', 110);
     tabla(['Escenario', 'kWh/año', 'Frente a sin sombra', 'Frente a la actual'], d.escenarios.map((e): RowInput => {
       if (e.dato.tipo === 'no_modelado') return [e.nombre, NM(e.dato.motivo, { colSpan: 3 })];
       const v = e.dato.valor, sg = (x: number) => (Math.abs(x) < 5e-5 ? '—' : (x > 0 ? '+' : '') + pct(x, 2)), f = [e.nombre, num(v.kwh), sg(v.vsRef), sg(v.vsActual)];

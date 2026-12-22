@@ -1,12 +1,15 @@
 // Función serverless de Vercel: descarga el año meteorológico típico (TMY) de PVGIS y lo devuelve compacto.
 // GET /api/pvgis?lat=-33.45&lon=-70.66
+// usehorizon=1 (lo que PVGIS usa por defecto): con el sol tras su horizonte topográfico, Gb(n) viene en 0 y G(h) = Gd(h);
+// Gd(h) no cambia. El simulador vuelve a poner la directa en 0 con su perfil de horizonte (/api/horizon, el mismo modelo
+// de elevación de PVGIS): repetirlo no cambia nada, y la difusa tapada la descuenta solo el simulador. No se resta dos veces.
 export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const lat = Number(url.searchParams.get('lat')), lon = Number(url.searchParams.get('lon'));
   if (!isFinite(lat) || !isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
     return Response.json({ error: 'lat/lon inválidos' }, { status: 400 });
   }
-  const api = `https://re.jrc.ec.europa.eu/api/v5_2/tmy?lat=${lat}&lon=${lon}&outputformat=json`;
+  const api = `https://re.jrc.ec.europa.eu/api/v5_2/tmy?lat=${lat}&lon=${lon}&usehorizon=1&outputformat=json`;
   const r = await fetch(api);
   if (!r.ok) return Response.json({ error: `PVGIS respondió ${r.status}`, detalle: await r.text() }, { status: 502 });
   const data = await r.json();

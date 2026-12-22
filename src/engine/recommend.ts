@@ -1,8 +1,8 @@
 // Recomendación de optimizadores: algoritmo voraz sobre el año reducido y confirmación con el año completo.
 import { computeStep, type Layout, type ModStep } from './engine';
-import { electricalStep, tempFactor, voltFactor, type ElecSetup } from './electrical';
+import { electricalStep, stepThermal, type ElecSetup } from './electrical';
 import { umbralKwh, type Umbral, type Weather } from './project';
-import { reducedYearSteps, weatherSteps, type SimParams, type Step } from './sim';
+import { reducedYearSteps, stepOpts, weatherSteps, type SimParams, type Step } from './sim';
 
 export interface RecPaso { mi: number; gain: number }
 /** Energía anual (kWh DC) de cada escenario, calculada en una misma corrida del año completo. */
@@ -23,9 +23,9 @@ export interface RecResult {
 function prepare(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup, steps: Step[], onProgress: (f: number) => void) {
   const R: ModStep[][] = [], W: number[] = [], KV: number[] = [], every = Math.max(1, Math.floor(steps.length / 25));
   steps.forEach((st, k) => {
-    const res = computeStep(lay, st.sv, st.irr, fdiff, { albedo: sp.albedo, sub: sp.sub, doy: st.doy, el: st.el });
-    const gAvg = res.reduce((s, r) => s + r.Gref, 0) / Math.max(1, res.length);
-    R.push(res); W.push((st.w * tempFactor(es, st.ta, gAvg)) / 1000); KV.push(voltFactor(es, st.ta, gAvg));
+    const res = computeStep(lay, st.sv, st.irr, fdiff, stepOpts(sp, st));
+    const th = stepThermal(es, st.ta, res);
+    R.push(res); W.push((st.w * th.tf) / 1000); KV.push(th.kV);
     if (k % every === 0) onProgress(k / steps.length);
   });
   return { R, W, KV };
@@ -61,8 +61,8 @@ export function recommend(lay: Layout, fdiff: number[], sp: SimParams, es: ElecS
   const full = clima ? weatherSteps(sp, clima) : reducedYearSteps(sp, y);
   const esc: Escenarios = { ref: 0, noOpt: 0, actual: 0, rec: 0, allOpt: 0 }, every = Math.max(1, Math.floor(full.length / 20));
   full.forEach((st, k) => {
-    const res = computeStep(lay, st.sv, st.irr, fdiff, { albedo: sp.albedo, sub: sp.sub, doy: st.doy, el: st.el });
-    const gAvg = res.reduce((s, r) => s + r.Gref, 0) / Math.max(1, res.length), w = (st.w * tempFactor(es, st.ta, gAvg)) / 1000, kV = voltFactor(es, st.ta, gAvg);
+    const res = computeStep(lay, st.sv, st.irr, fdiff, stepOpts(sp, st));
+    const th = stepThermal(es, st.ta, res), w = (st.w * th.tf) / 1000, kV = th.kV;
     const a = electricalStep(lay, res, es, false, undefined, kV), b = electricalStep(lay, res, es, false, opt, kV);
     esc.ref += a.ref * w; esc.noOpt += a.noOpt * w; esc.actual += a.actual * w; esc.allOpt += a.allOpt * w; esc.rec += b.actual * w;
     if (k % every === 0) onProgress(0.8 + (0.2 * k) / full.length);

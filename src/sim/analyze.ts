@@ -1,5 +1,5 @@
 // Lanzar los análisis de Día / Año en el Web Worker (lo usan el paso "Simular" y el panel de resultados).
-import type { Weather } from '../engine/project';
+import type { PerfilHorizonte, Weather } from '../engine/project';
 import type { DayResult, YearResult } from '../engine/sim';
 import type { RecResult } from '../engine/recommend';
 import { parseWeather } from '../engine/weather';
@@ -27,11 +27,20 @@ async function fetchPvgis(lat: number, lon: number, tz: number): Promise<Weather
   return { ...w, nombre: `PVGIS ${lat.toFixed(2)}, ${lon.toFixed(2)}`, fuente: 'PVGIS TMY' };
 }
 
+/** Perfil de horizonte lejano de PVGIS para las coordenadas (azimut 0 = norte, horario). */
+export async function fetchHorizonte(lat: number, lon: number): Promise<PerfilHorizonte> {
+  const r = await fetch(`/api/horizon?lat=${lat.toFixed(3)}&lon=${lon.toFixed(3)}`);
+  if (!r.ok) throw new Error(`No se pudo obtener el horizonte de PVGIS (${r.status}). En desarrollo local usa "vercel dev".`);
+  const j = await r.json();
+  if (!Array.isArray(j.az) || !Array.isArray(j.el) || j.az.length !== j.el.length || j.az.length < 4) throw new Error('Respuesta de horizonte inválida.');
+  return { fuente: String(j.fuente ?? 'PVGIS'), lat, lon, az: j.az.map(Number), el: j.el.map(Number) };
+}
+
 type Ctx = Pick<SimCtx, 'lay' | 'fdiff' | 'es'>;
 
 function params() {
   const s = useStore.getState(), site = s.project.site;
-  return { sp: { lat: site.lat, lon: site.lon, tz: site.tz, albedo: site.albedo, sub: s.sub }, ...parseFecha(s.fecha) };
+  return { sp: { lat: site.lat, lon: site.lon, tz: site.tz, albedo: site.albedo, sub: s.sub, soil: s.project.elec.perdidas.suciedad, horizon: site.horizonte ?? null }, ...parseFecha(s.fecha) };
 }
 
 // Al terminar, el visor pasa solo al mapa de color del análisis. Si la geometría cambió mientras se

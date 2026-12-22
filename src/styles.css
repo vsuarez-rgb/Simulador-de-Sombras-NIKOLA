@@ -164,6 +164,7 @@ table.scen td:first-child{text-align:left}
 table.scen tr.act td{color:var(--am);font-weight:600}
 table.scen td.na{color:var(--txt2);font-style:italic;text-align:center}
 table.scen tr.rec td{color:#7fd39a;font-weight:600}
+table.scen tr.sup td:first-child{font-style:italic}
 .rec{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--azulb);border-radius:7px;padding:5px 8px;margin:4px 0;font-size:11px}
 .rec .btn{flex:none}
 
@@ -332,8 +333,9 @@ td.sindato[title]{min-width:112px}
 .desg div{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid var(--linea);padding-bottom:2px}
 .desg b{font-family:var(--tit)}
 .enhead{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.enhead .perd{width:130px}
-.enhead .perd label{margin:0}
+.enhead .perd{display:flex;align-items:flex-end;gap:8px}
+.enhead .perd label{margin:0;width:90px}
+.enhead .perd span{font-size:12px;white-space:nowrap;padding-bottom:6px}
 .enwrap{position:relative}
 .entip{position:absolute;top:8px;width:160px;background:var(--azulb);border:1px solid var(--linea);border-radius:8px;padding:6px 8px;font-size:11px;line-height:1.45;color:var(--txt2);pointer-events:none;z-index:2}
 table.enmes{font-size:10px}

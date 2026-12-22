@@ -1,9 +1,9 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { distanceToHouse, isSimple, stackedOn, wallTop, TILT_MIN, TILT_MAX, rangoDe, newString, optimizerOf, stringsOf, umbralKwh, validCeldas, type StringCfg, type ElecTool, type ModuleSpec, type Obstacle, type ObsType, type RoofType, type VolTipo, type Field } from '../engine/project';
+import { distanceToHouse, isSimple, stackedOn, wallTop, TILT_MIN, TILT_MAX, rangoDe, newString, optimizerOf, stringsOf, ucDefault, ucOf, UC_MONTAJE, umbralKwh, validCeldas, type StringCfg, type ElecTool, type ModuleSpec, type Obstacle, type ObsType, type RoofType, type VolTipo, type Field } from '../engine/project';
 import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from '../engine/electrical';
-import { INVERSORES, invById, invSpec, OPTIMIZADORES, PANELES, panelById, panelSpec } from '../engine/catalog';
+import { ETA_INV_SUPUESTA, INVERSORES, invById, invSpec, OPTIMIZADORES, PANELES, panelById, panelSpec } from '../engine/catalog';
 import { parseWeather, weatherSummary } from '../engine/weather';
-import { analyzeDay, analyzeYear } from '../sim/analyze';
+import { analyzeDay, analyzeYear, fetchHorizonte } from '../sim/analyze';
 import { daySummary, hhmm } from '../sim/sunpath';
 import { STRING_COLORS, pct } from '../sim/viz';
 import { perdidaTotal } from '../engine/sim';
@@ -114,6 +114,7 @@ export function Sitio() {
         <div><span className="lbl">Invierno · 21 {sur ? 'jun' : 'dic'}</span><b>{w.horas.toFixed(1)} h de sol</b><span>sol máx. {w.maxEl.toFixed(0)}° · {w.sale !== null ? `${hhmm(w.sale)}–${hhmm(w.pone!)}` : '—'}</span></div>
         <div><span className="lbl">Verano · 21 {sur ? 'dic' : 'jun'}</span><b>{s.horas.toFixed(1)} h de sol</b><span>sol máx. {s.maxEl.toFixed(0)}° · {s.sale !== null ? `${hhmm(s.sale)}–${hhmm(s.pone!)}` : '—'}</span></div>
       </div>
+      <HorizonteBox />
       <label className="check"><input type="checkbox" checked={showSunPath} onChange={e => set({ showSunPath: e.target.checked })} /> Mostrar el recorrido del sol en el 3D</label>
       <p className="note">Con el recorrido visible, usa los botones <b>Ene … Dic</b> bajo el visor para ver cómo cambia durante el año. También se activa o desactiva con el botón “Trayectoria solar”.</p>
       <More>
@@ -123,6 +124,30 @@ export function Sitio() {
         </Row>
       </More>
     </>
+  );
+}
+
+/** Horizonte lejano (cerros, cordillera) de PVGIS: tapa el sol bajo y parte del cielo. */
+function HorizonteBox() {
+  const site = useStore(s => s.project.site), { setSite } = useStore.getState(), hz = site.horizonte;
+  const [busy, setBusy] = useState(false), [err, setErr] = useState('');
+  const lejos = hz && (Math.abs(hz.lat - site.lat) > 0.01 || Math.abs(hz.lon - site.lon) > 0.01);
+  const max = hz ? hz.el.reduce((b, e, i) => (e > hz.el[b] ? i : b), 0) : -1;
+  const cargar = async () => {
+    setBusy(true); setErr('');
+    try { setSite({ horizonte: await fetchHorizonte(site.lat, site.lon) }); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card thin">
+      <div className="eff"><span>Horizonte lejano (cerros, cordillera)</span><b>{hz ? `hasta ${hz.el[max].toFixed(0)}° hacia el ${rumbo(hz.az[max])}` : 'sin cargar'}</b></div>
+      <div className="addrow">
+        <button className="btn ter sm" disabled={busy} onClick={cargar}>{busy ? 'Cargando…' : hz ? 'Volver a cargar' : 'Cargar de PVGIS'}</button>
+        {hz && <button className="btn ter sm" onClick={() => setSite({ horizonte: null })}>Quitar</button>}
+      </div>
+      {lejos && <div className="warn">⚠ El horizonte es de otras coordenadas ({hz!.lat.toFixed(3)}, {hz!.lon.toFixed(3)}): vuelve a cargarlo.</div>}
+      {err && <div className="warn">⚠ {err}</div>}
+      <p className="note">Perfil de PVGIS (modelo de elevación del terreno, requiere internet). Con el sol bajo el horizonte no hay directa; el cielo que tapa se resta de la difusa. Se ve en gris en el diagrama solar.</p>
+    </div>
   );
 }
 
@@ -272,6 +297,11 @@ export function Paneles() {
             {f.montaje === 'inclinada' && <Num label="Azimut" unit="°" value={f.azim} step={1} onChange={azim => setField(f.id, { azim })} />}
           </Row>
           <p className="note">X = metros hacia el Este, Y = metros hacia el Norte (0, 0 = centro de la casa por defecto).</p>
+          <Row>
+            <Num label="Uc térmico*" unit="W/m²·K" value={ucOf(f)} step={1} min={5} max={60} onChange={uc => setField(f.id, { uc })} />
+            {f.uc != null && <button className="btn ter sm" onClick={() => setField(f.id, { uc: undefined })} title="Vuelve al valor del montaje">Usar el del montaje ({ucDefault(f)})</button>}
+          </Row>
+          <p className="note">* Supuesto a calibrar. Temperatura de celda Tc = Ta + 0,9·G·(1 − η)/Uc (PVsyst). Por defecto según el montaje: {UC_MONTAJE.coplanar} pegado a la superficie, {UC_MONTAJE.techoInclinada} con estructura sobre un techo, {UC_MONTAJE.suelo} con estructura elevada en el suelo.</p>
         </More>
         <div className="addrow">
           {f.vol && <button className="btn ter" onClick={() => mountField(f.id, f.vol!)} title="Vuelve a ubicar y dimensionar el campo para que llene el faldón que mira al norte">Ajustar al techo</button>}
@@ -466,10 +496,48 @@ export function Simular() {
         <p className="note">Sombra directa: {pct(sombra)}. Es la parte de la luz directa que queda tapada, no la pérdida de energía. El detalle por módulo está abajo y el color de cada panel en el 3D. En «Con / sin un panel» ves si un panel ayuda o perjudica.</p>
         {stale && <div className="warn">⚠ Cambiaste algo después de simular: vuelve a simular.</div>}
       </div>}
+      <More label="Pérdidas del sistema (supuestos a calibrar)">
+        <PerdidasCfg />
+      </More>
       <More label="Precisión del cálculo">
         <label>Puntos por celda<select value={sub} onChange={e => set({ sub: +e.target.value, day: null, yearRes: null })}>
           <option value={1}>1 (rápido)</option><option value={2}>4 (recomendado)</option><option value={3}>9 (fino)</option></select></label>
       </More>
+    </>
+  );
+}
+
+const MESES_CORTOS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+/** Pérdidas del sistema fuera de la sombra. Todas son supuestos: se calibran comparando con la producción real. */
+function PerdidasCfg() {
+  const q = useStore(s => s.project.elec.perdidas), { setPerdidas } = useStore.getState();
+  const P = (v: number) => +(v * 100).toFixed(2), pctNum = (label: string, k: 'mismatch' | 'lid' | 'degAnual' | 'cablesDc' | 'cablesAc' | 'disponibilidad', max = 20) =>
+    <Num label={label} unit="%" value={P(q[k])} step={0.1} min={0} max={max} onChange={v => setPerdidas({ [k]: v / 100 })} />;
+  const igual = q.suciedad.every(x => x === q.suciedad[0]);
+  return (
+    <>
+      <p className="note">Valores por defecto de referencia, <b>no medidos</b>: ajústalos al comparar con la producción real (FusionSolar). Cambiarlos requiere volver a simular.</p>
+      <Row>
+        <Num label={igual ? 'Suciedad (todo el año)' : 'Suciedad (todo el año)*'} unit="%" value={P(igual ? q.suciedad[0] : q.suciedad.reduce((a, b) => a + b, 0) / 12)} step={0.5} min={0} max={30}
+          onChange={v => setPerdidas({ suciedad: Array<number>(12).fill(v / 100) })} />
+        {pctNum('Mismatch de fabricación', 'mismatch')}
+      </Row>
+      {!igual && <p className="note">* Promedio de los 12 meses; al editarlo se aplica a todos.</p>}
+      <More label="Suciedad mes a mes">
+        {[0, 3, 6, 9].map(i0 => <Row cols={3} key={i0}>{[i0, i0 + 1, i0 + 2].map(i =>
+          <Num key={i} label={MESES_CORTOS[i]} unit="%" value={P(q.suciedad[i])} step={0.5} min={0} max={30} onChange={v => setPerdidas({ suciedad: q.suciedad.map((x, j) => (j === i ? v / 100 : x)) })} />)}</Row>)}
+      </More>
+      <Row cols={3}>
+        {pctNum('LID', 'lid')}
+        {pctNum('Degradación', 'degAnual', 5)}
+        <Num label="Año de operación" value={q.anio} step={1} min={1} max={40} onChange={v => setPerdidas({ anio: Math.round(v) })} />
+      </Row>
+      <Row cols={3}>
+        {pctNum('Cables DC a STC', 'cablesDc')}
+        {pctNum('Cables AC a STC', 'cablesAc')}
+        {pctNum('Disponibilidad', 'disponibilidad')}
+      </Row>
+      <p className="note">La suciedad se descuenta de la irradiancia antes del modelo eléctrico; el resto, de la potencia después del MPPT. Degradación en %/año: el año 1 lleva solo el LID. Los cables pierden ese % a potencia STC y menos con poca potencia (pérdida ∝ P²). La eficiencia y la potencia del inversor están en el paso Eléctrico.</p>
     </>
   );
 }
@@ -515,7 +583,7 @@ function FichaModulo() {
         <Num label={cat?.noctSupuesto ? 'NOCT*' : 'NOCT'} unit="°C" value={m.noct} step={1} onChange={noct => setModulo({ noct })} />
         <Num label="Bifacialidad" unit="%" value={Math.round(m.bifacial * 100)} step={5} min={0} max={100} onChange={v => edit({ bifacial: v / 100 })} />
       </Row>
-      {cat?.noctSupuesto && <p className="note">* NOCT no indicado en la ficha: se usa 45 °C (editable).</p>}
+      <p className="note">{cat?.noctSupuesto ? '* NOCT no indicado en la ficha (45 °C). ' : ''}El NOCT solo se guarda: la temperatura de celda se calcula con el Uc del montaje de cada campo (paso Paneles → campo → Más opciones).</p>
       <p className="note">Vmp×Imp = {(m.vmp * m.imp).toFixed(0)} W{Math.abs(m.vmp * m.imp - m.pmax) > m.pmax * 0.03 ? ' ⚠ no coincide con Pmax' : ''}. {m.tipo === 'half'
         ? `Half-cut: grilla 6 × ${m.celdas / 6} medias celdas; cada diodo bypass cubre las dos mitades del grupo en paralelo.`
         : `Celda entera: grilla 6 × ${m.celdas / 6}.`}{m.bifacial > 0 ? ' La cara trasera del bifacial no se simula (solo se guarda la bifacialidad).' : ''}</p>
@@ -569,7 +637,12 @@ function InversorCfg({ kwp }: { kwp: number }) {
         <optgroup label="Huawei monofásico">{grupo('Monofásico')}</optgroup>
         <optgroup label="Huawei trifásico">{grupo('Trifásico')}</optgroup>
         <option value="custom">Personalizado (datos a mano)</option></select></label>
-      <p className="note">{cat ? <>{cat.kw} kW · {cat.fase.toLowerCase()} · SKU {cat.sku} · </> : null}{e.nMppt} MPPT × {e.cadenasPorMppt} string · MPPT {e.mpptMin}–{e.mpptMax} V · Vdc máx. {e.vdcMax} V · Isc {e.iscMppt} A por MPPT{cat && kwp > 0 ? <> · DC/AC {(kwp / cat.kw).toFixed(2)}</> : null}</p>
+      <p className="note">{cat ? <>{cat.fase.toLowerCase()} · SKU {cat.sku} · </> : null}{e.invKw > 0 ? `${e.invKw} kW AC` : 'sin potencia AC (no se calcula recorte)'} · η {(e.invEta * 100).toFixed(1)} %{cat?.etaEuro == null ? '*' : ''} · {e.nMppt} MPPT × {e.cadenasPorMppt} string · MPPT {e.mpptMin}–{e.mpptMax} V · Vdc máx. {e.vdcMax} V · Isc {e.iscMppt} A por MPPT{e.invKw > 0 && kwp > 0 ? <> · DC/AC {(kwp / e.invKw).toFixed(2)}</> : null}</p>
+      <Row>
+        <Num label="Eficiencia*" unit="%" value={+(e.invEta * 100).toFixed(2)} step={0.1} min={80} max={100} onChange={v => setElec({ invEta: v / 100 })} />
+        <Num label="Potencia AC" unit="kW" value={e.invKw} step={0.5} min={0} onChange={invKw => edit({ invKw })} />
+      </Row>
+      {cat?.etaEuro == null && <p className="note">* Supuesto a calibrar: el catálogo aún no trae la eficiencia europea de la ficha Huawei; {(ETA_INV_SUPUESTA * 100).toFixed(1)} % es la que usó Solargis en el ON 536. P_AC = mín(P_DC × η, potencia AC) en cada hora.</p>}
       <More label="Datos del inversor">
         <Row cols={3}>
           <Num label="MPPT mín." unit="V" value={e.mpptMin} step={5} min={0} onChange={mpptMin => edit({ mpptMin })} />

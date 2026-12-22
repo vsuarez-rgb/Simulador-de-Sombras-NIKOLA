@@ -17,7 +17,8 @@ export default function SunChart({ height = 170 }: { height?: number }) {
   const viewIdx = selModule >= 0 && selModule < lay.modules.length ? selModule : centralModule(lay);
   // la silueta se recalcula con prioridad baja para no trabar la escritura en los campos
   const dLay = useDeferredValue(lay), dIdx = useDeferredValue(viewIdx);
-  const mask = useMemo(() => (dIdx >= 0 ? horizonMask(dLay, dIdx) : null), [dLay, dIdx]);
+  const lejano = site.horizonte ?? null;
+  const mask = useMemo(() => (dIdx >= 0 ? horizonMask(dLay, dIdx, lejano) : null), [dLay, dIdx, lejano]);
   const curves = useMemo(() => Array.from({ length: 12 }, (_, i) => sunArc(site, y, i + 1, 21, 0.1)), [site, y]);
   const hourPts = useMemo(() => Array.from({ length: 12 }, (_, i) => sunHours(site, y, i + 1, 21)), [site, y]);
   const today = useMemo(() => sunArc(site, y, m, d, 0.1), [site, y, m, d]);

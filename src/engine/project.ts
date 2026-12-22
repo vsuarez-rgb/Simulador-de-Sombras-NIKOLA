@@ -1,7 +1,7 @@
 // Modelo del proyecto y conversión a geometría de cálculo.
-import { compatibilidad, INV_DEFAULT, vocCold, OPT_DEFAULT, OPTIMIZADORES, PANEL_DEFAULT, panelById, panelSpec, type Compat, type OptimizerSpec } from './catalog';
+import { compatibilidad, ETA_INV_SUPUESTA, INV_DEFAULT, invById, vocCold, OPT_DEFAULT, OPTIMIZADORES, PANEL_DEFAULT, panelById, panelSpec, type Compat, type OptimizerSpec } from './catalog';
 import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from './electrical';
-import { add, boxPrim, D2R, mul, sub, triPrim, type Layout, type Module, type Prim, type Table, type V3 } from './engine';
+import { add, boxPrim, D2R, mul, sub, triPrim, type Horizonte, type Layout, type Module, type Prim, type Table, type V3 } from './engine';
 
 export type RoofType = 'plano' | 'una_agua' | 'dos_aguas' | 'cuatro_aguas';
 /** Geometría de un cuerpo rectangular con techo (casa, ampliación, quincho…). */
@@ -45,7 +45,15 @@ export interface Field {
   pitch: number; altura: number; // pitch (planta) entre filas para bases inclinadas; altura del borde inferior sobre la superficie
   /** Volumen sobre cuyo techo va montado el campo (si no, va en el suelo o donde caiga). */
   vol?: string;
+  /** coeficiente térmico Uc (W/m²·K) del modelo PVsyst; sin valor se usa el del montaje (ucDefault) */
+  uc?: number;
 }
+/** Uc (W/m²·K) del modelo térmico de PVsyst por montaje: supuestos a calibrar con datos reales. */
+export const UC_MONTAJE = { suelo: 29, techoInclinada: 20, coplanar: 15 } as const;
+/** Uc por defecto del campo: pegado a la superficie 15, estructura sobre un techo 20, estructura elevada en el suelo 29. */
+export const ucDefault = (f: Pick<Field, 'montaje' | 'vol'>) => (f.montaje === 'coplanar' ? UC_MONTAJE.coplanar : f.vol ? UC_MONTAJE.techoInclinada : UC_MONTAJE.suelo);
+/** Uc que se usa en el cálculo: el editado o el del montaje. */
+export const ucOf = (f: Pick<Field, 'montaje' | 'vol' | 'uc'>) => (f.uc != null && f.uc > 0 ? f.uc : ucDefault(f));
 export type ObsType = 'arbol' | 'poste' | 'edificio' | 'muro' | 'chimenea';
 export interface Obstacle { id: string; tipo: ObsType; x: number; y: number; alto: number; ancho: number; largo: number; rot: number; copa: number }
 export interface ModuleSpec {
@@ -64,8 +72,10 @@ export interface ElecConfig {
   mpptMin: number; mpptMax: number; nMppt: number; optEff: number;
   /** inversor del catálogo EMAT o 'custom' (datos a mano); Vdc máx., Isc máx. y strings en paralelo por MPPT */
   invModelo: string; vdcMax: number; iscMppt: number; cadenasPorMppt: number;
-  /** otras pérdidas del sistema (cables, inversor, suciedad…), fracción que se descuenta de la energía DC con sombra */
-  perdOtras: number;
+  /** potencia AC nominal del inversor (kW; 0 = sin límite, no se calcula recorte) y su eficiencia (0–1, europea de la ficha) */
+  invKw: number; invEta: number;
+  /** pérdidas físicas del sistema fuera de la sombra (supuestos a calibrar) */
+  perdidas: PerdidasSistema;
   modo: 'auto' | 'manual'; modsPorString: number;
   strings: StringCfg[]; optimizados: string[]; excluidos: string[];
   /** optimizador del catálogo y datos editables del «Genérico» */
@@ -76,6 +86,35 @@ export interface ElecConfig {
   umbral: Umbral;
 }
 export interface Umbral { modo: 'auto' | 'kwh' | 'economico'; kwh: number; costo: number; tarifa: number; anios: number }
+/**
+ * Pérdidas del sistema que no son sombra (fracciones 0–1). Todas son supuestos a calibrar con la producción real.
+ * La suciedad se descuenta de la irradiancia antes del modelo eléctrico; las demás, de la potencia después del MPPT.
+ */
+export interface PerdidasSistema {
+  /** suciedad de cada mes (12 valores, enero a diciembre) */
+  suciedad: number[];
+  /** mismatch de fabricación entre módulos (tolerancia de potencia) */
+  mismatch: number;
+  /** LID (primer año) y degradación anual; el año de operación 1 lleva solo el LID */
+  lid: number; degAnual: number; anio: number;
+  /** cables DC y AC: pérdida a potencia STC; escala con (P / P_STC)² */
+  cablesDc: number; cablesAc: number;
+  /** horas sin producir por fallas o mantención */
+  disponibilidad: number;
+  /** margen de incertidumbre de la cifra conservadora (no es una pérdida física) */
+  margen: number;
+}
+export const PERDIDAS_DEFAULT: PerdidasSistema = {
+  suciedad: Array<number>(12).fill(0.03), mismatch: 0.015, lid: 0.01, degAnual: 0.004, anio: 1, cablesDc: 0.015, cablesAc: 0.005, disponibilidad: 0.01, margen: 0.05,
+};
+/** LID + degradación del año de operación (fracción). */
+export const lidTotal = (q: PerdidasSistema) => Math.min(1, q.lid + q.degAnual * Math.max(0, Math.round(q.anio) - 1));
+/** Pérdidas guardadas: completa lo que falte y deja la suciedad en 12 valores. */
+export function migratePerdidas(q: Partial<PerdidasSistema> | undefined): PerdidasSistema {
+  const out = { ...PERDIDAS_DEFAULT, ...(q ?? {}) };
+  const s = Array.isArray(q?.suciedad) ? q.suciedad : PERDIDAS_DEFAULT.suciedad;
+  return { ...out, suciedad: Array.from({ length: 12 }, (_, i) => (Number.isFinite(s[i]) ? s[i] : s.length ? s[s.length - 1] : PERDIDAS_DEFAULT.suciedad[i])) };
+}
 export interface Weather {
   nombre: string; fuente: string; tz: number; offset: number; lat?: number; lon?: number;
   /** años de los datos, p. ej. «2005–2016» (en un TMY cada mes puede venir de un año distinto); falta en proyectos guardados antes */
@@ -83,7 +122,13 @@ export interface Weather {
   // horas UTC del año: mes, día, hora UTC decimal (centro del intervalo), irradiancias W/m², temperatura °C
   m: number[]; d: number[]; h: number[]; ghi: number[]; dni: number[]; dhi: number[]; ta: number[];
 }
-export interface Site { nombre: string; lat: number; lon: number; tz: number; albedo: number }
+export interface Site {
+  nombre: string; lat: number; lon: number; tz: number; albedo: number;
+  /** perfil de horizonte lejano (montañas, cerros) descargado de PVGIS para lat/lon; null o ausente = sin horizonte */
+  horizonte?: PerfilHorizonte | null;
+}
+/** Horizonte lejano con su origen y el punto para el que se calculó. */
+export interface PerfilHorizonte extends Horizonte { fuente: string; lat: number; lon: number }
 export interface Project {
   version: 2; nombre: string; site: Site; modulo: ModuleSpec;
   volumes: Volume[];
@@ -117,7 +162,8 @@ export interface Cable { id: string; a: string; b: string; flecha: number; diam:
 /** Módulo por defecto: Jinko 585 (half-cut 144) del catálogo. */
 export const DEFAULT_MODULE: ModuleSpec = panelSpec(panelById(PANEL_DEFAULT)!, 0.02);
 export const DEFAULT_ELEC: ElecConfig = {
-  mpptMin: 90, mpptMax: 560, nMppt: 2, invModelo: INV_DEFAULT, vdcMax: 600, iscMppt: 18, cadenasPorMppt: 1, perdOtras: 0.02, optEff: 0.99, modo: 'auto', modsPorString: 10, strings: [], optimizados: [], excluidos: [],
+  mpptMin: 90, mpptMax: 560, nMppt: 2, invModelo: INV_DEFAULT, vdcMax: 600, iscMppt: 18, cadenasPorMppt: 1, perdidas: PERDIDAS_DEFAULT,
+  invKw: invById(INV_DEFAULT)?.kw ?? 0, invEta: invById(INV_DEFAULT)?.etaEuro ?? ETA_INV_SUPUESTA, optEff: 0.99, modo: 'auto', modsPorString: 10, strings: [], optimizados: [], excluidos: [],
   optModelo: OPT_DEFAULT, optGen: { pnom: 600, iscMax: 15, vinMax: 80 }, mpptGlobal: true,
   umbral: { modo: 'auto', kwh: 20, costo: 60000, tarifa: 150, anios: 15 },
 };
@@ -158,7 +204,20 @@ export function migrate(p: Project): Project {
     volumes = h ? legacyBlocks(h).map((b, i) => ({ ...b, id: uid(), nombre: i === 0 ? 'Casa' : `Ala ${i}`, tipo: (i === 0 ? 'casa' : 'ampliacion') as VolTipo })) : [];
   }
   const { house: _old, ...rest } = p; // eslint-disable-line @typescript-eslint/no-unused-vars
-  return { ...rest, volumes: restack(volumes), cables: p.cables ?? [], modulo: migrateModule(p.modulo), elec: { ...DEFAULT_ELEC, ...(p.elec ?? {}), ...(p.elec && !p.elec.invModelo ? { invModelo: 'custom', vdcMax: p.elec.mpptMax > 600 ? 1100 : 600, cadenasPorMppt: 2, iscMppt: 30 } : {}), umbral: { ...DEFAULT_ELEC.umbral, ...(p.elec?.umbral ?? {}) }, optGen: { ...DEFAULT_ELEC.optGen, ...(p.elec?.optGen ?? {}) } }, clima: p.clima ?? null };
+  return { ...rest, volumes: restack(volumes), cables: p.cables ?? [], modulo: migrateModule(p.modulo), elec: migrateElec(p.elec), clima: p.clima ?? null };
+}
+/**
+ * Configuración eléctrica guardada: completa con los valores por defecto lo que no traía. El antiguo `perdOtras` (un
+ * porcentaje único de «otras pérdidas») se descarta: lo reemplazan las pérdidas separadas y la eficiencia del inversor.
+ */
+function migrateElec(e0: (Partial<ElecConfig> & { perdOtras?: number }) | undefined): ElecConfig {
+  const { perdOtras: _viejo, ...e1 } = e0 ?? {}; // eslint-disable-line @typescript-eslint/no-unused-vars
+  const e: ElecConfig = { ...DEFAULT_ELEC, ...e1, ...(e0 && !e0.invModelo ? { invModelo: 'custom', vdcMax: (e0.mpptMax ?? 0) > 600 ? 1100 : 600, cadenasPorMppt: 2, iscMppt: 30 } : {}),
+    umbral: { ...DEFAULT_ELEC.umbral, ...(e0?.umbral ?? {}) }, optGen: { ...DEFAULT_ELEC.optGen, ...(e0?.optGen ?? {}) }, perdidas: migratePerdidas(e0?.perdidas) };
+  // inversor sin potencia AC guardada: la del modelo del catálogo; uno personalizado queda sin límite hasta que se ingrese
+  if (e0 && e0.invKw == null) e.invKw = invById(e.invModelo)?.kw ?? 0;
+  if (e0 && e0.invEta == null) e.invEta = invById(e.invModelo)?.etaEuro ?? ETA_INV_SUPUESTA;
+  return e;
 }
 
 /** Módulo guardado: sin `tipo` (proyectos antiguos) se carga como celda entera; celdas inválidas se corrigen. */

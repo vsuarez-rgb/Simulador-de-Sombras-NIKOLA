@@ -22,6 +22,24 @@ export interface ElecSetup {
   mpptGlobal?: boolean;
   /** potencia máxima que entrega un optimizador (W); sin límite si no se indica */
   optPmax?: number;
+  /**
+   * Temperatura de celda con el modelo PVsyst: Uc (W/m²·K) de cada módulo según el montaje de su campo y eficiencia
+   * del módulo (Pmax / área / 1000 W/m²). Sin `uc` se usa el modelo NOCT con la irradiancia promedio (proyectos de prueba).
+   */
+  uc?: number[]; etaMod?: number;
+  /** pérdidas después del MPPT (inversor…); sin esto la energía final es la DC */
+  sis?: SisSetup;
+}
+/** Inversor y pérdidas del sistema después del MPPT (fracciones 0–1; potencias en W). */
+export interface SisSetup {
+  /** eficiencia del inversor (0–1) y potencia AC máxima (W; Infinity = sin recorte) */
+  invEta: number; invPmax: number;
+  /** mismatch de fabricación; LID + degradación del año de operación; disponibilidad */
+  mismatch: number; lid: number; disponibilidad: number;
+  /** cables DC y AC: pérdida a potencia STC, que escala con (P / P_STC)² (fracción ∝ P / P_STC) */
+  cablesDc: number; cablesAc: number;
+  /** potencia STC de los módulos en strings (W) */
+  pstc: number;
 }
 
 const VBYPASS = -0.5;
@@ -392,8 +410,34 @@ export function applyModuleLoss(lay: Layout, res: ModStep[], c: CellModel | null
   return res;
 }
 
-/** Temperatura de celda (modelo NOCT). */
+/** Temperatura de celda (modelo NOCT). Solo se usa si el ElecSetup no trae Uc por módulo. */
 export const cellTemp = (es: ElecSetup, ta: number, gpoa: number) => ta + ((es.noct - 20) / 800) * gpoa;
+/** Absorción del modelo térmico de PVsyst. */
+export const ALFA_TERMICO = 0.9;
+/** Temperatura de celda, modelo PVsyst sin viento: Tc = Ta + α·G·(1 − η)/Uc. */
+export const cellTempPvsyst = (ta: number, g: number, uc: number, eta: number) => ta + (ALFA_TERMICO * g * (1 - eta)) / Math.max(1, uc);
+/**
+ * Temperatura de un instante. Cada módulo tiene su propia temperatura con la irradiancia que recibe (con sombra e IAM) y el
+ * Uc de su campo; su factor 1 + γ·(Tc − 25) se promedia ponderado por esa irradiancia (≈ su potencia). Ese factor escala
+ * todos los escenarios del instante, así la cadena de pérdidas por sombra no cambia de forma. Se promedian todos los módulos
+ * (estén o no en un string: se calientan igual), así sacar uno de un string no cambia la temperatura de los demás.
+ * tc es la temperatura media ponderada (para escalar los voltajes frente a la ventana del MPPT).
+ */
+export function stepThermal(es: ElecSetup, ta: number, res: ModStep[]): { tf: number; kV: number; tc: number } {
+  if (!es.uc) {
+    const gAvg = res.reduce((s, r) => s + r.Gref, 0) / Math.max(1, res.length), tc = cellTemp(es, ta, gAvg);
+    return { tf: tempFactor(es, ta, gAvg), kV: voltFactor(es, ta, gAvg), tc };
+  }
+  const eta = es.etaMod ?? 0.2;
+  let W = 0, sT = 0;
+  for (let i = 0; i < res.length; i++) {
+    const r = res[i], g = Math.max(0, r.Gbc * (1 - r.geom) + r.Gdu);
+    W += g; sT += g * cellTempPvsyst(ta, g, es.uc[i] ?? 29, eta);
+  }
+  const tc = W > 0 ? sT / W : ta;
+  // el factor es lineal en Tc: promediar los factores es aplicar el de la temperatura media ponderada
+  return { tf: 1 + (es.gammaP / 100) * (tc - 25), kV: 1 + ((es.betaVoc ?? 0) / 100) * (tc - 25), tc };
+}
 /** Factor de temperatura sobre la potencia (γ Pmax). */
 export function tempFactor(es: ElecSetup, ta: number, gpoa: number) {
   return 1 + (es.gammaP / 100) * (cellTemp(es, ta, gpoa) - 25);

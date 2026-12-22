@@ -21,7 +21,7 @@ export function layoutOf(me: ModuleElec, n: number, portrait = true): Layout {
 export function stepOf(m: Module, shade: (iu: number, iv: number) => number = () => 0): ModStep {
   const cells = new Float32Array(m.nu * m.nv);
   for (let iv = 0; iv < m.nv; iv++) for (let iu = 0; iu < m.nu; iu++) cells[iv * m.nu + iu] = shade(iu, iv);
-  return { geom: 0, Gb: GB, Gbc: GB, Gdu: GD, Gref: GB + GD, GdLost: 0, Gtot: GB + GD, Psh: 0, cells, Isub: [] };
+  return { geom: 0, Gb: GB, Gbc: GB, Gdu: GD, Gref: GB + GD, GdLost: 0, Gtot: GB + GD, Psh: 0, cells, Isub: [], G0: GB + GD, Gb0: GB, Gef0: GB + GD, Giam: GB + GD, G0nh: GB + GD };
 }
 
 export function setupOf(me: ModuleElec, strings: number[][], optimized: number[] = []): ElecSetup {

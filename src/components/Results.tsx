@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { moduleImpact, perdidas, perdidaTotal, type ElecResult, type Perdidas } from '../engine/sim';
+import { cadenaCompleta, moduleImpact, prMensual, perdidaTotal, type ElecResult, type Perdidas } from '../engine/sim';
 import { analyzeDay, analyzeRec, analyzeYear } from '../sim/analyze';
 import { useSim } from '../sim/useSim';
 import { heat, pct } from '../sim/viz';
@@ -228,17 +228,18 @@ function RightPanel({ elec, periodo }: { elec: ElecResult | null; periodo: strin
 const MESES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 const fmtKwh = (x: number) => Math.round(x).toLocaleString('es-CL');
 /**
- * Energía mes a mes del año simulado: la energía DC con sombra menos las otras pérdidas (editables, 2 % por
- * defecto). Barras con tooltip al pasar el mouse y tabla con el desglose.
+ * Energía mes a mes del año simulado: la energía AC con sombra y las pérdidas del sistema (paso Simular).
+ * Barras con tooltip al pasar el mouse y tabla con el desglose.
  */
 function EnergiaMensual() {
-  const yearRes = useStore(s => s.yearRes), perd = useStore(s => s.project.elec.perdOtras ?? 0.02), setPerdOtras = useStore(s => s.setPerdOtras);
-  const kwp = useStore(s => s.project.modulo.pmax) / 1000, { rs } = useSim();
-  const nMods = rs.strings.reduce((a, s) => a + s.mods.length, 0);
+  const yearRes = useStore(s => s.yearRes), margen = useStore(s => s.project.elec.perdidas.margen), setMargen = useStore(s => s.setMargen);
+  const kwp = useStore(s => s.project.modulo.pmax) / 1000, { rs, lay } = useSim();
+  const enString = rs.strings.flatMap(s => s.mods), nMods = enString.length;
   const ref = useRef<HTMLCanvasElement>(null), [w, setW] = useState(400), [alto, setAlto] = useState(160), [hov, setHov] = useState(-1);
   useEffect(() => { const ro = new ResizeObserver(e => { setW(e[0].contentRect.width); setAlto(e[0].contentRect.height); }); if (ref.current) ro.observe(ref.current); return () => ro.disconnect(); }, [yearRes]);
   const m = yearRes?.months, ok = !!m && m.some(x => x.kwh > 0);
-  const neto = m ? m.map(x => x.kwh * (1 - perd)) : [], total = neto.reduce((a, b) => a + b, 0);
+  const neto = m ? m.map(x => x.ac ?? x.kwh) : [], total = neto.reduce((a, b) => a + b, 0);
+  const pr = yearRes && yearRes.irr.length === lay.modules.length ? prMensual(yearRes, enString, kwp) : null;
   const L = 46, T = 14, B = 22;
   useEffect(() => {
     const cv = ref.current; if (!cv || !ok) return;
@@ -262,7 +263,7 @@ function EnergiaMensual() {
       // solo se rotulan el mes de más y el de menos energía (el resto, en el tooltip y la tabla)
       if (i === imax || i === imin) { g.fillStyle = '#fff'; g.font = '9px Poppins, Arial'; g.fillText(fmtKwh(v), L + bw * (i + 0.5), y - 4); g.font = '11px Poppins, Arial'; }
     });
-  }, [w, alto, ok, hov, perd, yearRes]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [w, alto, ok, hov, yearRes]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!ok || !m) return <p className="note">{yearRes ? 'No hay energía para mostrar: asigna los módulos a strings (paso Eléctrico) y vuelve a simular el año.' : 'Simula el año (botón «Simular año» a la izquierda) para ver la energía mes a mes.'}</p>;
   const onMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const r = e.currentTarget.getBoundingClientRect(), i = Math.floor(((e.clientX - r.left - L) / (r.width - L - 12)) * 12);
@@ -272,23 +273,28 @@ function EnergiaMensual() {
   return (
     <>
       <div className="enhead">
-        <div className="lbl">ENERGÍA MENSUAL (kWh) · {yearRes!.fuente} · total <b className="am">{fmtKwh(total)} kWh/año</b>{nMods ? <> · {fmtKwh(total / (nMods * kwp))} kWh/kWp</> : null}</div>
-        <div className="perd"><Num label="Otras pérdidas" unit="%" value={+(perd * 100).toFixed(2)} step={0.5} min={0} max={50} onChange={v => setPerdOtras(v / 100)} /></div>
+        <div className="lbl">ENERGÍA AC MENSUAL (kWh) · {yearRes!.fuente} · esperada <b className="am">{fmtKwh(total)} kWh/año</b>{nMods ? <> · {fmtKwh(total / (nMods * kwp))} kWh/kWp</> : null}{pr ? <> · PR {pct(pr.anual)}</> : null}</div>
+        <div className="perd" title="Margen de incertidumbre del modelo y de los supuestos. No es una pérdida física: no entra en la cadena de pérdidas.">
+          <Num label="Margen" unit="%" value={+(margen * 100).toFixed(2)} step={1} min={0} max={30} onChange={v => setMargen(v / 100)} />
+          <span>Conservadora <b>{fmtKwh(total * (1 - margen))} kWh/año</b></span>
+        </div>
       </div>
       <div className="enwrap">
         <canvas ref={ref} className="chart" onMouseMove={onMove} onMouseLeave={() => setHov(-1)} />
         {H && <div className="entip" style={{ left: Math.min(w - 170, Math.max(0, L + ((w - L - 12) / 12) * (hov + 0.5) - 80)) }}>
           <b>{MESES[hov]}</b> · <b className="am">{fmtKwh(neto[hov])} kWh</b><br />
           Sin sombra {fmtKwh(H.ref)} · sombra −{fmtKwh(H.ref - H.kwh)}<br />
-          Otras pérdidas −{fmtKwh(H.kwh * perd)}
+          Pérdidas del sistema −{fmtKwh(H.kwh - neto[hov])}
         </div>}
       </div>
       <table className="scen enmes"><thead><tr><th>kWh</th>{MESES.map(x => <th key={x}>{x}</th>)}<th>Año</th></tr></thead><tbody>
         <tr><td>Sin sombra</td>{m.map((x, i) => <td key={i}>{fmtKwh(x.ref)}</td>)}<td>{fmtKwh(m.reduce((a, x) => a + x.ref, 0))}</td></tr>
         <tr><td>Con sombra</td>{m.map((x, i) => <td key={i}>{fmtKwh(x.kwh)}</td>)}<td>{fmtKwh(m.reduce((a, x) => a + x.kwh, 0))}</td></tr>
-        <tr className="act"><td>Final (−{+(perd * 100).toFixed(2)} %)</td>{neto.map((x, i) => <td key={i}>{fmtKwh(x)}</td>)}<td>{fmtKwh(total)}</td></tr>
+        <tr className="act"><td>AC final</td>{neto.map((x, i) => <td key={i}>{fmtKwh(x)}</td>)}<td>{fmtKwh(total)}</td></tr>
+        {pr && <tr><td title="E_AC / (H_plano · kWp): H_plano es la irradiación en el plano sin sombra">PR ⓘ</td>{pr.mes.map((x, i) => <td key={i}>{(100 * x).toFixed(1)}</td>)}<td>{(100 * pr.anual).toFixed(1)}</td></tr>}
+        <tr><td title={`Esperada × (1 − ${(margen * 100).toFixed(1)} %)`}>Conservadora ⓘ</td>{neto.map((x, i) => <td key={i}>{fmtKwh(x * (1 - margen))}</td>)}<td>{fmtKwh(total * (1 - margen))}</td></tr>
       </tbody></table>
-      <p className="note">Energía DC de los módulos en strings, con sombra, temperatura y la configuración eléctrica actual; «Otras pérdidas» descuenta cables, inversor, suciedad, etc. y se aplica sin volver a simular.</p>
+      <p className="note">«Sin sombra» y «Con sombra»: energía DC de los módulos en strings, con IAM, suciedad y temperatura. «AC final» (esperada) descuenta además, hora a hora, mismatch de fabricación, LID, cables, inversor (eficiencia y recorte) y disponibilidad; varias son supuestos a calibrar (paso Simular → Pérdidas del sistema). PR = E_AC / (H_plano · kWp). «Conservadora» = esperada × (1 − margen): es un <b>margen de incertidumbre, no una pérdida física</b>, y se cambia sin volver a simular.</p>
     </>
   );
 }
@@ -317,22 +323,40 @@ function BigSunChart() {
   );
 }
 
+/** Explicación de cada fila física de la cadena completa (las de sombra usan CADENA). */
+const TIP_FILA: Record<string, string> = {
+  iam: 'Luz que el vidrio refleja según el ángulo de incidencia (IAM ASHRAE, b0 = 0,05).',
+  soil: 'Suciedad sobre los módulos, por mes (supuesto a calibrar).',
+  temp: 'Celdas sobre 25 °C: Tc = Ta + 0,9·G·(1 − η)/Uc con la irradiancia de cada módulo y el Uc de su campo.',
+  mm: 'Diferencias de potencia entre módulos de fábrica (supuesto).',
+  lid: 'Degradación inicial (LID) y anual según el año de operación (supuesto).',
+  cdc: 'Pérdida en cables DC: el % indicado a potencia STC, menos con poca potencia (∝ P²) (supuesto).',
+  inv: 'Eficiencia del inversor (supuesto mientras falte la de la ficha Huawei).',
+  clip: 'La potencia AC no supera la del inversor: lo que sobra en las horas de más sol se pierde.',
+  cac: 'Pérdida en cables AC, como los DC (supuesto).',
+  disp: 'Horas sin producir por fallas o mantención (supuesto).',
+};
 /**
- * Cadena de pérdidas por sombra de la configuración actual: de la energía sin sombra a la energía DC real,
- * paso a paso. % del total sin sombra (se suman) y % del paso anterior (como lo muestra PV*SOL).
+ * Cadena completa de la configuración actual: de la energía DC a 25 °C con la irradiancia en el plano a la energía AC,
+ * paso a paso. % del inicial (las filas se suman a la pérdida total) y % del paso anterior (como lo muestra PV*SOL).
  */
 function Cadena({ elec, periodo }: { elec: ElecResult; periodo: string }) {
-  const E = [elec.ref, elec.irr, elec.modMpp, elec.free, elec.actual], p = perdidas({ ref: elec.ref, irr: elec.irr, mod: elec.modMpp, free: elec.free, act: elec.actual });
+  const { ini, filas, fin } = cadenaCompleta(elec), sombra = new Map(CADENA.map(c => [c.k as string, c]));
+  const P = (x: number) => (ini > 0 ? x / ini : 0);
   return (
     <>
-      <div className="lbl" style={{ marginTop: 10 }}>Cadena de pérdidas por sombra · {periodo} · configuración actual</div>
-      <table className="scen"><thead><tr><th>Paso</th><th>kWh</th><th title="Fracción de la energía sin sombra: las filas se suman a la pérdida total">% sin sombra</th><th title="Fracción de la energía del paso anterior (como el diagrama de flujo de energía de PV*SOL)">% paso ant.</th></tr></thead><tbody>
-        <tr><td>Sin sombra (cada módulo en su MPP)</td><td>{kwh(E[0])}</td><td>—</td><td>—</td></tr>
-        {CADENA.map((c, i) => <tr key={c.k}><td title={`${c.tip}\nEquivale en PV*SOL a: ${c.pvsol}`}><span className="chip" style={{ background: c.color }} />− {c.largo} ⓘ</td>
-          <td>{kwh(E[i + 1])}</td><td>{pct(p[c.k])}</td><td>{pct(E[i] > 0 ? 1 - E[i + 1] / E[i] : 0)}</td></tr>)}
-        <tr className="act"><td>= Energía DC con sombra</td><td>{kwh(elec.actual)}</td><td><b>{pct(1 - elec.actual / (elec.ref || 1))}</b></td><td></td></tr>
+      <div className="lbl" style={{ marginTop: 10 }}>Cadena de pérdidas · {periodo} · configuración actual</div>
+      <table className="scen"><thead><tr><th>Paso</th><th>kWh</th><th title="Fracción de la energía inicial: las filas se suman a la pérdida total">% del inicial</th><th title="Fracción de la energía del paso anterior (como el diagrama de flujo de energía de PV*SOL)">% paso ant.</th></tr></thead><tbody>
+        <tr><td title="Cada módulo en su MPP a 25 °C con la irradiancia en el plano, sin sombra cercana, IAM ni suciedad (con el horizonte lejano, si se cargó)">Irradiancia en el plano → DC a 25 °C ⓘ</td><td>{kwh(ini)}</td><td>—</td><td>—</td></tr>
+        {filas.map((f, i) => {
+          const ant = i ? filas[i - 1].kwh : ini, c = sombra.get(f.k);
+          const tip = c ? `${c.tip}\nEquivale en PV*SOL a: ${c.pvsol}` : TIP_FILA[f.k];
+          return <tr key={f.k} className={f.tipo === 'supuesto' ? 'sup' : undefined}><td title={tip}>{c && <span className="chip" style={{ background: c.color }} />}− {f.nombre}{f.tipo === 'supuesto' ? '*' : ''} ⓘ</td>
+            <td>{kwh(f.kwh)}</td><td>{pct(P(ant - f.kwh))}</td><td>{pct(ant > 0 ? 1 - f.kwh / ant : 0)}</td></tr>;
+        })}
+        <tr className="act"><td>= Energía AC</td><td>{kwh(fin)}</td><td><b>{pct(P(ini - fin))}</b></td><td></td></tr>
       </tbody></table>
-      <p className="note">Todo en DC a la temperatura de celda (NOCT), sin IAM, suciedad, LID, cables ni mismatch de fabricación: para comparar con PV*SOL, desactiva esas pérdidas allá y compara su «Sombreado», «Sombreado parcial específico del módulo», «Mismatch (configuración/sombreado)» y «rango de tensión MPP» con estas filas (pasa el mouse sobre cada una).</p>
+      <p className="note">* Supuesto a calibrar con la producción real (paso Simular → Pérdidas del sistema; inversor en el paso Eléctrico). Las 4 filas con color son la cadena de sombra: para compararlas con PV*SOL, compara su «Sombreado», «Sombreado parcial específico del módulo», «Mismatch (configuración/sombreado)» y «rango de tensión MPP» (pasa el mouse sobre cada una).</p>
     </>
   );
 }
