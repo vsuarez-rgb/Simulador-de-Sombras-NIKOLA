@@ -35,7 +35,7 @@ export function datosPrueba(id: InformeSolargis, fecha: Date, version: string, c
       { etiqueta: 'Irradiación anual en el plano', dato: calc(s.Gim.anual), unidad: 'kWh/m²', dec: 0, nota: 'Solargis' },
       { etiqueta: 'Temperatura media', dato: entrada(c.T24.anual), unidad: '°C', dec: 1, nota: '24 h' },
     ],
-    planta: null, horizontes: [{ campo: `Azimut ${s.azimut}°, inclinación ${s.inclinacion}°`, modulo: '', mask: null }],
+    planta: null, notaHorizonte: '', horizontes: [{ campo: `Azimut ${s.azimut}°, inclinación ${s.inclinacion}°`, modulo: '', mask: null }],
     clima: {
       fuente: c.fuente, periodo: 'no transcrito', Ghm: entrada(c.Ghm), Ghd: entrada(dia(c.Ghm)),
       Dhd: entrada({ mes: c.Dhd.mes, anual: c.Dhd.mes.reduce((a, x, i) => a + x * DIAS[i], 0) / 365 }), T24: entrada(c.T24),
