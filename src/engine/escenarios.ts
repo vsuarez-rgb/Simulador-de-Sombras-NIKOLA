@@ -1,7 +1,7 @@
 // Escenarios del informe en energía AC, en dos pasos. Primero, sin agregar optimizadores: la configuración actual y sin el
 // panel más sombreado; de ahí sale si conviene sacarlo. Después, los optimizadores (solo donde hay sombra o en todos) sobre la
 // configuración que dejó el primer paso. Todos usan los mismos pasos del año y el mismo trazado de rayos.
-import { computeStep, type Layout } from './engine';
+import { computeStep, type Difusa, type Layout } from './engine';
 import { electricalStep, stepThermal, uniformMpp, type ElecSetup } from './electrical';
 import type { Umbral, Weather } from './project';
 import { buscarOptimizadores } from './recommend';
@@ -41,7 +41,7 @@ type Fila = EscenarioAC & { es: ElecSetup };
  * perd: pérdida eléctrica anual de cada módulo (de la simulación del año). Se evalúa sacar el módulo más sombreado de cada
  * string que pase de SOMBRA_OPT (hasta 3) y siempre el más sombreado de todos.
  */
-export function escenariosInforme(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup, y: number, umbral: Umbral, clima: Weather | null, perd: number[], bloqueado: boolean, onProgress: (f: number) => void = () => {}): EscenariosInforme {
+export function escenariosInforme(lay: Layout, fdiff: Difusa, sp: SimParams, es: ElecSetup, y: number, umbral: Umbral, clima: Weather | null, perd: number[], bloqueado: boolean, onProgress: (f: number) => void = () => {}): EscenariosInforme {
   const enString = es.strings.flatMap(s => s.mods), N = enString.length, vmp = uniformMpp(1000, es.cell).v;
   if (!N) return { refAc: 0, filas: [], sacado: null, recomendados: [], umbral: 0, refMod: 0, hipotetico: bloqueado };
   const desc = (ms: number[]) => [...ms].sort((a, b) => perd[b] - perd[a]), act = es.optimized;
@@ -83,7 +83,7 @@ export function escenariosInforme(lay: Layout, fdiff: number[], sp: SimParams, e
 }
 
 /** Suma en cada fila su energía DC y AC del año; si se pasa la fila actual, devuelve también la energía AC sin sombra. */
-function anio(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup, steps: Step[], filas: Fila[], actual: Fila | null, onProgress: (f: number) => void): number {
+function anio(lay: Layout, fdiff: Difusa, sp: SimParams, es: ElecSetup, steps: Step[], filas: Fila[], actual: Fila | null, onProgress: (f: number) => void): number {
   const every = Math.max(1, Math.floor(steps.length / 25));
   let refAc = 0;
   steps.forEach((st, k) => {

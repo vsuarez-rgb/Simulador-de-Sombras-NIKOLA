@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { elecSetup } from '../../sim/useSim';
 import { stepThermal } from '../electrical';
-import { computeStep, diffuseShading, horizonEl, iamAshrae, iamDiffuse, sunVector, type Horizonte } from '../engine';
+import { computeStep, difusaMes, diffuseShading, horizonEl, iamAshrae, iamDiffuse, sunVector, type Horizonte } from '../engine';
 import { buildLayout, defaultProject, exampleProject, PERDIDAS_DEFAULT, ucDefault, uid, type Field, type Project } from '../project';
 import { cadenaAC, cadenaCompleta, prMensual, simulateYearClear, simulateYearWeather } from '../sim';
 import { parseWeather } from '../weather';
@@ -116,7 +116,7 @@ describe('horizonte lejano', () => {
   it('el cielo bajo el horizonte se suma a la difusa bloqueada', () => {
     const { lay } = buildLayout(exampleProject());
     const sin = diffuseShading(lay), con = diffuseShading(lay, HORIZONTE);
-    sin.forEach((x, i) => expect(con[i]).toBeGreaterThan(x));
+    sin.forEach((_, i) => expect(difusaMes(con, i, 1)).toBeGreaterThan(difusaMes(sin, i, 1)));
   });
 });
 

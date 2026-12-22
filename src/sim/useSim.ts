@@ -1,11 +1,11 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { clearSky, computeStep, dayOfYear, diffuseShading, sunPosition, sunVector, type Layout, type ModStep } from '../engine/engine';
+import { clearSky, computeStep, dayOfYear, diffuseShading, sunPosition, sunVector, type Difusa, type Layout, type ModStep } from '../engine/engine';
 import { buildLayout, lidTotal, optimizerOf, resolveStrings, ucOf, type FieldInfo, type Project, type ResolvedStrings } from '../engine/project';
 import { applyModuleLoss, fitCell, type ElecSetup, type SisSetup } from '../engine/electrical';
 import { useStore } from '../store';
 
 export interface SimCtx {
-  lay: Layout; fieldInfo: FieldInfo[]; fdiff: number[];
+  lay: Layout; fieldInfo: FieldInfo[]; fdiff: Difusa;
   sun: { el: number; az: number; vec: [number, number, number]; dni: number; ghi: number };
   instant: ModStep[] | null;
   rs: ResolvedStrings; es: ElecSetup;
@@ -20,7 +20,7 @@ export function useSimState(): SimCtx {
   const { lay, fieldInfo } = useMemo(() => buildLayout(project), [project]);
   // El factor de difusa es caro: se recalcula con un pequeño retardo tras cada cambio
   const horizonte = project.site.horizonte ?? null;
-  const [fdiff, setFdiff] = useState<number[]>(() => diffuseShading(lay, horizonte));
+  const [fdiff, setFdiff] = useState<Difusa>(() => diffuseShading(lay, horizonte));
   useEffect(() => {
     if (fdiff.length !== lay.modules.length) setFdiff(lay.modules.map(() => 0));
     const t = setTimeout(() => setFdiff(diffuseShading(lay, horizonte)), 250);
@@ -35,7 +35,7 @@ export function useSimState(): SimCtx {
   const instant = useMemo(() => {
     if (sun.el <= 0 || fdiff.length !== lay.modules.length) return null;
     const { y, m, d } = parseFecha(fecha);
-    const res = computeStep(lay, sun.vec, sun.irr, fdiff, { albedo: project.site.albedo, sub, doy: dayOfYear(y, m, d), el: sun.el, soil: project.elec.perdidas.suciedad[m - 1], horizon: horizonte });
+    const res = computeStep(lay, sun.vec, sun.irr, fdiff, { albedo: project.site.albedo, sub, doy: dayOfYear(y, m, d), el: sun.el, soil: project.elec.perdidas.suciedad[m - 1], horizon: horizonte, mes: m });
     return applyModuleLoss(lay, res, fitCell(project.modulo));
   }, [lay, fdiff, sun, sub, project.site.albedo, project.modulo, project.elec.perdidas, horizonte, fecha]);
   const { rs, es } = useMemo(() => elecSetup(project, lay), [project, lay]);

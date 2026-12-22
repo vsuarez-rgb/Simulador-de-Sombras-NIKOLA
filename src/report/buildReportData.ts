@@ -3,10 +3,11 @@
 import { invById, OPTIMIZADORES, panelById, vocCold } from '../engine/catalog';
 import type { Layout } from '../engine/engine';
 import { add, mul } from '../engine/engine';
-import { cablePoints, lidTotal, obstacleOutline, optimizerOf, toWorld, ucOf, type FieldInfo, type Obstacle, type Project, type ResolvedStrings, type Volume } from '../engine/project';
+import { cablePoints, lidTotal, obstacleOutline, optimizerOf, toWorld, transDe, ucOf, type FieldInfo, type Obstacle, type Project, type ResolvedStrings, type Volume } from '../engine/project';
 import type { EscenariosInforme } from '../engine/escenarios';
 import { perdidaTotal, type IrrMes, type YearResult } from '../engine/sim';
 import { centralModule, horizonMask } from '../sim/horizon';
+import { MESES } from '../sim/sunpath';
 import { DIAS, dms, num, numeroInforme, pct, suma } from './fmt';
 import { decidir } from './veredicto';
 import { calc, entrada, noModelado, supuesto, type Comparacion, type Dato, type Fila, type Kpi, type ModuloRep, type P2, type Paso, type Planta, type Produccion, type Referencia, type ReportData, type Serie, type StringRep, type TablaInclinado } from './types';
@@ -232,6 +233,7 @@ export function buildReportData(q: ReportInput): ReportData {
     site: p.site, anio: q.anio,
     emplazamiento, sistema, agrupado: por, campos, kpis, planta: plantaDe(p, lay, grupoDe),
     notaHorizonte: 'Zona gris: casa, objetos y otros campos que tapan el cielo, calculados con el mismo trazado de rayos de la simulación. '
+      + (p.obstacles.some(o => o.tipo === 'arbol' && transDe(o)) ? 'Las copas que dejan pasar luz se dibujan completas; en el cálculo solo quitan la parte que retienen cada mes. ' : '')
       + (p.site.horizonte ? `Incluye el horizonte lejano (cerros): perfil de ${p.site.horizonte.fuente}.` : 'El horizonte lejano (cerros) no está incluido: no se cargó su perfil (paso Sitio).') + ' Horas en la zona horaria del proyecto.',
     horizontes: grupos.map(g => { const i = centralModule(lay, g.ids); return { campo: g.nombre, modulo: lay.modules[i].id, mask: horizonMask(lay, i, p.site.horizonte) }; }),
     clima, inclinado, produccion: prod, arbol, modulos, perdidaModulo: Y.mods.map(m => m.perdElec), strings, avisosElec,
@@ -259,6 +261,7 @@ export function comparar(r: Referencia, inc: TablaInclinado[], prod: Produccion 
 
 function textos({ project: p, year: Y, rs }: ReportInput): Pick<ReportData, 'metodos' | 'supuestos' | 'limitaciones'> {
   const e = p.elec, mod = p.modulo, opt = OPTIMIZADORES.find(o => o.id === e.optModelo), n = Y.entradas.sub ** 2;
+  const arboles = p.obstacles.filter(o => o.tipo === 'arbol'), luz = arboles.flatMap((o, i) => { const t = transDe(o); return t ? [{ n: `${i + 1} (${num(o.alto, 1)} m)`, t }] : []; });
   return {
     metodos: [
       `Posición del sol: ecuaciones NOAA. Paso de tiempo: ${Y.entradas.paso}; se descartan instantes con el sol a menos de 0,5° de elevación.`,
@@ -276,6 +279,7 @@ function textos({ project: p, year: Y, rs }: ReportInput): Pick<ReportData, 'met
       `Eficiencia del inversor: ${pct(e.invEta)}${invById(e.invModelo)?.etaEuro != null ? ' (europea, de la ficha)' : ' (supuesto: falta la eficiencia de la ficha Huawei)'}.`,
       ...(Y.elec && Y.elec.sis.ac > 0 ? [`Cifra conservadora: ${num(Y.elec.sis.ac * (1 - e.perdidas.margen))} kWh/año = producción esperada × (1 − ${pct(e.perdidas.margen)}). Es un margen de incertidumbre, no una pérdida física.`] : []),
       `Uc térmico por campo: ${p.fields.map(f => `${f.nombre} ${ucOf(f)} W/m²·K${f.uc != null ? ' (editado)' : ''}`).join('; ')}.`,
+      ...luz.map(({ n, t }) => `Luz que pasa por la copa del árbol ${n} (dato ingresado, no medido): ${t.map((x, i) => `${MESES[i].toLowerCase()} ${pct(x)}`).join(', ')}.`),
       `Albedo del suelo: ${num(p.site.albedo, 2)}.`,
       'Voc en frío a −5 °C de celda.',
       ...(rs.optimized.length || rs.compat.nivel !== 'bloqueado' ? [`Eficiencia del optimizador${opt ? ` (${opt.nombre})` : ''}: ${pct(e.optEff)}.`] : []),
@@ -283,7 +287,9 @@ function textos({ project: p, year: Y, rs }: ReportInput): Pick<ReportData, 'met
     ],
     limitaciones: [
       `No se modelan: ${p.site.horizonte ? '' : 'horizonte lejano (no se cargó el perfil), '}pérdida espectral ni la eficiencia del inversor según su carga (se usa una constante).`,
-      'Los árboles son esferas opacas, sin hojas ni transparencia según la estación.',
+      ...(arboles.length ? [luz.length
+        ? `La copa de cada árbol es una esfera que deja pasar el mismo porcentaje de luz en todo su volumen y durante todo el mes; la luz que pasa se reparte pareja en las celdas, sin manchas de sol y sombra.${luz.length < arboles.length ? ` ${arboles.length - luz.length} de ${arboles.length} árboles son opacos todo el año.` : ''}`
+        : 'Los árboles son esferas opacas todo el año, sin transparencia según la estación.'] : []),
       mod.tipo === 'half' ? 'Las celdas half-cut se modelan como dos mitades en paralelo por cada diodo bypass.' : 'El módulo se modela con celdas enteras; si es half-cut, la pérdida por sombra parcial queda sobrestimada.',
       ...(mod.bifacial > 0 ? ['La ganancia por la cara trasera del módulo bifacial no se calcula.'] : []),
       'Las celdas sombreadas no se modelan en ruptura inversa. La temperatura de cada módulo depende de su irradiancia y su montaje, pero se aplica como un factor común por hora.',

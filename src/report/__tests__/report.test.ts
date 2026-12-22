@@ -111,6 +111,12 @@ describe('avisos y casos especiales', { timeout: 60000 }, () => {
     const con = informe(p => ({ ...p, site: { ...p.site, horizonte: { fuente: 'PVGIS v5.3', lat: p.site.lat, lon: p.site.lon, az: [0, 90, 180, 270], el: [5, 5, 5, 5] } } })).notaHorizonte;
     expect(con).toContain('Incluye el horizonte lejano (cerros): perfil de PVGIS v5.3'); expect(con).not.toContain('no está');
   });
+  it('árboles: opacos lo dice como limitación; con luz por mes lista los 12 porcentajes usados', () => {
+    const d = informe(); expect(d.limitaciones.join()).toContain('esferas opacas todo el año'); expect(d.supuestos.join()).not.toContain('copa del árbol');
+    const trans = Array.from({ length: 12 }, (_, i) => (i === 6 ? 0.45 : 0.1)), c = informe(p => ({ ...p, obstacles: p.obstacles.map(o => (o.tipo === 'arbol' ? { ...o, trans } : o)) }));
+    expect(c.supuestos.join()).toMatch(/copa del árbol 1 .*no medido.*jun 10.*jul 45.*ago 10/);
+    expect(c.limitaciones.join()).not.toContain('opacas'); expect(c.notaHorizonte).toContain('se dibujan completas');
+  });
   it('varios campos: una tabla y un horizonte por campo', () => {
     const d = informe(p => ({ ...p, fields: [...p.fields, { ...p.fields[0], id: 'z', nombre: 'Suelo', vol: undefined, montaje: 'inclinada', tilt: 20, azim: 40, x: 0, y: 14, altura: 0.6 }] }));
     expect(d.inclinado.map(t => t.campo)).toEqual(['Techo norte', 'Suelo']); expect(d.horizontes).toHaveLength(2);

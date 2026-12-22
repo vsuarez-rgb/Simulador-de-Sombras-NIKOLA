@@ -59,7 +59,23 @@ export interface Obstacle {
   id: string; tipo: ObsType; x: number; y: number; alto: number; ancho: number; largo: number; rot: number; copa: number;
   /** solo ladera: inclinación del terreno (°). En la ladera, x e y son el centro del pie y rot el azimut hacia donde sube (0 = norte, horario) */
   pend?: number;
+  /** solo árbol: fracción de la luz que atraviesa la copa cada mes (12 valores 0..1, enero primero); sin ella, copa opaca todo el año */
+  trans?: number[];
 }
+/**
+ * Punto de partida EDITABLE de un árbol caduco. Sin hojas pasa cerca del 50 % de la directa (52 % medido en promedio en castaño
+ * de Indias, tilo y abedul) y con hojas entre 5 y 15 % (Larsson 2009, SLU, stud.epsilon.slu.se/3175). Son especies y clima de
+ * Suecia: no hay fuente para especies chilenas. Los meses de brotación y caída, y el valor intermedio, son un supuesto.
+ */
+export const LUZ_CADUCO = { conHojas: 0.1, cambio: 0.3, sinHojas: 0.5 };
+/** Los 12 valores de partida (enero primero): hojas de noviembre a abril, cambio en mayo y octubre; medio año corrido en el hemisferio norte. */
+export function transCaduco(lat: number): number[] {
+  const { conHojas: h, cambio: c, sinHojas: s } = LUZ_CADUCO, sur = [h, h, h, h, c, s, s, s, s, c, h, h];
+  return lat > 0 ? sur.map((_, i) => sur[(i + 6) % 12]) : sur;
+}
+/** Transmitancia usable de una copa: 12 valores entre 0 y 1; undefined si es opaca (o el dato guardado no sirve). */
+export const transDe = (o: Pick<Obstacle, 'trans'>) =>
+  (o.trans?.length === 12 && o.trans.every(Number.isFinite) && o.trans.some(t => t > 0) ? o.trans.map(t => Math.max(0, Math.min(1, t))) : undefined);
 export const LADERA_PEND = 30;
 /** Avance horizontal de la ladera, del pie a la cima (m). */
 export const laderaFondo = (o: Pick<Obstacle, 'alto' | 'pend'>) => o.alto / Math.tan(Math.min(89, Math.max(1, o.pend ?? LADERA_PEND)) * D2R);
@@ -774,8 +790,8 @@ export function obstaclePrims(p: Project, ob: Obstacle): Prim[] {
       return [t(A0, A1, C1), t(A0, C1, C0), t(B1, B0, C0), t(B1, C0, C1), t(A0, C0, B0), t(A1, B1, C1)];
     }
     case 'arbol': {
-      const r = ob.copa / 2, cy = y0 + ob.alto - r;
-      return [{ type: 'sph', c: [x, cy, z], r, kind: 'copa' }, { type: 'cyl', c: [x, z], r: 0.15, y0, y1: Math.max(y0 + 0.1, cy - r * 0.5), kind: 'tronco' }];
+      const r = ob.copa / 2, cy = y0 + ob.alto - r, trans = transDe(ob);
+      return [{ type: 'sph', c: [x, cy, z], r, kind: 'copa', ...(trans ? { trans } : {}) }, { type: 'cyl', c: [x, z], r: 0.15, y0, y1: Math.max(y0 + 0.1, cy - r * 0.5), kind: 'tronco' }];
     }
     case 'poste':
       return [{ type: 'cyl', c: [x, z], r: Math.max(0.05, ob.ancho / 2), y0, y1: y0 + ob.alto, kind: 'poste' }];

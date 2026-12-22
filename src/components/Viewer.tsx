@@ -131,11 +131,15 @@ type ClickFn = (e: ThreeEvent<MouseEvent>) => void;
 
 type MeshEv = { onPointerDown?: (e: ThreeEvent<PointerEvent>) => void; onPointerOver?: (e: ThreeEvent<PointerEvent>) => void; onPointerOut?: () => void };
 function PrimMesh({ p, selected, onClick, ev }: { p: Prim; selected?: boolean; onClick?: ClickFn; ev?: MeshEv }) {
+  // copa que deja pasar luz: más transparente mientras más pase en el mes elegido
+  const trans = p.type === 'sph' ? p.trans : undefined, luz = useStore(s => (trans ? trans[parseFecha(s.fecha).m - 1] : 0));
   const mat = useMemo(() => {
     const base = (MAT as Record<string, THREE.MeshStandardMaterial>)[p.kind] ?? MAT.edificio;
-    if (!selected) return base;
-    const m = base.clone(); m.emissive = SEL_EMISSIVE; m.emissiveIntensity = 0.25; return m;
-  }, [p.kind, selected]);
+    if (!selected && !luz) return base;
+    const m = base.clone(); if (selected) { m.emissive = SEL_EMISSIVE; m.emissiveIntensity = 0.25; }
+    if (luz) { m.transparent = true; m.opacity = 1 - 0.8 * luz; m.depthWrite = false; }
+    return m;
+  }, [p.kind, selected, luz]);
   if (p.type === 'box') return (
     <mesh position={p.c} rotation={[0, -(p as Box).rot * Math.PI / 180, 0]} castShadow receiveShadow material={mat} onClick={onClick} {...ev}>
       <boxGeometry args={[p.h[0] * 2, p.h[1] * 2, p.h[2] * 2]} />

@@ -1,5 +1,5 @@
 // Recomendación de optimizadores: algoritmo voraz sobre el año reducido y confirmación con el año completo.
-import { computeStep, type Layout, type ModStep } from './engine';
+import { computeStep, type Difusa, type Layout, type ModStep } from './engine';
 import { electricalStep, stepThermal, type ElecSetup } from './electrical';
 import { umbralKwh, type Umbral, type Weather } from './project';
 import { reducedYearSteps, stepOpts, weatherSteps, type SimParams, type Step } from './sim';
@@ -20,7 +20,7 @@ export interface RecResult {
 }
 
 /** Pasos con su trazado de rayos y su peso en kWh por W (incluye el factor de temperatura). */
-function prepare(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup, steps: Step[], onProgress: (f: number) => void) {
+function prepare(lay: Layout, fdiff: Difusa, sp: SimParams, es: ElecSetup, steps: Step[], onProgress: (f: number) => void) {
   const R: ModStep[][] = [], W: number[] = [], KV: number[] = [], every = Math.max(1, Math.floor(steps.length / 25));
   steps.forEach((st, k) => {
     const res = computeStep(lay, st.sv, st.irr, fdiff, stepOpts(sp, st));
@@ -37,7 +37,7 @@ function prepare(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup, ste
  * La búsqueda usa el año reducido (3 días por mes, 15 min); el resultado se confirma con el año completo
  * (clima horario si hay, si no el año despejado).
  */
-export function buscarOptimizadores(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup, y: number, umbral: Umbral, onProgress: (f: number) => void = () => {}): Pick<RecResult, 'pasos' | 'siguiente' | 'umbral' | 'refMod'> {
+export function buscarOptimizadores(lay: Layout, fdiff: Difusa, sp: SimParams, es: ElecSetup, y: number, umbral: Umbral, onProgress: (f: number) => void = () => {}): Pick<RecResult, 'pasos' | 'siguiente' | 'umbral' | 'refMod'> {
   const strung = es.strings.flatMap(s => s.mods), N = lay.modules.length;
   const red = prepare(lay, fdiff, sp, es, reducedYearSteps(sp, y), f => onProgress(0.25 * f));
   const opt = new Set<number>(), pasos: RecPaso[] = [];
@@ -59,7 +59,7 @@ export function buscarOptimizadores(lay: Layout, fdiff: number[], sp: SimParams,
   return { pasos, siguiente, umbral: u, refMod };
 }
 /** Búsqueda de optimizadores y sus escenarios con el año completo. */
-export function recommend(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup, y: number, umbral: Umbral, clima: Weather | null, onProgress: (f: number) => void = () => {}): RecResult {
+export function recommend(lay: Layout, fdiff: Difusa, sp: SimParams, es: ElecSetup, y: number, umbral: Umbral, clima: Weather | null, onProgress: (f: number) => void = () => {}): RecResult {
   const { pasos, siguiente, umbral: u, refMod } = buscarOptimizadores(lay, fdiff, sp, es, y, umbral, f => onProgress(0.8 * f)), opt = new Set(pasos.map(x => x.mi));
   onProgress(0.8);
   // confirmación: un solo trazado de rayos para todos los escenarios

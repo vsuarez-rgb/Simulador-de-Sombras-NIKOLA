@@ -13,12 +13,18 @@ export interface Module { id: string; key: string; field: number; table: number;
   /** módulo half-cut: las celdas de la grilla son medias celdas y cada grupo tiene mitad A y B sobre el eje largo */
   half?: boolean }
 export interface Box { type: 'box'; c: V3; h: V3; ex: V3; ez: V3; rot: number; kind: string }
-export interface Sph { type: 'sph'; c: V3; r: number; kind: string }
+export interface Sph { type: 'sph'; c: V3; r: number; kind: string;
+  /** copa de árbol: fracción de la luz que la atraviesa cada mes (12 valores 0..1, enero primero); sin ella es opaca */
+  trans?: number[] }
 export interface Cyl { type: 'cyl'; c: [number, number]; r: number; y0: number; y1: number; kind: string }
 export interface Tri { type: 'tri'; a: V3; e1: V3; e2: V3; kind: string; min: V3; max: V3 }
 /** Segmento cilíndrico entre a y b (cables): radio r, sin tapas. */
 export interface Seg { type: 'seg'; a: V3; b: V3; r: number; kind: string }
 export type Prim = Box | Sph | Cyl | Tri | Seg;
+/** Difusa bloqueada por módulo (fracción): un valor, o 12 (enero primero) si lo tapa una copa que deja pasar luz según el mes. */
+export type Difusa = (number | number[])[];
+/** Difusa bloqueada de un módulo en un mes (1–12). */
+export const difusaMes = (f: Difusa, mi: number, mes: number) => { const x = f[mi] ?? 0; return typeof x === 'number' ? x : x[mes - 1]; };
 export interface Layout { tables: Table[]; modules: Module[]; prims: Prim[] }
 
 export function boxPrim(c: V3, h: V3, rotDeg: number, kind: string): Box {
@@ -140,16 +146,22 @@ function hitTable(p: V3, s: V3, t: Table) {
   const a = qx * t.u[0] + qy * t.u[1] + qz * t.u[2], b = qx * t.v[0] + qy * t.v[1] + qz * t.v[2];
   return a >= 0 && a <= t.W && b >= 0 && b <= t.L;
 }
+/** true si algo se cruza con el rayo; una copa que deja pasar luz también cuenta. */
 export function occluded(p: V3, s: V3, lay: Layout, ownTable: number) {
   return occludedBy(p, s, lay.tables, lay.prims, ownTable);
 }
-function occludedBy(p: V3, s: V3, tables: Table[], prims: Prim[], ownTable: number) {
+/** Con `copas`, las copas que dejan pasar luz no detienen el rayo: se agregan ahí y el resultado solo dice si lo corta algo opaco. */
+function occludedBy(p: V3, s: V3, tables: Table[], prims: Prim[], ownTable: number, copas?: number[][]) {
   for (const t of tables) if (t.id !== ownTable && hitTable(p, s, t)) return true;
   for (const pr of prims) {
-    if (pr.type === 'tri' ? hitTri(p, s, pr) : pr.type === 'box' ? hitBox(p, s, pr) : pr.type === 'sph' ? hitSph(p, s, pr) : pr.type === 'seg' ? hitSeg(p, s, pr) : hitCyl(p, s, pr)) return true;
+    if (pr.type === 'tri' ? hitTri(p, s, pr) : pr.type === 'box' ? hitBox(p, s, pr) : pr.type === 'sph' ? hitSph(p, s, pr) : pr.type === 'seg' ? hitSeg(p, s, pr) : hitCyl(p, s, pr)) {
+      if (copas && pr.type === 'sph' && pr.trans) copas.push(pr.trans); else return true;
+    }
   }
   return false;
 }
+/** Fracción de luz que atraviesa todas las copas del rayo en un mes (1–12); cada copa se cuenta una vez, sin importar el espesor. */
+const pasaCopas = (copas: number[][], mes: number) => copas.reduce((q, t) => q * t[mes - 1], 1);
 
 // ---------- Descarte exacto de obstáculos ----------
 // Cada obstáculo se aproxima por un poliedro convexo que lo contiene (triángulo, caja, cubo de la esfera,
@@ -241,9 +253,10 @@ export const azOf = (s: V3) => ((Math.atan2(s[0], -s[2]) * R2D) % 360 + 360) % 3
 
 /**
  * Fracción de la difusa isotrópica bloqueada para cada módulo (ponderada por coseno): objetos cercanos (trazado de rayos)
- * y, si se da, el horizonte lejano (la parte de cada banda de 6° de elevación que queda bajo él).
+ * y, si se da, el horizonte lejano (la parte de cada banda de 6° de elevación que queda bajo él). Los rayos se trazan una
+ * sola vez: donde solo hay copas que dejan pasar luz, el mismo rayo se pondera con la fracción de cada mes.
  */
-export function diffuseShading(lay: Layout, horizonte?: Horizonte | null): number[] {
+export function diffuseShading(lay: Layout, horizonte?: Horizonte | null): Difusa {
   const dirs: [V3, number, number][] = [], BANDA = 6;
   for (let el = BANDA / 2; el < 90; el += BANDA) for (let az = 0; az < 360; az += 10) {
     const hz = horizonte ? Math.max(0, Math.min(1, (horizonEl(horizonte, az) - (el - BANDA / 2)) / BANDA)) : 0;
@@ -253,14 +266,19 @@ export function diffuseShading(lay: Layout, horizonte?: Horizonte | null): numbe
     const n = lay.tables[m.table].n;
     const pts = [[m.nu / 2 - 0.5, m.nv / 2 - 0.5], [0, 0], [m.nu - 1, 0], [0, m.nv - 1], [m.nu - 1, m.nv - 1]];
     let tot = 0, blk = 0;
+    const porMes = new Float64Array(12), copas: number[][] = []; let varia = false;
     for (const [iu, iv] of pts) {
       const p = cellPoint(lay, m, iu, iv);
       for (const [s, w0, hz] of dirs) {
         const w = w0 * dot(s, n); if (w <= 0) continue;
-        tot += w; blk += w * (hz >= 1 || occluded(p, s, lay, m.table) ? 1 : hz);
+        tot += w; copas.length = 0;
+        if (hz >= 1 || occludedBy(p, s, lay.tables, lay.prims, m.table, copas)) blk += w;
+        else if (!copas.length) blk += w * hz;
+        else { varia = true; for (let i = 0; i < 12; i++) porMes[i] += w * (1 - (1 - hz) * pasaCopas(copas, i + 1)); }
       }
     }
-    return tot > 0 ? blk / tot : 0;
+    if (!(tot > 0)) return 0;
+    return varia ? Array.from(porMes, x => (blk + x) / tot) : blk / tot;
   });
 }
 
@@ -331,10 +349,12 @@ export interface StepOpts {
   soil?: number;
   /** horizonte lejano: con el sol bajo él no hay directa ni circunsolar (la difusa que tapa va en fdiff) */
   horizon?: Horizonte | null;
+  /** mes (1–12), para las copas que dejan pasar luz según la estación; por defecto enero */
+  mes?: number;
 }
 /**
  * Un instante. Por módulo:
- *  - cells: fracción sombreada de cada celda (0..1)
+ *  - cells: fracción de la directa que no llega a cada celda (0..1): superficie tapada y, tras una copa, la luz que esta retiene
  *  - Gbc: componente "direccional" (directa + circunsolar) que se sombrea celda a celda
  *  - Gdu: componente uniforme (difusa isotrópica + horizonte, ya descontado el cielo bloqueado, + albedo)
  *  - Gref: irradiancia total sin ninguna sombra (Gtot es la misma)
@@ -349,8 +369,8 @@ export interface ModStep {
   geom: number; Gb: number; Gbc: number; Gdu: number; Gref: number; GdLost: number; Gtot: number; Psh: number; cells: Float32Array; Isub: number[];
   G0: number; Gb0: number; Gef0: number; Giam: number; G0nh: number;
 }
-export function computeStep(lay: Layout, sv: V3, irr: Irr, fdiff: number[], opts: StepOpts = {}): ModStep[] {
-  const albedo = opts.albedo ?? 0.2, sub = opts.sub ?? 2, conIam = opts.iam ?? true, ks = 1 - Math.max(0, Math.min(1, opts.soil ?? 0));
+export function computeStep(lay: Layout, sv: V3, irr: Irr, fdiff: Difusa, opts: StepOpts = {}): ModStep[] {
+  const albedo = opts.albedo ?? 0.2, sub = opts.sub ?? 2, conIam = opts.iam ?? true, mes = opts.mes ?? 1, ks = 1 - Math.max(0, Math.min(1, opts.soil ?? 0));
   const el = opts.el ?? Math.asin(Math.max(-1, Math.min(1, sv[1]))) * R2D;
   const { F1, F2 } = opts.doy != null ? perezF(irr, el, opts.doy) : { F1: 0, F2: 0 };
   const cz = Math.max(Math.cos(85 * D2R), sv[1]);
@@ -379,7 +399,7 @@ export function computeStep(lay: Layout, sv: V3, irr: Irr, fdiff: number[], opts
     if (cand.length) {
       // punto de muestra = O + u·a + v·b (O sobre la mesa, 5 mm hacia afuera); solo se trazan rayos contra los
       // obstáculos cuya caja de sombra contiene el punto
-      const cw = m.mw / m.nu, ch = m.ml / m.nv, O = add(t.P, mul(t.n, 0.005)), pt: V3 = [0, 0, 0], tb: Table[] = [], pb: Prim[] = [];
+      const cw = m.mw / m.nu, ch = m.ml / m.nv, O = add(t.P, mul(t.n, 0.005)), pt: V3 = [0, 0, 0], tb: Table[] = [], pb: Prim[] = [], copas: number[][] = [];
       for (let iv = 0; iv < m.nv; iv++) for (let iu = 0; iu < m.nu; iu++) {
         const ca0 = m.a0 + iu * cw, cb0 = m.b0 + iv * ch;
         let any = false;
@@ -392,12 +412,13 @@ export function computeStep(lay: Layout, sv: V3, irr: Irr, fdiff: number[], opts
           for (const c of cand) if (a >= c.box[0] && a <= c.box[1] && b >= c.box[2] && b <= c.box[3]) { if (c.table) tb.push(c.table); else pb.push(c.prim!); }
           if (!tb.length && !pb.length) continue;
           pt[0] = O[0] + t.u[0] * a + t.v[0] * b; pt[1] = O[1] + t.u[1] * a + t.v[1] * b; pt[2] = O[2] + t.u[2] * a + t.v[2] * b;
-          if (occludedBy(pt, sv, tb, pb, m.table)) k++;
+          copas.length = 0;
+          k += occludedBy(pt, sv, tb, pb, m.table, copas) ? 1 : 1 - pasaCopas(copas, mes);
         }
         if (k) { cells[iv * m.nu + iu] = k / ns; shaded += k / ns; }
       }
     }
-    const fd = fdiff[mi] ?? 0;
+    const fd = difusaMes(fdiff, mi, mes);
     const Gbc = Gb + Gcirc;
     const Gdu = Math.max(0, (Giso + Ghor) * (1 - fd) + Gr);
     const Gref = Math.max(0, Gbc + Giso + Ghor + Gr);
