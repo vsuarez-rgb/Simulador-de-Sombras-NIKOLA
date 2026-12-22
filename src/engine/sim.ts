@@ -12,9 +12,17 @@ export interface Perdidas { irr: number; mod: number; str: number; win: number }
 export interface DayProfile extends Perdidas { h: number; sombra: number; poa: number }
 /** Por mes: fracción de luz directa tapada, energía DC real (kwh) y sin sombra (ref), en kWh. */
 export interface MonthStat extends Perdidas { sombra: number; kwh: number; ref: number }
+/**
+ * Energías (kWh) de la cadena de pérdidas físicas fuera de la sombra, para los módulos en strings. Cada una parte de la anterior:
+ *  nom – cada módulo en su MPP con la irradiancia en el plano sin sombra y sin IAM
+ *  iam – con la pérdida por reflexión (IAM); de aquí se llega a ElecResult.ref
+ */
+export interface SisEnergias { nom: number; iam: number }
 export interface ElecResult {
   // energías anuales (o del día) en kWh DC, en el orden de la cadena de pérdidas (ver StepElec)
   ref: number; irr: number; modMpp: number; free: number; actual: number; noOpt: number; allOpt: number;
+  /** cadena de pérdidas físicas fuera de la sombra (IAM…) */
+  sis: SisEnergias;
   strings: { name: string; n: number; mppt: number; actual: number; modMpp: number; irr: number; ref: number; vmpMax: number }[];
   /** por módulo (kWh): MPP propio, referencia sin sombra, cambio al sacarlo (−aporte neto), ganancia con optimizador y sin sombra */
   mods: ElecMod[];
@@ -53,7 +61,7 @@ function newElec(lay: Layout, es: ElecSetup | null): ElecResult | null {
   if (!es) return null;
   const vmp = uniformMpp(1000, es.cell).v;
   return {
-    ref: 0, irr: 0, modMpp: 0, free: 0, actual: 0, noOpt: 0, allOpt: 0,
+    ref: 0, irr: 0, modMpp: 0, free: 0, actual: 0, noOpt: 0, allOpt: 0, sis: { nom: 0, iam: 0 },
     strings: es.strings.map(s => ({ name: s.name, n: s.mods.length, mppt: s.mppt, actual: 0, modMpp: 0, irr: 0, ref: 0, vmpMax: 0 })),
     mods: lay.modules.map((_, i) => {
       const s = es.strings.findIndex(x => x.mods.includes(i));
@@ -74,16 +82,18 @@ export function run(lay: Layout, fdiff: number[], sp: SimParams, steps: Step[], 
   const every = Math.max(1, Math.floor(steps.length / 50));
   steps.forEach((st, k) => {
     const res = computeStep(lay, st.sv, st.irr, fdiff, { albedo: sp.albedo, sub: sp.sub, doy: st.doy, el: st.el });
+    // irradiación en el plano sin IAM (lo que mediría un piranómetro en el plano del módulo)
     res.forEach((r, i) => {
-      const M = irr[i], q = st.month - 1, w = st.w / 1000, ef = r.Gbc * (1 - r.geom) + r.Gdu;
+      const M = irr[i], q = st.month - 1, w = st.w / 1000, ef = r.Gef0;
       const alb = st.irr.ghi * sp.albedo * (1 - lay.tables[lay.modules[i].table].n[1]) / 2;
-      M.ref[q] += r.Gref * w; M.ef[q] += ef * w; M.alb[q] += alb * w; M.dif[q] += Math.max(0, ef - r.Gb * (1 - r.geom) - alb) * w;
+      M.ref[q] += r.G0 * w; M.ef[q] += ef * w; M.alb[q] += alb * w; M.dif[q] += Math.max(0, ef - r.Gb0 * (1 - r.geom) - alb) * w;
     });
     let ch = zero(), step: StepElec | undefined;
     if (es && E) {
       const gAvg = res.reduce((s, r) => s + r.Gref, 0) / Math.max(1, res.length), tf = tempFactor(es, st.ta, gAvg), w = (st.w * tf) / 1000;
       const el = electricalStep(lay, res, es, marginal, undefined, voltFactor(es, st.ta, gAvg));
       step = el;
+      for (const s of es.strings) for (const mi of s.mods) { E.sis.nom += uniformMpp(res[mi].G0, es.cell).p * w; E.sis.iam += uniformMpp(res[mi].Giam, es.cell).p * w; }
       E.ref += el.ref * w; E.irr += el.irr * w; E.modMpp += el.modMpp * w; E.free += el.free * w; E.actual += el.actual * w; E.noOpt += el.noOpt * w; E.allOpt += el.allOpt * w;
       el.strings.forEach((s, i) => {
         const S = E.strings[i]; S.actual += s.actual * w; S.modMpp += s.modMpp * w; S.irr += s.irr * w; S.ref += s.ref * w;

@@ -265,7 +265,45 @@ export function perezF(irr: Irr, el: number, doy: number) {
   return { F1: Math.max(0, f[0] + f[1] * delta + f[2] * z), F2: f[3] + f[4] * delta + f[5] * z };
 }
 
-export interface StepOpts { albedo?: number; sub?: number; doy?: number; el?: number }
+// ---------- Pérdida por reflexión (IAM) ----------
+/** Coeficiente b0 del modelo ASHRAE. */
+export const IAM_B0 = 0.05;
+/** IAM ASHRAE: 1 − b0·(1/cos θ − 1), recortado a [0, 1]. */
+export function iamAshrae(cosT: number, b0 = IAM_B0) {
+  if (cosT <= 0) return 0;
+  return Math.max(0, Math.min(1, 1 - b0 * (1 / cosT - 1)));
+}
+/**
+ * IAM equivalente de la difusa para un plano inclinado (°): promedio de IAM(θ) ponderado por cos θ sobre la parte del
+ * cielo (sky), del suelo (gnd) y de la banda del horizonte (hor) que ve el plano. Integración numérica a 1°.
+ */
+const iamDiffCache = new Map<number, { sky: number; gnd: number; hor: number }>();
+export function iamDiffuse(tiltDeg: number, b0 = IAM_B0) {
+  const key = Math.round(tiltDeg * 10) / 10 + b0 * 1e6;
+  const hit = iamDiffCache.get(key); if (hit) return hit;
+  const b = (Math.round(tiltDeg * 10) / 10) * D2R, nx = Math.sin(b), ny = Math.cos(b);
+  let sN = 0, sD = 0, gN = 0, gD = 0, hN = 0, hD = 0;
+  for (let a = 0.5; a < 360; a += 1) {
+    const ca = Math.cos(a * D2R);
+    for (let e = -89.5; e < 90; e += 1) {
+      const ce = Math.cos(e * D2R), c = nx * ce * ca + ny * Math.sin(e * D2R); // cos θ entre la dirección y la normal
+      if (c <= 0) continue;
+      const w = c * ce, f = iamAshrae(c, b0) * w; // dΩ ∝ cos(elevación)
+      if (e > 0) { sN += f; sD += w; } else { gN += f; gD += w; }
+    }
+    const c0 = nx * ca; // banda del horizonte (elevación 0)
+    if (c0 > 0) { hN += iamAshrae(c0, b0) * c0; hD += c0; }
+  }
+  const out = { sky: sD > 0 ? sN / sD : 1, gnd: gD > 0 ? gN / gD : 1, hor: hD > 0 ? hN / hD : 1 };
+  iamDiffCache.set(key, out);
+  return out;
+}
+
+export interface StepOpts {
+  albedo?: number; sub?: number; doy?: number; el?: number;
+  /** pérdida por reflexión (IAM ASHRAE); por defecto sí */
+  iam?: boolean;
+}
 /**
  * Un instante. Por módulo:
  *  - cells: fracción sombreada de cada celda (0..1)
@@ -273,10 +311,17 @@ export interface StepOpts { albedo?: number; sub?: number; doy?: number; el?: nu
  *  - Gdu: componente uniforme (difusa isotrópica + horizonte, ya descontado el cielo bloqueado, + albedo)
  *  - Gref: irradiancia total sin ninguna sombra (Gtot es la misma)
  *  - Psh: irradiancia equivalente; la pérdida eléctrica del módulo es 1 − Psh/Gtot
+ * Gb, Gbc, Gdu, Gref, Gtot y GdLost ya incluyen el IAM: lo que entra al modelo eléctrico. Sin IAM:
+ *  - G0: irradiancia en el plano sin sombra (lo que mide un piranómetro en el plano)
+ *  - Gb0: directa en el plano; Gef0: la que llega con la sombra cercana (directa y circunsolar por celda, difusa bloqueada)
+ * Giam: G0 con IAM (sin sombra); hoy es igual a Gref.
  */
-export interface ModStep { geom: number; Gb: number; Gbc: number; Gdu: number; Gref: number; GdLost: number; Gtot: number; Psh: number; cells: Float32Array; Isub: number[] }
+export interface ModStep {
+  geom: number; Gb: number; Gbc: number; Gdu: number; Gref: number; GdLost: number; Gtot: number; Psh: number; cells: Float32Array; Isub: number[];
+  G0: number; Gb0: number; Gef0: number; Giam: number;
+}
 export function computeStep(lay: Layout, sv: V3, irr: Irr, fdiff: number[], opts: StepOpts = {}): ModStep[] {
-  const albedo = opts.albedo ?? 0.2, sub = opts.sub ?? 2;
+  const albedo = opts.albedo ?? 0.2, sub = opts.sub ?? 2, conIam = opts.iam ?? true;
   const el = opts.el ?? Math.asin(Math.max(-1, Math.min(1, sv[1]))) * R2D;
   const { F1, F2 } = opts.doy != null ? perezF(irr, el, opts.doy) : { F1: 0, F2: 0 };
   const cz = Math.max(Math.cos(85 * D2R), sv[1]);
@@ -285,14 +330,18 @@ export function computeStep(lay: Layout, sv: V3, irr: Irr, fdiff: number[], opts
   return lay.modules.map((m, mi) => {
     const t = lay.tables[m.table], cb = t.n[1], sb = Math.sqrt(Math.max(0, 1 - cb * cb));
     const cosAOI = dot(sv, t.n);
-    const Gb = sv[1] > 0 ? irr.dni * Math.max(0, cosAOI) : 0;
-    const Giso = irr.dhi * (1 - F1) * (1 + cb) / 2;
-    const Gcirc = irr.dhi * F1 * Math.max(0, cosAOI) / cz;
-    const Ghor = irr.dhi * F2 * sb;
-    const Gr = irr.ghi * albedo * (1 - cb) / 2;
+    // sin IAM
+    const Gb0 = sv[1] > 0 ? irr.dni * Math.max(0, cosAOI) : 0;
+    const Giso0 = irr.dhi * (1 - F1) * (1 + cb) / 2;
+    const Gcirc0 = irr.dhi * F1 * Math.max(0, cosAOI) / cz;
+    const Ghor0 = irr.dhi * F2 * sb;
+    const Gr0 = irr.ghi * albedo * (1 - cb) / 2;
+    // con IAM: directa y circunsolar con θ = AOI; difusa y albedo con el equivalente integrado según la inclinación
+    const kb = conIam ? iamAshrae(cosAOI) : 1, kd = conIam ? iamDiffuse(Math.acos(Math.max(-1, Math.min(1, cb))) * R2D) : { sky: 1, gnd: 1, hor: 1 };
+    const Gb = Gb0 * kb, Gcirc = Gcirc0 * kb, Giso = Giso0 * kd.sky, Ghor = Ghor0 * kd.hor, Gr = Gr0 * kd.gnd;
     const nc = m.nu * m.nv, cells = new Float32Array(nc);
     let shaded = 0;
-    const cand = Gb > 0 ? candidates(lay, mi, sv) : [];
+    const cand = Gb0 > 0 ? candidates(lay, mi, sv) : [];
     if (cand.length) {
       // punto de muestra = O + u·a + v·b (O sobre la mesa, 5 mm hacia afuera); solo se trazan rayos contra los
       // obstáculos cuya caja de sombra contiene el punto
@@ -330,7 +379,10 @@ export function computeStep(lay: Layout, sv: V3, irr: Irr, fdiff: number[], opts
     const Isub = m.half ? mA.map((a, k) => (a + mB[k]) / 2) : mA;
     let best = 0;
     for (const I of Isub) { let c = 0; for (const J of Isub) if (J >= I - 1e-9) c++; best = Math.max(best, I * c); }
-    return { geom: Gb > 0 ? shaded / nc : 0, Gb, Gbc, Gdu, Gref, GdLost: (Giso + Ghor) * fd, Gtot: Gref, Psh: best / 3, cells, Isub };
+    const geom = Gb0 > 0 ? shaded / nc : 0;
+    const G0 = Math.max(0, Gb0 + Gcirc0 + Giso0 + Ghor0 + Gr0);
+    const Gef0 = Math.max(0, (Gb0 + Gcirc0) * (1 - geom) + (Giso0 + Ghor0) * (1 - fd) + Gr0);
+    return { geom, Gb, Gbc, Gdu, Gref, GdLost: (Giso + Ghor) * fd, Gtot: Gref, Psh: best / 3, cells, Isub, G0, Gb0, Gef0, Giam: Gref };
   });
 }
 
