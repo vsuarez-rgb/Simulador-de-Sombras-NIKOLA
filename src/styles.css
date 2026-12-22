@@ -337,3 +337,8 @@ td.sindato[title]{min-width:112px}
 .enwrap{position:relative}
 .entip{position:absolute;top:8px;width:160px;background:var(--azulb);border:1px solid var(--linea);border-radius:8px;padding:6px 8px;font-size:11px;line-height:1.45;color:var(--txt2);pointer-events:none;z-index:2}
 table.enmes{font-size:10px}
+/* ventana del informe PDF */
+.modalbox.informe{width:min(520px,100%)}
+.informe details{margin:12px 0}
+.informe summary{cursor:pointer;font-size:12px;color:var(--am)}
+.informe label{margin-top:8px}

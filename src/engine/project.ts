@@ -78,6 +78,8 @@ export interface ElecConfig {
 export interface Umbral { modo: 'auto' | 'kwh' | 'economico'; kwh: number; costo: number; tarifa: number; anios: number }
 export interface Weather {
   nombre: string; fuente: string; tz: number; offset: number; lat?: number; lon?: number;
+  /** años de los datos, p. ej. «2005–2016» (en un TMY cada mes puede venir de un año distinto); falta en proyectos guardados antes */
+  periodo?: string;
   // horas UTC del año: mes, día, hora UTC decimal (centro del intervalo), irradiancias W/m², temperatura °C
   m: number[]; d: number[]; h: number[]; ghi: number[]; dni: number[]; dhi: number[]; ta: number[];
 }

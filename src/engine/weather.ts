@@ -21,7 +21,7 @@ function findCol(cols: string[], key: string) {
 }
 const num = (s: string | undefined) => { const v = parseFloat((s ?? '').replace(',', '.')); return isFinite(v) ? v : NaN; };
 
-interface Raw { m: number; d: number; h: number; ghi: number; dni: number; dhi: number; ta: number }
+interface Raw { y?: number; m: number; d: number; h: number; ghi: number; dni: number; dhi: number; ta: number }
 interface Parsed { rows: Raw[]; tz: number | null; lat?: number; lon?: number; nombre?: string; fuente: string; utc?: boolean }
 
 function parseEpw(lines: string[]): Parsed {
@@ -29,7 +29,7 @@ function parseEpw(lines: string[]): Parsed {
   const rows: Raw[] = [];
   for (const ln of lines.slice(8)) {
     const f = ln.split(','); if (f.length < 16) continue;
-    rows.push({ m: +f[1], d: +f[2], h: +f[3] + (+f[4] || 0) / 60 - 1, ghi: +f[13], dni: +f[14], dhi: +f[15], ta: +f[6] });
+    rows.push({ y: +f[0], m: +f[1], d: +f[2], h: +f[3] + (+f[4] || 0) / 60 - 1, ghi: +f[13], dni: +f[14], dhi: +f[15], ta: +f[6] });
   }
   return { rows, tz: num(loc[8]), lat: num(loc[6]), lon: num(loc[7]), nombre: loc[1], fuente: 'EPW' };
 }
@@ -67,19 +67,19 @@ function parseTable(lines: string[], fileName: string): Parsed {
   const rows: Raw[] = [];
   for (const ln of lines.slice(hi + 1)) {
     const f = split(ln); if (f.length < 3) continue;
-    let m: number, d: number, h: number;
+    let m: number, d: number, h: number, y = C.year >= 0 ? num(f[C.year]) : NaN;
     if (C.month >= 0 && C.day >= 0 && C.hour >= 0) {
       m = num(f[C.month]); d = num(f[C.day]); h = num(f[C.hour]) + (C.minute >= 0 ? num(f[C.minute]) || 0 : 0) / 60;
     } else if (C.time >= 0) {
       const t = f[C.time];
       let mt = t.match(/^(\d{4})(\d{2})(\d{2}):(\d{2})(\d{2})/);                       // PVGIS 20070101:0010
-      if (mt) { m = +mt[2]; d = +mt[3]; h = +mt[4] + +mt[5] / 60; }
-      else if ((mt = t.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})/))) { m = +mt[2]; d = +mt[3]; h = +mt[4] + +mt[5] / 60; }
+      if (mt) { y = +mt[1]; m = +mt[2]; d = +mt[3]; h = +mt[4] + +mt[5] / 60; }
+      else if ((mt = t.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})/))) { y = +mt[1]; m = +mt[2]; d = +mt[3]; h = +mt[4] + +mt[5] / 60; }
       else if ((mt = t.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})\s+(\d{1,2}):(\d{2})/))) { d = +mt[1]; m = +mt[2]; h = +mt[4] + +mt[5] / 60; }
       else continue;
     } else throw new Error('No encontré columnas de fecha/hora (Mes, Día, Hora) en el archivo.');
     if (!(m >= 1 && m <= 12 && d >= 1 && d <= 31 && isFinite(h))) continue;
-    rows.push({ m, d, h, ghi: num(f[C.ghi]), dni: C.dni >= 0 ? num(f[C.dni]) : NaN, dhi: C.dhi >= 0 ? num(f[C.dhi]) : NaN, ta: C.ta >= 0 ? num(f[C.ta]) : NaN });
+    rows.push({ y, m, d, h, ghi: num(f[C.ghi]), dni: C.dni >= 0 ? num(f[C.dni]) : NaN, dhi: C.dhi >= 0 ? num(f[C.dhi]) : NaN, ta: C.ta >= 0 ? num(f[C.ta]) : NaN });
   }
   const fuente = isPvgis ? 'PVGIS' : /sam|tmy/i.test(fileName) ? 'TMY (SAM CSV)' : /pvsyst/i.test(sample) ? 'PVsyst CSV' : 'CSV';
   return { rows, tz: isPvgis ? 0 : tz, lat, lon, nombre, fuente, utc: isPvgis };
@@ -93,8 +93,8 @@ export function parseWeather(text: string, fileName: string, fallback: { lat: nu
     const j = JSON.parse(text), hrs = j.hours ?? j.outputs?.tmy_hourly;
     if (!hrs) throw new Error('JSON sin datos horarios reconocibles.');
     P = {
-      rows: hrs.map((r: Record<string, number | string>) => r.m != null ? { m: +r.m, d: +r.d, h: +r.h, ghi: +r.ghi, dni: +r.dni, dhi: +r.dhi, ta: +(r.ta ?? NaN) } : (() => {
-        const t = String(r['time(UTC)']); return { m: +t.slice(4, 6), d: +t.slice(6, 8), h: +t.slice(9, 11) + +t.slice(11, 13) / 60, ghi: +r['G(h)'], dni: +r['Gb(n)'], dhi: +r['Gd(h)'], ta: +r['T2m'] };
+      rows: hrs.map((r: Record<string, number | string>) => r.m != null ? { y: +(r.y ?? NaN), m: +r.m, d: +r.d, h: +r.h, ghi: +r.ghi, dni: +r.dni, dhi: +r.dhi, ta: +(r.ta ?? NaN) } : (() => {
+        const t = String(r['time(UTC)']); return { y: +t.slice(0, 4), m: +t.slice(4, 6), d: +t.slice(6, 8), h: +t.slice(9, 11) + +t.slice(11, 13) / 60, ghi: +r['G(h)'], dni: +r['Gb(n)'], dhi: +r['Gd(h)'], ta: +r['T2m'] };
       })()),
       tz: 0, fuente: 'PVGIS (JSON)', utc: true,
     };
@@ -125,6 +125,9 @@ export function parseWeather(text: string, fileName: string, fallback: { lat: nu
     if (!isFinite(dni) || !isFinite(dhi)) { dni = 0; dhi = ghi; }
     W.m.push(r.m); W.d.push(r.d); W.h.push(hLocal - tz); W.ghi.push(ghi); W.dni.push(Math.max(0, dni)); W.dhi.push(Math.max(0, dhi)); W.ta.push(isFinite(r.ta) ? r.ta : 20);
   }
+  // años de los datos (se descartan valores que no son un año, como 0 o 1 en algunos TMY)
+  let y0 = Infinity, y1 = -Infinity; for (const { y } of rows) if (y != null && y > 1900 && y < 2200) { y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  if (y1 > 0) W.periodo = y0 === y1 ? String(y0) : `${y0}–${y1}`;
   return W;
 }
 

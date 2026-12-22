@@ -1,33 +1,10 @@
 // Diagrama solar 2D: trayectorias del sol (día 21 de cada mes) en azimut × elevación, líneas horarias,
 // el día elegido y la silueta de lo que tapa el sol visto desde un módulo (casa, objetos, otros campos).
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { cellPoint, occluded, sunVector, type Layout } from '../engine/engine';
+import { centralModule, horizonMask, STEP } from '../sim/horizon';
 import { useStore } from '../store';
 import { MESES, sunArc, sunHours, type SunPt } from '../sim/sunpath';
 import { parseFecha, useSim } from '../sim/useSim';
-
-const STEP = 2; // resolución de la silueta (grados)
-
-/** Celdas (azimut, elevación) de STEP° en las que el sol queda tapado, vistas desde un punto del módulo. */
-function horizonMask(lay: Layout, idx: number): Uint8Array | null {
-  const m = lay.modules[idx]; if (!m) return null;
-  const p = cellPoint(lay, m, Math.floor(m.nu / 2), Math.floor(m.nv / 2));
-  const nA = 360 / STEP, nE = 90 / STEP, out = new Uint8Array(nA * nE);
-  for (let i = 0; i < nA; i++) for (let j = 0; j < nE; j++) {
-    if (occluded(p, sunVector((j + 0.5) * STEP, (i + 0.5) * STEP), lay, m.table)) out[i * nE + j] = 1;
-  }
-  return out;
-}
-
-/** Módulo más cercano al centro del conjunto: punto de vista por defecto. */
-function centralModule(lay: Layout): number {
-  if (!lay.modules.length) return -1;
-  const pts = lay.modules.map(m => cellPoint(lay, m, Math.floor(m.nu / 2), Math.floor(m.nv / 2)));
-  const c = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length, a[2] + p[2] / pts.length], [0, 0, 0]);
-  let best = 0, bd = Infinity;
-  pts.forEach((p, i) => { const d = (p[0] - c[0]) ** 2 + (p[2] - c[2]) ** 2; if (d < bd) { bd = d; best = i; } });
-  return best;
-}
 
 export default function SunChart({ height = 170 }: { height?: number }) {
   const { lay, sun } = useSim();

@@ -1,0 +1,256 @@
+// Arma los datos del informe a partir del resultado anual del simulador. Sin dibujo ni DOM: se puede probar sola.
+// Regla: cada número sale de la simulación o de un dato del proyecto; lo que el motor no calcula queda «no_modelado».
+import { invById, OPTIMIZADORES, panelById, vocCold } from '../engine/catalog';
+import type { Layout } from '../engine/engine';
+import { add, mul } from '../engine/engine';
+import { cablePoints, optimizerOf, toWorld, type FieldInfo, type Obstacle, type Project, type ResolvedStrings, type Volume } from '../engine/project';
+import { perdidaTotal, type IrrMes, type YearResult } from '../engine/sim';
+import { centralModule, horizonMask } from '../sim/horizon';
+import { DIAS, dms, num, numeroInforme, pct, suma } from './fmt';
+import { calc, entrada, noModelado, supuesto, type Comparacion, type Dato, type Escenario, type Fila, type Kpi, type ModuloRep, type P2, type Paso, type Planta, type Produccion, type Referencia, type ReportData, type Serie, type StringRep, type TablaInclinado } from './types';
+
+export const AVISO_DESPEJADO = 'Resultados con cielo despejado: sirven para comparar sombras, no para estimar energía.';
+
+export interface ReportInput {
+  project: Project; lay: Layout; fieldInfo: FieldInfo[]; rs: ResolvedStrings; year: YearResult;
+  fecha: Date; version: string; commit: string;
+  /** año usado para la posición del sol en la carta solar */
+  anio: number;
+  referencia?: Referencia | null;
+}
+
+// ---------- series ----------
+const total = (mes: number[]): Serie => ({ mes, anual: suma(mes) });
+/** Valor diario medio a partir de la suma mensual. */
+const diario = (mes: number[]): Serie => ({ mes: mes.map((x, i) => x / DIAS[i]), anual: suma(mes) / 365 });
+const cociente = (a: number[], b: number[]): Serie => ({ mes: a.map((x, i) => (b[i] > 0 ? x / b[i] : 0)), anual: suma(b) > 0 ? suma(a) / suma(b) : 0 });
+
+/** Irradiación media de un grupo de módulos (kWh/m² por mes). Todos tienen la misma área: basta el promedio simple. */
+function irrMedia(irr: IrrMes[], ids: number[]): IrrMes {
+  const m = (k: keyof IrrMes) => Array.from({ length: 12 }, (_, q) => ids.reduce((s, i) => s + irr[i][k][q], 0) / Math.max(1, ids.length));
+  return { ref: m('ref'), ef: m('ef'), dif: m('dif'), alb: m('alb') };
+}
+/** Pérdida de irradiancia por sombra cercana: 1 − con sombra / sin sombra. */
+const shloss = (g: IrrMes): Serie => { const c = cociente(g.ef, g.ref), f = (x: number) => Math.max(0, 1 - x); return { mes: c.mes.map(f), anual: f(c.anual) }; };
+
+/**
+ * Producción. PR = Esm / irradiación incidente SIN sombra, es decir Gim / (1 − Shloss): así lo calcula Solargis
+ * (1725 / 2160 = 79,9 % en el ON 536), y así el PR anual es igual al rendimiento acumulado del árbol de pérdidas.
+ */
+export function produccion(kwhMes: number[], kwp: number, incidente: number[]): Produccion {
+  const Esm = kwhMes.map(x => x / kwp);
+  return { Esm: calc(total(Esm)), Esd: calc(diario(Esm)), Etm: calc(total(kwhMes)), Eshare: calc(total(cuotas(kwhMes))), PR: calc(cociente(Esm, incidente)) };
+}
+export const cuotas = (a: number[]) => { const t = suma(a); return a.map(x => (t > 0 ? x / t : 0)); };
+
+// ---------- árbol de pérdidas ----------
+/** Encadena energías (kWh/kWp): cada paso calculado parte del último que tiene número; los no modelados se intercalan sin él. */
+export function cascada(incidente: number, pasos: ({ nombre: string; energia: number; supuesto?: string } | { nombre: string; motivo: string })[]): Paso[] {
+  const out: Paso[] = [{ nombre: 'Irradiación incidente en el plano, sin sombra', dato: calc({ energia: incidente, perdida: 0, pct: 0, acum: 1 }) }];
+  let ant = incidente;
+  for (const p of pasos) {
+    if ('motivo' in p) { out.push({ nombre: p.nombre, dato: noModelado(p.motivo) }); continue; }
+    const v = { energia: p.energia, perdida: ant - p.energia, pct: ant > 0 ? 1 - p.energia / ant : 0, acum: incidente > 0 ? p.energia / incidente : 0 };
+    out.push({ nombre: p.nombre, dato: p.supuesto ? supuesto(v, p.supuesto) : calc(v) });
+    ant = p.energia;
+  }
+  return out;
+}
+
+// ---------- planta ----------
+const OBJ: Record<Obstacle['tipo'], string> = { arbol: 'Árbol', poste: 'Poste', edificio: 'Edificio', muro: 'Muro', chimenea: 'Chimenea' };
+const circulo = (x: number, y: number, r: number): P2[] => Array.from({ length: 28 }, (_, i) => [x + r * Math.cos((i * Math.PI) / 14), y + r * Math.sin((i * Math.PI) / 14)]);
+export function plantaDe(p: Project, lay: Layout): Planta {
+  const at = (v: Volume, lx: number, lz: number): P2 => { const w = toWorld(v, lx, 0, lz); return [w[0], -w[2]]; };
+  const rect = (v: Volume, W: number, D: number): P2[] => [at(v, -W, -D), at(v, W, -D), at(v, W, D), at(v, -W, D)];
+  return {
+    volumenes: p.volumes.map(v => {
+      if (v.poly && v.poly.length > 2) { const q = v.poly.map(([a, b]) => at(v, a, -b)); return { nombre: v.nombre, muros: q, alero: q, cumbrera: null }; }
+      const W = v.ancho / 2, D = v.fondo / 2, o = v.techo === 'plano' ? 0 : v.alero, r = Math.abs(W - D);
+      const cumbrera = v.techo === 'dos_aguas' ? [at(v, -W - o, 0), at(v, W + o, 0)]
+        : v.techo === 'cuatro_aguas' ? (W >= D ? [at(v, -r, 0), at(v, r, 0)] : [at(v, 0, -r), at(v, 0, r)]) : null;
+      return { nombre: v.nombre, muros: rect(v, W, D), alero: rect(v, W + o, D + o), cumbrera };
+    }),
+    objetos: p.obstacles.map(o => {
+      const nombre = `${OBJ[o.tipo]} ${num(o.alto, 1)} m`;
+      if (o.tipo === 'arbol' || o.tipo === 'poste') return { nombre, pts: circulo(o.x, o.y, o.tipo === 'arbol' ? o.copa / 2 : Math.max(0.05, o.ancho / 2)) };
+      const t = (o.rot * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t), W = o.ancho / 2, L = o.largo / 2;
+      return { nombre, pts: ([[-W, -L], [W, -L], [W, L], [-W, L]] as P2[]).map(([a, b]): P2 => [o.x + a * c - b * s, o.y - a * s - b * c]) };
+    }),
+    cables: (p.cables ?? []).flatMap(c => { const q = cablePoints(p, c); return q ? [q.map((w): P2 => [w[0], -w[2]])] : []; }),
+    modulos: lay.modules.map(m => {
+      const t = lay.tables[m.table];
+      const pts = ([[m.a0, m.b0], [m.a0 + m.mw, m.b0], [m.a0 + m.mw, m.b0 + m.ml], [m.a0, m.b0 + m.ml]] as P2[])
+        .map(([a, b]): P2 => { const w = add(add(t.P, mul(t.u, a)), mul(t.v, b)); return [w[0], -w[2]]; });
+      return { id: m.id, campo: m.field, pts };
+    }),
+  };
+}
+
+// ---------- informe ----------
+export function buildReportData(q: ReportInput): ReportData {
+  const { project: p, lay, fieldInfo, rs, year: Y } = q, e = p.elec, mod = p.modulo, N = lay.modules.length, E = Y.elec;
+  if (!N) throw new Error('El proyecto no tiene módulos que calcular.');
+  if (Y.mods.length !== N || Y.irr.length !== N) throw new Error('La simulación no corresponde a los módulos actuales: vuelve a simular el año.');
+  const todos = lay.modules.map((_, i) => i), enString = rs.strings.flatMap(s => s.mods);
+  const base = enString.length ? enString : todos, kw = mod.pmax / 1000, kwp = N * kw, kwpE = enString.length * kw;
+  const G = irrMedia(Y.irr, base), Gref = suma(G.ref), Gef = suma(G.ef), sh = shloss(G);
+  const hayE = !!E && kwpE > 0 && E.actual > 0, perd = e.perdOtras ?? 0, pTot = hayE ? perdidaTotal(E) : null;
+  const SIN_E = 'No hay módulos asignados a strings en la simulación: no se calculó energía.';
+
+  const kwhMes = Y.months.map(m => m.kwh * (1 - perd)), prod = hayE ? produccion(kwhMes, kwpE, G.ref) : null;
+  const val = (s: Dato<Serie>) => (s.tipo === 'no_modelado' ? NaN : s.valor.anual);
+  const kpi = (etiqueta: string, v: number, unidad: string, dec: number, nota: string): Kpi => ({ etiqueta, unidad, dec, nota, dato: hayE ? calc(v) : noModelado(SIN_E) });
+
+  // ---------- avisos ----------
+  const avisos: string[] = [];
+  if (!Y.entradas.real) avisos.push(AVISO_DESPEJADO);
+  if (!hayE) avisos.push(SIN_E);
+  else if (enString.length < N) avisos.push(`${N - enString.length} de ${N} módulos no están en un string: no se cuentan en la energía, el PR ni el árbol de pérdidas.`);
+
+  const inv = invById(e.invModelo), dcac = inv ? kwpE / inv.kw : 0;
+  if (hayE && dcac > 1.2) avisos.push(`La potencia DC es ${num(dcac, 2)} veces la del inversor (${num(inv!.kw, 1)} kW) y el recorte por potencia no está modelado: la producción real será menor.`);
+
+  // ---------- descripción ----------
+  const sinDato = noModelado('El proyecto no guarda este dato'), F = (etiqueta: string, dato: Dato<string>): Fila => ({ etiqueta, dato });
+  const tz = p.site.tz, cat = panelById(mod.modelo), opt = optimizerOf(e);
+  const emplazamiento = [
+    F('Sitio', entrada(p.site.nombre)), F('Latitud', entrada(`${num(p.site.lat, 4)}° · ${dms(p.site.lat, 'N', 'S')}`)), F('Longitud', entrada(`${num(p.site.lon, 4)}° · ${dms(p.site.lon, 'E', 'O')}`)),
+    F('Zona horaria', entrada(`UTC${tz >= 0 ? '+' : '−'}${Math.abs(tz)}`)), F('Elevación', sinDato), F('Pendiente del terreno', sinDato), F('Orientación del terreno', sinDato),
+    F('Albedo', supuesto(num(p.site.albedo, 2))),
+  ];
+  const sistema = [
+    F('Potencia instalada', entrada(`${num(kwp, 2)} kWp (${N} módulos)`)),
+    F('Módulo', entrada(`${cat ? `${cat.nombre} · ${cat.parte}` : 'Ficha ingresada a mano'} · ${num(mod.pmax)} W`)),
+    F('Tecnología', entrada(mod.tipo === 'half' ? `Silicio cristalino, half-cut, ${mod.celdas} medias celdas` : `Silicio cristalino, ${mod.celdas} celdas enteras`)),
+    F('Inversor', entrada(inv ? `${inv.modelo} · ${num(inv.kw, 1)} kW` : 'Datos ingresados a mano')),
+    ...(inv ? [F('Relación DC / AC', calc(num(kwp / inv.kw, 2)))] : []),
+    F('MPPT', entrada(`${e.nMppt} · ventana ${num(e.mpptMin)}–${num(e.mpptMax)} V · máx. ${num(e.vdcMax)} Vdc`)),
+    F('Optimizadores', entrada(rs.optimized.length ? `${rs.optimized.length} × ${opt.nombre}` : 'Sin optimizadores')),
+    F('Otras pérdidas', supuesto(pct(perd), 'cables, inversor, suciedad, etc.')),
+    F('Eficiencia del inversor', noModelado('No se calcula por separado')), F('Pérdidas AC', noModelado('No se calcula por separado')), F('Disponibilidad', noModelado('No se calcula')),
+  ];
+  const campos = p.fields.map((f, fi) => {
+    const n = lay.modules.filter(m => m.field === fi).length, info = fieldInfo[fi];
+    return { nombre: f.nombre, modulos: n, kwp: n * kw, tilt: info.tilt, azim: info.azim, montaje: `${f.montaje === 'coplanar' ? 'Pegado a la superficie' : 'Estructura inclinada'} · ${info.superficie}` };
+  }).filter(c => c.modulos);
+
+  const kpis: Kpi[] = [
+    kpi('Producción anual', prod ? val(prod.Etm) : NaN, 'kWh/año', 0, `con sombra y ${pct(perd)} de otras pérdidas (supuesto)`),
+    kpi('Producción específica', prod ? val(prod.Esm) : NaN, 'kWh/kWp', 0, 'por kWp en strings'),
+    kpi('Rendimiento (PR)', prod ? 100 * val(prod.PR) : NaN, '%', 1, 'sobre la irradiación sin sombra'),
+    { etiqueta: 'Sombra cercana', unidad: '%', dec: 1, nota: 'irradiación anual que no llega', dato: calc(100 * sh.anual) },
+    kpi('Pérdida eléctrica por mismatch', hayE ? 100 * (1 - E.actual / E.irr) : NaN, '%', 1, 'bypass, string y MPPT'),
+    kpi('Pérdida total por sombra', pTot ? 100 * pTot.total : NaN, '%', 1, 'energía DC, frente a sin sombra'),
+    { etiqueta: 'Irradiación anual en el plano', unidad: 'kWh/m²', dec: 0, nota: 'con sombra cercana', dato: calc(Gef) },
+    { etiqueta: 'Temperatura media', unidad: '°C', dec: 1, nota: '24 h, archivo de clima', dato: Y.clima.ta ? entrada(t24(Y.clima.ta).anual) : noModelado('Sin dato de temperatura') },
+  ];
+
+  // ---------- clima e irradiación ----------
+  const deClima = (s: Serie): Dato<Serie> => (Y.entradas.real ? entrada(s) : calc(s));
+  const clima: ReportData['clima'] = {
+    fuente: Y.fuente, periodo: Y.entradas.real ? Y.entradas.periodo ?? 'no indicado en el archivo' : 'no aplica (modelo de cielo despejado)',
+    Ghm: deClima(total(Y.clima.ghi)), Ghd: deClima(diario(Y.clima.ghi)), Dhd: deClima(diario(Y.clima.dhi)),
+    T24: Y.clima.ta ? entrada(t24(Y.clima.ta)) : noModelado(Y.entradas.real ? 'El archivo de clima no trae temperatura' : 'Con cielo despejado el simulador usa 20 °C fijos'),
+  };
+  const inclinado: TablaInclinado[] = p.fields.flatMap((f, fi) => {
+    const ids = todos.filter(i => lay.modules[i].field === fi); if (!ids.length) return [];
+    const g = irrMedia(Y.irr, ids);
+    return [{ campo: f.nombre, tilt: fieldInfo[fi].tilt, azim: fieldInfo[fi].azim, Gim: calc(total(g.ef)), Gid: calc(diario(g.ef)), Did: calc(diario(g.dif)), Rid: calc(diario(g.alb)), Shloss: calc(shloss(g)) }];
+  });
+
+  // ---------- árbol ----------
+  const u = (x: number) => x / (kwpE || 1), EN_OTRAS = 'Si aplica, va dentro de «Otras pérdidas»';
+  const arbol = cascada(Gref, [
+    { nombre: 'Horizonte lejano / topográfico', motivo: 'Solo se modelan objetos cercanos' },
+    { nombre: 'Sombra cercana (irradiancia)', energia: Gef },
+    { nombre: 'Suciedad', motivo: EN_OTRAS },
+    { nombre: 'Reflectividad (IAM)', motivo: 'El motor no la calcula' },
+    ...(hayE ? [
+      { nombre: 'Conversión DC (temperatura, baja irradiancia)', energia: u(E.irr) },
+      { nombre: 'Sombra parcial en el módulo (diodos bypass)', energia: u(E.modMpp) },
+      { nombre: 'Mismatch entre módulos (string / MPPT)', energia: u(E.free) },
+      { nombre: 'Ventana de voltaje / seguimiento MPPT', energia: u(E.actual) },
+      { nombre: 'LID y mismatch de fabricación', motivo: EN_OTRAS },
+      { nombre: 'Recorte por potencia del inversor (clipping)', motivo: 'El motor no limita la potencia al inversor' },
+      { nombre: 'Otras pérdidas del sistema', energia: u(E.actual) * (1 - perd), supuesto: `Supuesto del usuario: ${pct(perd)}` },
+      { nombre: 'Eficiencia del inversor', motivo: EN_OTRAS },
+      { nombre: 'Pérdidas AC', motivo: EN_OTRAS },
+      { nombre: 'Disponibilidad', motivo: 'El motor no la calcula' },
+    ] : []),
+  ]);
+
+  // ---------- módulos, strings y escenarios ----------
+  const opts = new Set(rs.optimized);
+  // pérdida de irradiancia con el mismo criterio que Gim y el árbol (incluye la circunsolar tapada)
+  const modulos: ModuloRep[] = todos.map(i => {
+    const si = rs.stringOf[i], g = Y.irr[i], ref = suma(g.ref);
+    return { id: lay.modules[i].id, campo: p.fields[lay.modules[i].field].nombre, string: si >= 0 ? rs.strings[si].name : null, mppt: si >= 0 ? rs.strings[si].mppt + 1 : null, opt: opts.has(i),
+      kwh: E && si >= 0 ? E.mods[i].mpp : null, sombra: Y.mods[i].sombraDirecta, irr: ref > 0 ? Math.max(0, 1 - suma(g.ef) / ref) : 0, elec: Y.mods[i].perdElec };
+  }).sort((a, b) => b.elec - a.elec);
+  const strings: StringRep[] | null = E ? rs.strings.map((s, i) => ({
+    nombre: s.name, modulos: s.mods.length, mppt: s.mppt + 1, vmp: s.mods.length * mod.vmp, vocFrio: s.mods.length * vocCold(mod), vmpPico: E.strings[i].vmpMax,
+    kwh: E.strings[i].actual, perdida: E.strings[i].ref > 0 ? 1 - E.strings[i].actual / E.strings[i].ref : 0,
+    avisos: rs.avisos.filter(a => a.startsWith(`${s.name}: `)).map(a => a.slice(s.name.length + 2)),
+  })) : null;
+  const avisosElec = rs.avisos.filter(a => !rs.strings.some(s => a.startsWith(`${s.name}: `)));
+  const esc = (nombre: string, kwh: number, actual = false): Escenario => ({ nombre, actual, dato: calc({ kwh, vsRef: kwh / E!.ref - 1, vsActual: kwh / E!.actual - 1 }) });
+  const escenarios = hayE ? [
+    esc('Sin sombra (referencia)', E.ref), esc(`Configuración actual (${opts.size ? `${opts.size} optimizador${opts.size > 1 ? 'es' : ''}` : 'sin optimizadores'})`, E.actual, true), esc('Sin optimizadores', E.noOpt),
+    rs.compat.nivel === 'bloqueado' ? { nombre: 'Optimizadores en todos', actual: false, dato: noModelado(`No aplica: el módulo no es compatible con ${opt.nombre}`) } : esc('Optimizadores en todos', E.allOpt),
+  ] : null;
+
+  return {
+    marcaAgua: null, numero: numeroInforme(p.nombre, q.fecha), fecha: q.fecha, version: q.version, commit: q.commit, proyecto: p.nombre, avisos, site: p.site, anio: q.anio,
+    emplazamiento, sistema, campos, kpis, planta: plantaDe(p, lay),
+    horizontes: p.fields.flatMap((f, fi) => { const i = centralModule(lay, fi); return i < 0 ? [] : [{ campo: f.nombre, modulo: lay.modules[i].id, mask: horizonMask(lay, i) }]; }),
+    clima, inclinado, produccion: prod, arbol, modulos, perdidaModulo: Y.mods.map(m => m.perdElec), strings, avisosElec, escenarios,
+    perdidaMensual: hayE ? Y.months.map(({ irr, mod: m, str, win }) => ({ irr, mod: m, str, win })) : null,
+    comparacion: q.referencia ? comparar(q.referencia, inclinado, prod, p.fields.length ? campos.length : 0) : null,
+    ...textos(q),
+  };
+}
+/** T24 mensual y media anual ponderada por días. */
+const t24 = (mes: number[]): Serie => ({ mes, anual: suma(mes.map((x, i) => x * DIAS[i])) / 365 });
+
+/** Tabla mes a mes contra otro informe. Las diferencias se muestran tal cual: el modelo no se ajusta para que calcen. */
+export function comparar(r: Referencia, inc: TablaInclinado[], prod: Produccion | null, nCampos: number): Comparacion | null {
+  const filas: Comparacion['filas'] = [], c = inc[r.campo];
+  if (r.Esm?.length === 12 && prod && prod.Esm.tipo !== 'no_modelado') filas.push({ titulo: 'Esm Nikola', unidad: 'kWh/kWp', nikola: prod.Esm.valor, ref: total(r.Esm) });
+  if (r.Gim?.length === 12 && c && c.Gim.tipo !== 'no_modelado') filas.push({ titulo: `Gim Nikola, ${c.campo}`, unidad: 'kWh/m²', nikola: c.Gim.valor, ref: total(r.Gim) });
+  if (!filas.length) return null;
+  return { nombre: r.nombre, filas, notas: [
+    'Las diferencias se muestran tal cual; el modelo no se ajustó para que calcen. La fuente de clima de cada informe puede ser distinta. Si la referencia es Solargis, incluye horizonte topográfico pero no sombra cercana; Nikola, al revés.',
+    ...(nCampos > 1 ? [`Esm de Nikola corresponde a la planta completa (${nCampos} campos); la referencia puede corresponder a una sola orientación.`] : []),
+  ] };
+}
+
+function textos({ project: p, year: Y, rs }: ReportInput): Pick<ReportData, 'metodos' | 'supuestos' | 'limitaciones'> {
+  const e = p.elec, mod = p.modulo, cat = panelById(mod.modelo), opt = OPTIMIZADORES.find(o => o.id === e.optModelo), n = Y.entradas.sub ** 2;
+  return {
+    metodos: [
+      `Posición del sol: ecuaciones NOAA. Paso de tiempo: ${Y.entradas.paso}; se descartan instantes con el sol a menos de 0,5° de elevación.`,
+      Y.entradas.real ? `Clima: ${Y.fuente}.` : 'Clima: cielo despejado sintético (directa normal de Meinel, global de Haurwitz).',
+      'Irradiancia en el plano: modelo de Pérez 1990 (directa, circunsolar, isotrópica, horizonte) más reflejada por el suelo.',
+      `Sombra cercana: trazado de rayos hacia el sol desde ${n} ${n === 1 ? 'punto' : 'puntos'} por celda, contra casa, objetos, cables y otros campos. La circunsolar se sombrea como la directa; la difusa se reduce según el cielo bloqueado para cada módulo.`,
+      'Electricidad: curva I-V por celda (un diodo, ajustada a la ficha), 3 diodos bypass por módulo, módulos en serie, strings en paralelo por MPPT y ventana de voltaje del inversor.',
+      `Temperatura de celda: modelo NOCT. Inversor con búsqueda ${e.mpptGlobal ? 'global' : 'local'} del punto de máxima potencia.`,
+    ],
+    supuestos: [
+      `Otras pérdidas del sistema (cables, inversor, suciedad, etc.): ${pct(e.perdOtras ?? 0)} de la energía DC con sombra.`,
+      `Albedo del suelo: ${num(p.site.albedo, 2)}.`,
+      `NOCT del módulo: ${num(mod.noct)} °C${cat?.noctSupuesto && mod.noct === cat.noct ? ' (la ficha no lo indica)' : ''}.`,
+      'Voc en frío a −5 °C de celda.',
+      ...(rs.optimized.length || rs.compat.nivel !== 'bloqueado' ? [`Eficiencia del optimizador${opt ? ` (${opt.nombre})` : ''}: ${pct(e.optEff)}.`] : []),
+      ...(Y.entradas.real && Y.clima.ta ? [] : ['Temperatura ambiente fija de 20 °C.']),
+    ],
+    limitaciones: [
+      'No se modelan: horizonte lejano, reflectividad (IAM), suciedad, LID, recorte por potencia del inversor, eficiencia del inversor, pérdidas AC ni disponibilidad por separado.',
+      'Los árboles son esferas opacas, sin hojas ni transparencia según la estación.',
+      mod.tipo === 'half' ? 'Las celdas half-cut se modelan como dos mitades en paralelo por cada diodo bypass.' : 'El módulo se modela con celdas enteras; si es half-cut, la pérdida por sombra parcial queda sobrestimada.',
+      ...(mod.bifacial > 0 ? ['La ganancia por la cara trasera del módulo bifacial no se calcula.'] : []),
+      'Las celdas sombreadas no se modelan en ruptura inversa, y todas las celdas de la planta tienen la misma temperatura.',
+      'El resultado depende de que las medidas de la casa y de los objetos ingresados correspondan a la realidad.',
+    ],
+  };
+}

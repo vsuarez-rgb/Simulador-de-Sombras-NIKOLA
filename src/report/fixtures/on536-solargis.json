@@ -1,0 +1,66 @@
+{
+  "_nota": "Transcrito de los informes Solargis pvPlanner PV-71492-2602-10336 y PV-71492-2602-10337 (04-feb-2026), ON 536 Maturana. Cada informe simula los 7,02 kWp completos en UNA sola orientación: no sumar ni promediar. Los anuales son los del informe (pueden diferir en 1 de la suma mensual por redondeo). Azimut: 0° = norte, sentido horario.",
+  "comun": {
+    "on": "ON 536 Maturana",
+    "fecha": "2026-02-04",
+    "sitio": "Providencia",
+    "lat": -33.4186,
+    "lon": -70.6191,
+    "elevacion_m": 614,
+    "kWp": 7.02,
+    "tecnologia": "c-Si",
+    "estructura": "Fija sobreelevada",
+    "inversor_pct": 97.5,
+    "perdidas_dc_pct": 5.5,
+    "perdidas_ac_pct": 1.5,
+    "disponibilidad_pct": 99,
+    "fuente": "Solargis v21a",
+    "Ghm": { "mes": [267, 217, 194, 130, 89, 67, 80, 102, 137, 188, 234, 273], "anual": 1978 },
+    "Dhd": { "mes": [1.87, 1.67, 1.44, 1.27, 1.09, 0.89, 0.96, 1.25, 1.65, 1.98, 1.97, 1.93] },
+    "T24": { "mes": [21.0, 20.6, 19.2, 15.5, 11.5, 8.2, 7.3, 8.6, 10.7, 13.5, 16.6, 19.4], "anual": 14.3 }
+  },
+  "informes": {
+    "10336": {
+      "numero": "PV-71492-2602-10336",
+      "azimut": 40,
+      "inclinacion": 22,
+      "Gim": { "mes": [263, 225, 217, 156, 114, 89, 105, 123, 153, 198, 232, 263], "anual": 2137 },
+      "Shloss": { "mes": [0.5, 0.7, 0.8, 1.0, 2.4, 3.3, 2.8, 1.6, 0.9, 0.8, 0.6, 0.6], "anual": 1.1 },
+      "Esm": { "mes": [204, 176, 173, 128, 96, 76, 91, 104, 127, 160, 184, 205], "anual": 1725 },
+      "PR": { "mes": [77.3, 77.7, 79.0, 81.3, 82.5, 83.5, 83.9, 83.3, 81.9, 80.2, 78.8, 77.7], "anual": 79.9 },
+      "arbol": [
+        { "nombre": "Irradiación incidente", "energia": 2160, "perdida": null },
+        { "nombre": "Sombreado topográfico", "energia": 2137, "perdida": 1.1 },
+        { "nombre": "Reflectividad", "energia": 2066, "perdida": 3.3 },
+        { "nombre": "Conversión DC", "energia": 1919, "perdida": 7.1 },
+        { "nombre": "Otras pérdidas DC", "energia": 1814, "perdida": 5.5 },
+        { "nombre": "Inversor", "energia": 1768, "perdida": 2.5 },
+        { "nombre": "Pérdidas AC", "energia": 1742, "perdida": 1.5 },
+        { "nombre": "Disponibilidad", "energia": 1724, "perdida": 1.0 }
+      ],
+      "perdida_total": 20.2,
+      "produccion_MWh": 12.1
+    },
+    "10337": {
+      "numero": "PV-71492-2602-10337",
+      "azimut": 313,
+      "inclinacion": 15,
+      "Gim": { "mes": [262, 220, 206, 144, 101, 77, 92, 112, 146, 192, 232, 266], "anual": 2051 },
+      "Shloss": { "mes": [2.6, 2.9, 3.5, 3.8, 6.0, 7.7, 6.7, 5.0, 3.3, 3.7, 2.9, 2.3], "anual": 3.7 },
+      "Esm": { "mes": [204, 172, 164, 118, 85, 66, 79, 95, 121, 156, 184, 208], "anual": 1652 },
+      "PR": { "mes": [75.6, 76.0, 76.8, 78.9, 79.1, 79.1, 80.0, 80.5, 80.2, 78.1, 77.1, 76.4], "anual": 77.6 },
+      "arbol": [
+        { "nombre": "Irradiación incidente", "energia": 2129, "perdida": null },
+        { "nombre": "Sombreado topográfico", "energia": 2051, "perdida": 3.7 },
+        { "nombre": "Reflectividad", "energia": 1989, "perdida": 3.0 },
+        { "nombre": "Conversión DC", "energia": 1839, "perdida": 7.5 },
+        { "nombre": "Otras pérdidas DC", "energia": 1738, "perdida": 5.5 },
+        { "nombre": "Inversor", "energia": 1694, "perdida": 2.5 },
+        { "nombre": "Pérdidas AC", "energia": 1669, "perdida": 1.5 },
+        { "nombre": "Disponibilidad", "energia": 1652, "perdida": 1.0 }
+      ],
+      "perdida_total": 22.4,
+      "produccion_MWh": 11.6
+    }
+  }
+}

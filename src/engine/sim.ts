@@ -36,7 +36,16 @@ export interface ElecMod {
  */
 export const quedaBajoMppt = (n: number, vmp: number, mpptMin: number) => (n > 1 ? n - 1 : n) * vmp < mpptMin;
 export interface DayResult { kind: 'dia'; mods: ModSummary[]; prof: DayProfile[]; elec: ElecResult | null }
-export interface YearResult { kind: 'anio'; mods: ModSummary[]; months: MonthStat[]; fuente: string; elec: ElecResult | null }
+/**
+ * Irradiación mensual en el plano de un módulo (kWh/m², 12 valores): ref = sin sombra; ef = la que llega con sombra cercana
+ * (directa y circunsolar tapadas celda a celda, difusa del cielo bloqueada), y de ella dif = difusa y alb = reflejada por el suelo.
+ */
+export interface IrrMes { ref: number[]; ef: number[]; dif: number[]; alb: number[] }
+/** Clima mensual en plano horizontal (kWh/m²) y temperatura media de 24 h (°C; null si el clima no la trae). */
+export interface ClimaMes { ghi: number[]; dhi: number[]; ta: number[] | null }
+/** Con qué se calculó el año: clima horario real o cielo despejado, período del archivo y resolución. */
+export interface YearInputs { real: boolean; periodo: string | null; paso: string; sub: number }
+export interface YearResult { kind: 'anio'; mods: ModSummary[]; months: MonthStat[]; fuente: string; elec: ElecResult | null; irr: IrrMes[]; clima: ClimaMes; entradas: YearInputs }
 
 export interface Step { sv: V3; el: number; irr: Irr; doy: number; ta: number; w: number; month: number; h: number }
 
@@ -60,10 +69,16 @@ export function run(lay: Layout, fdiff: number[], sp: SimParams, steps: Step[], 
   const zero = (): Chain => ({ ref: 0, irr: 0, mod: 0, free: 0, act: 0 });
   const months = Array.from({ length: 12 }, () => ({ acc: newAcc(lay), c: zero() }));
   const E = newElec(lay, es), prof: DayProfile[] = [];
+  const doce = () => Array<number>(12).fill(0), irr: IrrMes[] = lay.modules.map(() => ({ ref: doce(), ef: doce(), dif: doce(), alb: doce() }));
   let pmaxSeen: number[] = es ? es.strings.map(() => 0) : [];
   const every = Math.max(1, Math.floor(steps.length / 50));
   steps.forEach((st, k) => {
     const res = computeStep(lay, st.sv, st.irr, fdiff, { albedo: sp.albedo, sub: sp.sub, doy: st.doy, el: st.el });
+    res.forEach((r, i) => {
+      const M = irr[i], q = st.month - 1, w = st.w / 1000, ef = r.Gbc * (1 - r.geom) + r.Gdu;
+      const alb = st.irr.ghi * sp.albedo * (1 - lay.tables[lay.modules[i].table].n[1]) / 2;
+      M.ref[q] += r.Gref * w; M.ef[q] += ef * w; M.alb[q] += alb * w; M.dif[q] += Math.max(0, ef - r.Gb * (1 - r.geom) - alb) * w;
+    });
     let ch = zero(), step: StepElec | undefined;
     if (es && E) {
       const gAvg = res.reduce((s, r) => s + r.Gref, 0) / Math.max(1, res.length), tf = tempFactor(es, st.ta, gAvg), w = (st.w * tf) / 1000;
@@ -99,7 +114,7 @@ export function run(lay: Layout, fdiff: number[], sp: SimParams, steps: Step[], 
     const enString = new Set(es.strings.flatMap(s => s.mods));
     mods.forEach((m, i) => { const em = E.mods[i]; if (em.ref > 0 && enString.has(i)) m.perdElec = Math.max(0, 1 - em.mpp / em.ref); });
   }
-  return { mods, months: monthsOut, prof, elec: E };
+  return { mods, months: monthsOut, prof, elec: E, irr };
 }
 
 /** Cadena de pérdidas (fracciones de la energía sin sombra) a partir de las energías de cada escenario. */
@@ -129,6 +144,15 @@ export function reducedYearSteps(sp: SimParams, y: number): Step[] {
   }
   return steps;
 }
+/** Clima mensual de un año horario (todas las horas del archivo) o, sin archivo, de los pasos de cielo despejado. */
+export function climaMensual(w: Weather | null, steps: Step[]): ClimaMes {
+  const ghi = Array<number>(12).fill(0), dhi = Array<number>(12).fill(0);
+  if (!w) { for (const s of steps) { ghi[s.month - 1] += s.irr.ghi * s.w / 1000; dhi[s.month - 1] += s.irr.dhi * s.w / 1000; } return { ghi, dhi, ta: null }; }
+  const ta = Array<number>(12).fill(0), n = Array<number>(12).fill(0);
+  w.m.forEach((m, i) => { ghi[m - 1] += w.ghi[i] / 1000; dhi[m - 1] += w.dhi[i] / 1000; ta[m - 1] += w.ta[i]; n[m - 1]++; });
+  // el lector de clima pone 20 °C fijos cuando el archivo no trae temperatura: eso no es un dato
+  return { ghi, dhi, ta: w.ta.every(x => x === 20) ? null : ta.map((x, i) => x / Math.max(1, n[i])) };
+}
 /** Año con clima horario: pasos con sol sobre el horizonte. */
 export function weatherSteps(sp: SimParams, w: Weather): Step[] {
   const steps: Step[] = [];
@@ -143,14 +167,16 @@ export function weatherSteps(sp: SimParams, w: Weather): Step[] {
 
 /** Año con cielo despejado: 3 días representativos por mes, paso 15 min. */
 export function simulateYearClear(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup | null, y: number, onProgress?: (f: number) => void): YearResult {
-  const r = run(lay, fdiff, sp, reducedYearSteps(sp, y), es, true, onProgress);
-  return { kind: 'anio', mods: r.mods, months: r.months, fuente: 'Cielo despejado', elec: r.elec };
+  const steps = reducedYearSteps(sp, y), r = run(lay, fdiff, sp, steps, es, true, onProgress);
+  return { kind: 'anio', mods: r.mods, months: r.months, fuente: 'Cielo despejado', elec: r.elec, irr: r.irr, clima: climaMensual(null, steps),
+    entradas: { real: false, periodo: null, paso: '15 min, 3 días representativos por mes', sub: sp.sub } };
 }
 
 /** Año con clima horario real (TMY de Explorador Solar, PVGIS, EPW...). 8760 horas. */
 export function simulateYearWeather(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup | null, w: Weather, onProgress?: (f: number) => void): YearResult {
-  const r = run(lay, fdiff, sp, weatherSteps(sp, w), es, true, onProgress);
-  return { kind: 'anio', mods: r.mods, months: r.months, fuente: `${w.fuente} · ${w.nombre}`, elec: r.elec };
+  const steps = weatherSteps(sp, w), r = run(lay, fdiff, sp, steps, es, true, onProgress);
+  return { kind: 'anio', mods: r.mods, months: r.months, fuente: `${w.fuente} · ${w.nombre}`, elec: r.elec, irr: r.irr, clima: climaMensual(w, steps),
+    entradas: { real: true, periodo: w.periodo ?? null, paso: `1 h, ${w.ghi.length} horas`, sub: sp.sub } };
 }
 
 /** Energía de toda la instalación (kWh del período) con y sin un módulo, y con optimizador en él. */

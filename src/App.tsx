@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import Logo from './components/Logo';
 import PlanEditor from './components/PlanEditor';
 import Results, { rowsToCsv, useRows } from './components/Results';
+import ReportButton from './components/ReportButton';
 import Resizer from './components/Resizer';
 import Sidebar from './components/Sidebar';
 import { Seg } from './components/ui';
@@ -151,6 +152,7 @@ function Header() {
       <button className="btn sec sm" onClick={() => file.current?.click()}>Abrir</button>
       <button className="btn sec sm" onClick={() => download(`${safe}.sombras.json`, JSON.stringify(project, null, 2), 'application/json')}>Guardar</button>
       <button className="btn sec sm" onClick={() => download(`${safe}-${mode}.csv`, rowsToCsv(mode, rows), 'text/csv')}>Exportar CSV</button>
+      <ReportButton />
       <button className="btn pri sm" onClick={() => { if (confirm('¿Crear un proyecto nuevo? Se perderán los cambios no guardados.')) { useStore.getState().resetStorage(); location.reload(); } }}>Nuevo</button>
       <input ref={file} type="file" accept=".json" hidden onChange={async e => {
         const f = e.target.files?.[0]; if (!f) return;
