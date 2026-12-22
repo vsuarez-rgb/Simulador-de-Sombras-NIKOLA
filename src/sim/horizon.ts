@@ -15,9 +15,9 @@ export function horizonMask(lay: Layout, idx: number, lejano?: Horizonte | null)
   return out;
 }
 
-/** Módulo más cercano al centro del conjunto (o de un campo); −1 si no hay módulos. */
-export function centralModule(lay: Layout, field?: number): number {
-  const ids = lay.modules.map((_, i) => i).filter(i => field === undefined || lay.modules[i].field === field);
+/** Módulo más cercano al centro del conjunto (o de un campo, o de una lista de módulos); −1 si no hay módulos. */
+export function centralModule(lay: Layout, field?: number | number[]): number {
+  const ids = Array.isArray(field) ? field : lay.modules.map((_, i) => i).filter(i => field === undefined || lay.modules[i].field === field);
   if (!ids.length) return -1;
   const pts = ids.map(i => { const m = lay.modules[i]; return cellPoint(lay, m, Math.floor(m.nu / 2), Math.floor(m.nv / 2)); });
   const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length, cz = pts.reduce((a, p) => a + p[2], 0) / pts.length;

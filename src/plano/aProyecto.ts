@@ -145,7 +145,7 @@ export function crearProyecto(pl: Planta, d: DatosPlano, o: Opciones): Resultado
   });
   o.ajustes.forEach((a, i) => {
     const fs = project.fields.filter(f => conjuntoDe.get(f.id) === i), v = fs[0].vol!, sel = a.montaje === 'coplanar' ? { kind: 'vol' as const, id: v } : { kind: 'field' as const, id: fs[0].id }, paso = a.montaje === 'coplanar' ? 'casa' as const : 'paneles' as const;
-    const nf = fs.map(f => f.nombre.replace('Fila ', '')), quien = cs.length > 1 ? ` (${nf.length > 1 ? `filas ${nf[0]} a ${nf[nf.length - 1]}` : `fila ${nf[0]}`})` : '';
+    const quien = cs.length > 1 ? ` (grupo ${i + 1} de módulos, ${fs.reduce((s, f) => s + f.mods * f.enAlto, 0)} mód.)` : '';
     const ks = (c: string, cv: string) => [...fs.map(f => `${f.id}.${c}`), ...(a.montaje === 'coplanar' ? [`${v}.${cv}`] : [])];
     if (a.oAzim === 'supuesto') pendientes.push({ id: `azim${i}`, texto: `Hacia dónde miran: ${Math.round(a.azim)}°${quien}`, claves: ks('azim', 'rot'), sel, paso });
     if (a.oTilt === 'supuesto') pendientes.push({ id: `tilt${i}`, texto: `Inclinación: ${String(a.tilt).replace('.', ',')}°, el plano no la indica${quien}`, claves: ks('tilt', 'pendiente'), sel, paso });

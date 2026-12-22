@@ -25,7 +25,7 @@ export function datosPrueba(id: InformeSolargis, fecha: Date, version: string, c
       F('Potencia instalada', `${num(c.kWp, 2)} kWp`), F('Tecnología', c.tecnologia), F('Estructura', c.estructura), F('Eficiencia del inversor', `${num(c.inversor_pct, 1)} % (Euro)`, true),
       F('Pérdidas DC / AC', `${num(c.perdidas_dc_pct, 1)} % / ${num(c.perdidas_ac_pct, 1)} %`, true), F('Disponibilidad', `${c.disponibilidad_pct} %`, true),
     ],
-    campos: [],
+    agrupado: 'campo', campos: [],
     kpis: [
       { etiqueta: 'Producción anual', dato: calc(s.produccion_MWh * 1000), unidad: 'kWh/año', dec: 0, nota: 'Solargis' },
       { etiqueta: 'Producción específica', dato: calc(s.Esm.anual), unidad: 'kWh/kWp', dec: 0, nota: 'Solargis' },

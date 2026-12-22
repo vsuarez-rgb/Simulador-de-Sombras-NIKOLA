@@ -13,7 +13,7 @@ import { useSim } from '../sim/useSim';
 import { useStore, type PlanTool } from '../store';
 
 type P = [number, number]; // planta: X Este, Y Norte (m)
-const D2R = Math.PI / 180;
+const D2R = Math.PI / 180, SIN_GRUPOS: string[][] = [];
 
 /** Contorno de un volumen en planta: polígono de la figura o las 4 esquinas (frente primero). */
 function volOutline(v: Volume): P[] {
@@ -40,6 +40,7 @@ export default function PlanEditor({ tec = false }: { tec?: boolean }) {
   const setTool = (t: typeof tool) => set({ planTool: t });
   const { fieldInfo, lay, rs } = useSim();
   const foto = useStore(s => s.project.plano?.foto), fotoData = useFoto(foto?.key), selModule = useStore(s => s.selModule), centro = useStore(s => s.centro), fields = useStore(s => s.project.fields);
+  const grupos = useStore(s => s.project.plano?.grupos) ?? SIN_GRUPOS;
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 800, h: 500 });
   const [view, setView] = useState({ cx: 0, cy: 0, s: 22 }); // centro (m) y escala (px/m)
@@ -269,11 +270,15 @@ export default function PlanEditor({ tec = false }: { tec?: boolean }) {
         })}
         {fieldInfo.flatMap(fi => fi.bloqueados.map(b => <polygon key={b.key} points={poly(b.corners.map(c => [c[0], -c[2]] as P))} className="pbloq"><title>{b.motivo}</title></polygon>))}
         {tec && fieldInfo.map(fi => {
-          // flecha hacia donde miran los módulos del campo
+          // flecha hacia donde miran los módulos del campo; las filas de un plano importado llevan una sola por grupo, en su centro
           const f = fields.find(x => x.id === fi.id); if (!f || !fi.corners.length) return null;
-          const a = fi.azim * D2R, p = toS([f.x, f.y]), k = Math.min(26, 0.7 * view.s); return <line key={'a' + fi.id} x1={p[0] - Math.sin(a) * k * 0.6} y1={p[1] + Math.cos(a) * k * 0.6} x2={p[0] + Math.sin(a) * k} y2={p[1] - Math.cos(a) * k} className="pazim" markerEnd="url(#pa)" />;
+          const g = grupos.find(q => q.includes(f.id)), gf = g ? fields.filter(x => g.includes(x.id)) : [f];
+          if (gf[0].id !== f.id) return null;
+          const a = fi.azim * D2R, p = toS([gf.reduce((s, x) => s + x.x, 0) / gf.length, gf.reduce((s, x) => s + x.y, 0) / gf.length]), k = Math.min(26, 0.7 * view.s);
+          return <line key={'a' + fi.id} x1={p[0] - Math.sin(a) * k * 0.6} y1={p[1] + Math.cos(a) * k * 0.6} x2={p[0] + Math.sin(a) * k} y2={p[1] - Math.cos(a) * k} className="pazim" markerEnd="url(#pa)" />;
         })}
-        {fieldInfo.map(fi => Array.from({ length: fi.corners.length / 4 }, (_, k) => (
+        {/* contorno de cada campo; las filas de un plano importado no se separan: se ven por el color de su string */}
+        {fieldInfo.map(fi => !grupos.some(q => q.includes(fi.id)) && Array.from({ length: fi.corners.length / 4 }, (_, k) => (
           <polygon key={fi.id + k} points={poly(fi.corners.slice(k * 4, k * 4 + 4).map(c => [c[0], -c[2]] as P))} className="pfield" />)))}
         {/* dibujo en curso */}
         {tool === 'rect' && pts.length === 1 && hover && (() => {

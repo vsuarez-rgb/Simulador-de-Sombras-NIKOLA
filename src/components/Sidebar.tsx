@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { distanceToHouse, laderaA, laderaFondo, LADERA_PEND, isSimple, stackedOn, wallTop, TILT_MIN, TILT_MAX, rangoDe, newString, optimizerOf, stringsOf, ucDefault, ucOf, UC_MONTAJE, umbralKwh, validCeldas, type StringCfg, type ElecTool, type ModuleSpec, type Obstacle, type ObsType, type RoofType, type VolTipo, type Field } from '../engine/project';
+import { distanceToHouse, filasDelPlano, laderaA, laderaFondo, LADERA_PEND, isSimple, stackedOn, wallTop, TILT_MIN, TILT_MAX, rangoDe, newString, optimizerOf, stringsOf, ucDefault, ucOf, UC_MONTAJE, umbralKwh, validCeldas, type StringCfg, type ElecTool, type ModuleSpec, type Obstacle, type ObsType, type RoofType, type VolTipo, type Field } from '../engine/project';
 import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from '../engine/electrical';
 import { ETA_INV_SUPUESTA, INVERSORES, invById, invSpec, OPTIMIZADORES, PANELES, panelById, panelSpec } from '../engine/catalog';
 import { parseWeather, weatherSummary } from '../engine/weather';
@@ -243,7 +243,7 @@ export function Paneles() {
   const targetName = target === 'suelo' ? 'el suelo' : `el techo de ${p.volumes.find(v => v.id === target)?.nombre}`;
   const f = sel?.kind === 'field' ? p.fields.find(x => x.id === sel.id) : undefined;
   const info = f ? fieldInfo.find(i => i.id === f.id) : undefined;
-  const kwp = (lay.modules.length * p.modulo.pmax) / 1000;
+  const kwp = (lay.modules.length * p.modulo.pmax) / 1000, importados = filasDelPlano(p);
   return (
     <>
       <div className="total"><b>{lay.modules.length}</b> módulos · <b>{kwp.toFixed(2)}</b> kWp</div>
@@ -253,6 +253,8 @@ export function Paneles() {
         : <><b>Clic en un módulo</b> en el 3D para quitarlo; su lugar queda marcado en amarillo y otro clic lo vuelve a poner.</>}</p>
       <div className="list">
         {p.fields.map((x, i) => {
+          // las filas de un plano importado no se listan: sus módulos se ven por string, en Eléctrico
+          if (importados.has(x.id)) return null;
           const fi = fieldInfo[i], n = lay.modules.filter(m => m.field === i).length;
           return <button key={x.id} className={'item' + (f?.id === x.id ? ' on' : '')} onClick={() => set({ sel: { kind: 'field', id: x.id } })}>
             <b>{x.nombre}</b><span>{n} mód. · {fi?.superficie} · {fi?.tilt.toFixed(0)}° hacia el {rumbo(fi?.azim ?? 0)}{fi?.avisos.length ? ' · ⚠' : ''}</span></button>;

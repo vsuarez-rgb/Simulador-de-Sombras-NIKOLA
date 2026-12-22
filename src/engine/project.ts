@@ -165,6 +165,8 @@ export interface Pendiente { id: string; texto: string; claves: string[]; sel?: 
 /** Foto de fondo en metros (centro, ancho, alto y giro horario). La imagen se guarda aparte, en IndexedDB. */
 export interface FotoFondo { key: string; x: number; y: number; w: number; h: number; rot: number; opacidad: number; visible: boolean; /** solo al exportar con la foto */ data?: string }
 export interface PlanoInfo { origen: Record<string, Origen>; pendientes: Pendiente[]; notas: string[]; foto?: FotoFondo; /** campos del mismo grupo de módulos del plano: comparten inclinación y azimut */ grupos?: string[][] }
+/** Campos que salieron de un plano importado (uno por fila continua de módulos): la interfaz no los separa por fila. */
+export const filasDelPlano = (p: Pick<Project, 'plano'>): Set<string> => new Set(p.plano?.grupos?.flat() ?? []);
 /** Punto cardinal abreviado de un azimut (O = Oeste). */
 export const rumboCorto = (az: number) => ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'][Math.round((((az % 360) + 360) % 360) / 45) % 8];
 /** Marca datos como editados por el usuario y quita los supuestos que dependían de ellos. */

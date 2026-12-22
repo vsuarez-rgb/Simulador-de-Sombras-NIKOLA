@@ -162,7 +162,7 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
   if (D) pagina();
   // ---------- mapa de pérdida ----------
   const SIN_MODULOS = 'Estos datos no incluyen resultados por módulo: la sección se completa con una simulación del proyecto.';
-  const ids = d.perdidaModulo ? [...new Set(d.planta?.modulos.map(m => m.campo))] : [], vs = ids.map(i => vistaCampo(d.planta!, i));
+  const ids = d.perdidaModulo ? [...new Set(d.planta?.modulos.map(m => m.campo))].sort((a, b) => a - b) : [], vs = ids.map(i => vistaCampo(d.planta!, i));
   seccion('Pérdida por sombra de cada panel', vs.length ? vs[0].h + 90 : 60); // la escala queda junto al primer mapa
   if (d.planta && d.perdidaModulo) {
     const max = topeEscala(d.perdidaModulo), nombres = nombresCampos(d);
@@ -214,7 +214,8 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
   const y0 = y, media = (CW - 12) / 2;
   tabla(['Emplazamiento', ''], ficha(d.emplazamiento), { w: media, izq: [0, 1], anchos: { 0: 88 }, size: 7.3 }); const yA = y; y = y0;
   tabla(['Sistema FV', ''], ficha(d.sistema), { x: MX + media + 12, w: media, izq: [0, 1], anchos: { 0: 88 }, size: 7.3 }); y = Math.max(y, yA);
-  if (d.campos.length) tabla(['Campo', 'Módulos', 'kWp', 'Inclinación', 'Azimut', 'Montaje'], d.campos.map(c => [c.nombre, num(c.modulos), num(c.kwp, 2), `${num(c.tilt, 1)}°`, rumbo(c.azim), c.montaje]), { izq: [0, 5], size: 7.3 });
+  const porString = d.agrupado === 'string';
+  if (d.campos.length) tabla([porString ? 'String' : 'Campo', 'Módulos', 'kWp', 'Inclinación', 'Azimut', 'Montaje'], d.campos.map(c => [c.nombre, num(c.modulos), num(c.kwp, 2), `${num(c.tilt, 1)}°`, rumbo(c.azim), c.montaje]), { izq: [0, 5], size: 7.3 });
   parrafo('Fondo amarillo: supuesto del usuario. Fondo gris: el simulador no lo calcula o el proyecto no lo tiene. El resto sale de la simulación o de los datos del proyecto.', 7);
   await paso(0.2);
 
@@ -230,7 +231,7 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
   // ---------- carta solar ----------
   seccion('Horizonte y trayectoria solar', 230);
   for (const h of d.horizontes) {
-    sub(h.mask ? `${h.campo} · visto desde el módulo ${h.modulo} (centro del campo)` : `${h.campo} · sin perfil de obstáculos`, 200);
+    sub(h.mask ? `${h.campo} · visto desde el módulo ${h.modulo} (centro del ${porString ? 'string' : 'campo'})` : `${h.campo} · sin perfil de obstáculos`, 200);
     await grafico(cartaSolarSvg(d.site, d.anio, h.mask)); await paso(0.35);
   }
   if (d.horizontes.some(h => h.mask)) parrafo(d.notaHorizonte, 7);
@@ -285,8 +286,10 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
   // ---------- tabla por módulo ----------
   seccion('Resultados por módulo', 120);
   if (d.modulos) {
-    tabla(['Módulo', 'Campo', 'String', 'MPPT', 'Optim.', 'kWh/año', 'Sombra directa', 'Pérd. irrad.', 'Pérd. eléctrica'],
-      d.modulos.map(m => [m.id, m.campo, m.string ?? 'sin string', m.mppt ? num(m.mppt) : '—', m.opt ? 'Sí' : 'No', m.kwh == null ? '—' : num(m.kwh), pct(m.sombra), pct(m.irr), { content: pct(m.elec), styles: { fontStyle: 'bold' } }]), { izq: [0, 1, 2], size: 7.3 });
+    // agrupado por string, la columna «Campo» repetiría la del string
+    const conCampo = !porString;
+    tabla(['Módulo', ...(conCampo ? ['Campo'] : []), 'String', 'MPPT', 'Optim.', 'kWh/año', 'Sombra directa', 'Pérd. irrad.', 'Pérd. eléctrica'],
+      d.modulos.map(m => [m.id, ...(conCampo ? [m.campo] : []), m.string ?? 'sin string', m.mppt ? num(m.mppt) : '—', m.opt ? 'Sí' : 'No', m.kwh == null ? '—' : num(m.kwh), pct(m.sombra), pct(m.irr), { content: pct(m.elec), styles: { fontStyle: 'bold' } }]), { izq: conCampo ? [0, 1, 2] : [0, 1], size: 7.3 });
     parrafo('Ordenados de mayor a menor pérdida eléctrica. kWh/año: energía DC del módulo en su propio punto de máxima potencia, antes del mismatch del string y de las pérdidas del sistema; por eso la suma es mayor que la producción. Sombra directa: parte de la luz directa anual tapada. Pérdida eléctrica: total del módulo, incluye la de irradiancia.', 7);
   } else vacio(SIN_MODULOS);
   await paso(0.86);
@@ -338,9 +341,5 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
   return doc;
 }
 
-/** Nombre por índice de campo del proyecto (los campos sin módulos no aparecen en `campos`). */
-function nombresCampos(d: ReportData): string[] {
-  const out: string[] = [];
-  [...new Set(d.planta?.modulos.map(m => m.campo))].forEach((i, k) => { out[i] = d.campos[k]?.nombre ?? `Campo ${i + 1}`; });
-  return out;
-}
+/** Nombre por índice de grupo: `planta.modulos[].campo` es el índice en `campos` (campo o string, según `agrupado`). */
+const nombresCampos = (d: ReportData): string[] => d.campos.map(c => c.nombre);

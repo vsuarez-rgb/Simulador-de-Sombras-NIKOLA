@@ -115,6 +115,16 @@ describe('avisos y casos especiales', { timeout: 60000 }, () => {
     const d = informe(p => ({ ...p, fields: [...p.fields, { ...p.fields[0], id: 'z', nombre: 'Suelo', vol: undefined, montaje: 'inclinada', tilt: 20, azim: 40, x: 0, y: 14, altura: 0.6 }] }));
     expect(d.inclinado.map(t => t.campo)).toEqual(['Techo norte', 'Suelo']); expect(d.horizontes).toHaveLength(2);
   });
+  it('plano importado: el informe se agrupa por string, no por fila', () => {
+    const d = informe(p => ({ ...p, plano: { origen: {}, pendientes: [], notas: [], grupos: [p.fields.map(f => f.id)] } }));
+    const { rs } = elecSetup(exampleProject(), buildLayout(exampleProject()).lay), nombres = rs.strings.filter(s => s.mods.length).map(s => s.name);
+    expect(d.agrupado).toBe('string');
+    expect(d.campos.map(c => c.nombre)).toEqual(nombres); expect(d.inclinado.map(t => t.campo)).toEqual(nombres); expect(d.horizontes.map(h => h.campo)).toEqual(nombres);
+    expect(suma(d.campos.map(c => c.modulos))).toBe(d.planta!.modulos.length);
+    // cada módulo de la planta lleva el índice de su string en `campos`
+    d.modulos!.forEach(m => expect(m.campo).toBe(m.string ?? 'Sin string'));
+    expect(informe().agrupado).toBe('campo');
+  });
   it('comparación externa: muestra la diferencia sin tocar los resultados', () => {
     const base = informe(), d = informe(p => p, false, { nombre: 'R', campo: 0, Esm: Array(12).fill(100), Gim: Array(12).fill(150) });
     expect(d.comparacion!.filas).toHaveLength(2); expect(d.produccion).toEqual(base.produccion); expect(base.comparacion).toBeNull();

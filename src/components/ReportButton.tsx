@@ -2,7 +2,7 @@
 // Las librerías del PDF se cargan recién al generar, para no hacer más pesada la página.
 import { useEffect, useState } from 'react';
 import { optimizerOf } from '../engine/project';
-import { AVISO_DESPEJADO, buildReportData } from '../report/buildReportData';
+import { AVISO_DESPEJADO, buildReportData, gruposInforme } from '../report/buildReportData';
 import { nombreArchivo } from '../report/fmt';
 import { leerDoce } from '../report/referencia';
 import type { Referencia, ReportData } from '../report/types';
@@ -29,7 +29,7 @@ export default function ReportButton() {
   }, [open]);
 
   const listo = !!yearRes && !stale && yearRes.mods.length === lay.modules.length && lay.modules.length > 0;
-  const campos = project.fields.filter((_, i) => lay.modules.some(m => m.field === i));
+  const { por, grupos: campos } = gruposInforme(project, lay, rs);
 
   const generar = async (datos: () => ReportData | Promise<ReportData>) => {
     setProg(0); setMsg('');
@@ -76,7 +76,7 @@ export default function ReportButton() {
             <label>Nombre de la referencia<input type="text" value={ref.nombre} onChange={e => setRef({ ...ref, nombre: e.target.value })} /></label>
             <label>Esm, producción específica (kWh/kWp)<input type="text" value={ref.esm} placeholder="204 176 173 …" onChange={e => setRef({ ...ref, esm: e.target.value })} /></label>
             <label>Gim, irradiación en el plano (kWh/m²)<input type="text" value={ref.gim} placeholder="263 225 217 …" onChange={e => setRef({ ...ref, gim: e.target.value })} /></label>
-            {campos.length > 1 && <label>Comparar Gim con el campo<select value={ref.campo} onChange={e => setRef({ ...ref, campo: +e.target.value })}>{campos.map((f, i) => <option key={f.id} value={i}>{f.nombre}</option>)}</select></label>}
+            {campos.length > 1 && <label>Comparar Gim con {por === 'string' ? 'el string' : 'el campo'}<select value={ref.campo} onChange={e => setRef({ ...ref, campo: +e.target.value })}>{campos.map((f, i) => <option key={i} value={i}>{f.nombre}</option>)}</select></label>}
           </details>
 
           <button className="btn pri big" disabled={!listo || ocupado} onClick={real}>{prog != null ? `Generando… ${Math.round(prog * 100)} %` : 'Descargar informe PDF'}</button>

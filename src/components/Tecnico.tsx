@@ -2,7 +2,7 @@
 // resultados abajo y barra de estado. Reusa los paneles del modo guiado para sitio, eléctrico y simulación.
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { invById, panelById } from '../engine/catalog';
-import { distanceToHouse, laderaA, laderaFondo, LADERA_PEND, rangoDe, rumboCorto, TILT_MAX, TILT_MIN, type Field, type Obstacle, type ObsType, type Origen, type Pendiente, type RoofType, type Volume } from '../engine/project';
+import { distanceToHouse, filasDelPlano, laderaA, laderaFondo, LADERA_PEND, rangoDe, rumboCorto, TILT_MAX, TILT_MIN, type Field, type Obstacle, type ObsType, type Origen, type Pendiente, type RoofType, type Volume } from '../engine/project';
 import { useCursor } from '../sim/cursor';
 import { useSim } from '../sim/useSim';
 import { STRING_COLORS } from '../sim/viz';
@@ -62,15 +62,16 @@ function Arbol() {
   const item = (k: string, on: boolean, click: () => void, n: ReactNode, d: ReactNode, dudoso = false) => <button key={k} className={on ? 'on' : ''} onClick={click}><b>{n}</b><span>{d}</span>{dudoso && <i className="punto" title="Tiene supuestos por confirmar" />}</button>;
   const de = (kind: 'vol' | 'field' | 'obs', id: string) => sel?.kind === kind && sel.id === id;
   const ir = (t: Tab) => set({ tab: t, sel: null });
-  const num = new Map<ObsType, number>();
+  const num = new Map<ObsType, number>(), deImportados = filasDelPlano(p);
   return <div className="arbol">
     <h3>Proyecto</h3>
     {item('sitio', tab === 'sitio', () => ir('sitio'), 'Sitio', p.site.nombre || `${es(p.site.lat)}, ${es(p.site.lon)}`, duda('site'))}
     <h3>Techos</h3>
     {p.volumes.map(v => item(v.id, de('vol', v.id), () => set({ sel: { kind: 'vol', id: v.id }, tab: 'casa' }), v.nombre, `${es(v.pisos * v.altoPiso, 1)} m`, duda(v.id)))}
     {!p.volumes.length && <p className="note">Dibuja uno con Techo (R).</p>}
-    <h3>Campos</h3>
-    {p.fields.map((f, i) => item(f.id, de('field', f.id), () => set({ sel: { kind: 'field', id: f.id }, tab: 'paneles' }), f.nombre, <>{lay.modules.filter(m => m.field === i).length} mód. · {Math.round(fieldInfo[i]?.tilt ?? 0)}°{fieldInfo[i]?.bloqueados.length ? ' ⚠' : ''}</>, duda(f.id)))}
+    {/* las filas de un plano importado no se listan: sus módulos se ven por string, en Eléctrico */}
+    {(!p.fields.length || p.fields.some(f => !deImportados.has(f.id))) && <h3>Campos</h3>}
+    {p.fields.map((f, i) => !deImportados.has(f.id) && item(f.id, de('field', f.id), () => set({ sel: { kind: 'field', id: f.id }, tab: 'paneles' }), f.nombre, <>{lay.modules.filter(m => m.field === i).length} mód. · {Math.round(fieldInfo[i]?.tilt ?? 0)}°{fieldInfo[i]?.bloqueados.length ? ' ⚠' : ''}</>, duda(f.id)))}
     {!p.fields.length && <p className="note">Importa un plano o usa Paneles (P).</p>}
     <h3>Objetos</h3>
     {p.obstacles.map(o => { const n = (num.get(o.tipo) ?? 0) + 1; num.set(o.tipo, n); return item(o.id, de('obs', o.id), () => set({ sel: { kind: 'obs', id: o.id }, tab: 'objetos' }), `${OBS_N[o.tipo]} ${n}`, `${es(o.alto, 1)} m`); })}
@@ -101,7 +102,7 @@ function PropCampo({ f }: { f: Field }) {
       <Prop n="Inclinación" o={org('tilt')} ayuda="Ángulo del panel con la horizontal"><N u="°" v={f.tilt} paso={1} min={TILT_MIN} max={TILT_MAX} set={t => pon({ tilt: t, rango: rangoDe(t) })} /></Prop>
       <Prop n={`Azimut (${rumboCorto(az)})`} o={org('azim')} ayuda="Hacia dónde mira el panel: 0° norte, 90° este, 180° sur, 270° oeste"><N u="°" v={+az.toFixed(2)} paso={1} min={0} max={360} set={a => pon({ azim: a > 180 ? a - 360 : a })} /></Prop>
       <div className="addrow"><button className="btn ter" onClick={() => { for (const id of varias ? grupo : [f.id]) st.invertir({ kind: 'field', id }); }} title="Mirar hacia el lado contrario">⇅ Invertir</button></div>
-      {grupo.length > 1 && <label className="check"><input type="checkbox" checked={todas} onChange={e => setTodas(e.target.checked)} /> Cambiar inclinación y azimut en las {grupo.length} filas de este grupo</label>}
+      {grupo.length > 1 && <label className="check"><input type="checkbox" checked={todas} onChange={e => setTodas(e.target.checked)} /> Cambiar inclinación y azimut en todo este grupo de módulos</label>}
     </>}
     <Prop n="Posición de los módulos" o={org('orient')}><Seg value={f.orient} options={[['V', 'Vertical'], ['H', 'Horizontal']]} onChange={orient => st.setField(f.id, { orient })} /></Prop>
     <Prop n="Módulos por fila" o={org('mods')}><N u="un" v={f.mods} paso={1} min={1} max={100} set={x => st.setField(f.id, { mods: Math.round(x) })} /></Prop>

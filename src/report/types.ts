@@ -53,7 +53,10 @@ export interface ReportData {
   /** conclusión y escenarios en AC; null si no hay energía calculada o faltan los escenarios */
   decision: Decision | null;
   site: Site; anio: number;
-  emplazamiento: Fila[]; sistema: Fila[]; campos: CampoRep[]; kpis: Kpi[];
+  emplazamiento: Fila[]; sistema: Fila[];
+  /** cómo se agrupan módulos en campos, inclinado, horizontes y mapas: por campo, o por string (plano importado) */
+  agrupado: 'campo' | 'string';
+  campos: CampoRep[]; kpis: Kpi[];
   planta: Planta | null;
   /** qué tapa la zona gris del diagrama solar y si incluye el horizonte lejano */
   notaHorizonte: string;

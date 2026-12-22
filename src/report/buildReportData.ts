@@ -66,7 +66,8 @@ export function cascada(incidente: number, pasos: ({ nombre: string; energia: nu
 // ---------- planta ----------
 const OBJ: Record<Obstacle['tipo'], string> = { arbol: 'Árbol', poste: 'Poste', edificio: 'Edificio', muro: 'Muro', chimenea: 'Chimenea', ladera: 'Ladera' };
 const circulo = (x: number, y: number, r: number): P2[] => Array.from({ length: 28 }, (_, i) => [x + r * Math.cos((i * Math.PI) / 14), y + r * Math.sin((i * Math.PI) / 14)]);
-export function plantaDe(p: Project, lay: Layout): Planta {
+/** `grupoDe[i]`: grupo del informe (campo o string) del módulo i; sin él, su campo. */
+export function plantaDe(p: Project, lay: Layout, grupoDe?: number[]): Planta {
   const at = (v: Volume, lx: number, lz: number): P2 => { const w = toWorld(v, lx, 0, lz); return [w[0], -w[2]]; };
   const rect = (v: Volume, W: number, D: number): P2[] => [at(v, -W, -D), at(v, W, -D), at(v, W, D), at(v, -W, D)];
   return {
@@ -83,13 +84,27 @@ export function plantaDe(p: Project, lay: Layout): Planta {
       return { nombre, pts: obstacleOutline(o)! };
     }),
     cables: (p.cables ?? []).flatMap(c => { const q = cablePoints(p, c); return q ? [q.map((w): P2 => [w[0], -w[2]])] : []; }),
-    modulos: lay.modules.map(m => {
+    modulos: lay.modules.map((m, i) => {
       const t = lay.tables[m.table];
       const pts = ([[m.a0, m.b0], [m.a0 + m.mw, m.b0], [m.a0 + m.mw, m.b0 + m.ml], [m.a0, m.b0 + m.ml]] as P2[])
         .map(([a, b]): P2 => { const w = add(add(t.P, mul(t.u, a)), mul(t.v, b)); return [w[0], -w[2]]; });
-      return { id: m.id, campo: m.field, pts };
+      return { id: m.id, campo: grupoDe?.[i] ?? m.field, pts };
     }),
   };
+}
+
+/**
+ * Cómo se agrupan los módulos en el informe. Un plano importado trae una fila continua por campo: separar el informe
+ * por filas no aporta, así que se agrupa por string (y los que no están en uno, aparte). Un proyecto dibujado, por campo.
+ * Solo grupos con módulos, en orden.
+ */
+export function gruposInforme(p: Project, lay: Layout, rs: ResolvedStrings): { por: 'campo' | 'string'; grupos: { nombre: string; ids: number[] }[] } {
+  const todos = lay.modules.map((_, i) => i);
+  if (p.plano?.grupos?.length) {
+    const sin = todos.filter(i => rs.stringOf[i] < 0);
+    return { por: 'string', grupos: [...rs.strings.map(s => ({ nombre: s.name, ids: s.mods })), { nombre: 'Sin string', ids: sin }].filter(g => g.ids.length) };
+  }
+  return { por: 'campo', grupos: p.fields.map((f, fi) => ({ nombre: f.nombre, ids: todos.filter(i => lay.modules[i].field === fi) })).filter(g => g.ids.length) };
 }
 
 // ---------- informe ----------
@@ -139,10 +154,14 @@ export function buildReportData(q: ReportInput): ReportData {
     F('LID y degradación', supuesto(`${pct(ps.lid)} + ${pct(ps.degAnual)}/año · año ${ps.anio}`)),
     F('Cables DC / AC', supuesto(`${pct(ps.cablesDc)} / ${pct(ps.cablesAc)} a potencia STC`)), F('Disponibilidad', supuesto(pct(ps.disponibilidad))),
   ];
-  const campos = p.fields.map((f, fi) => {
-    const n = lay.modules.filter(m => m.field === fi).length, info = fieldInfo[fi];
-    return { nombre: f.nombre, modulos: n, kwp: n * kw, tilt: info.tilt, azim: info.azim, montaje: `${f.montaje === 'coplanar' ? 'Pegado a la superficie' : 'Estructura inclinada'} · ${info.superficie}` };
-  }).filter(c => c.modulos);
+  // grupos del informe (campos o strings); inclinación y azimut del campo de su primer módulo
+  const { por, grupos } = gruposInforme(p, lay, rs), grupoDe: number[] = [];
+  grupos.forEach((g, k) => { for (const i of g.ids) grupoDe[i] = k; });
+  const fiDe = (ids: number[]) => lay.modules[ids[0]].field;
+  const campos = grupos.map(g => {
+    const fi = fiDe(g.ids), f = p.fields[fi], info = fieldInfo[fi], n = g.ids.length;
+    return { nombre: g.nombre, modulos: n, kwp: n * kw, tilt: info.tilt, azim: info.azim, montaje: `${f.montaje === 'coplanar' ? 'Pegado a la superficie' : 'Estructura inclinada'} · ${info.superficie}` };
+  });
 
   const kpis: Kpi[] = [
     kpi('Producción anual', prod ? val(prod.Etm) : NaN, 'kWh/año', 0, 'AC, con sombra y pérdidas del sistema (supuestos)'),
@@ -162,10 +181,9 @@ export function buildReportData(q: ReportInput): ReportData {
     Ghm: deClima(total(Y.clima.ghi)), Ghd: deClima(diario(Y.clima.ghi)), Dhd: deClima(diario(Y.clima.dhi)),
     T24: Y.clima.ta ? entrada(t24(Y.clima.ta)) : noModelado(Y.entradas.real ? 'El archivo de clima no trae temperatura' : 'Con cielo despejado el simulador usa 20 °C fijos'),
   };
-  const inclinado: TablaInclinado[] = p.fields.flatMap((f, fi) => {
-    const ids = todos.filter(i => lay.modules[i].field === fi); if (!ids.length) return [];
-    const g = irrMedia(Y.irr, ids);
-    return [{ campo: f.nombre, tilt: fieldInfo[fi].tilt, azim: fieldInfo[fi].azim, Gim: calc(total(g.ef)), Gid: calc(diario(g.ef)), Did: calc(diario(g.dif)), Rid: calc(diario(g.alb)), Shloss: calc(shloss(g)) }];
+  const inclinado: TablaInclinado[] = grupos.map(gr => {
+    const fi = fiDe(gr.ids), g = irrMedia(Y.irr, gr.ids);
+    return { campo: gr.nombre, tilt: fieldInfo[fi].tilt, azim: fieldInfo[fi].azim, Gim: calc(total(g.ef)), Gid: calc(diario(g.ef)), Did: calc(diario(g.dif)), Rid: calc(diario(g.alb)), Shloss: calc(shloss(g)) };
   });
 
   // ---------- árbol ----------
@@ -197,7 +215,7 @@ export function buildReportData(q: ReportInput): ReportData {
   // pérdida de irradiancia con el mismo criterio que Gim y el árbol (incluye la circunsolar tapada)
   const modulos: ModuloRep[] = todos.map(i => {
     const si = rs.stringOf[i], g = Y.irr[i], ref = suma(g.ref);
-    return { id: lay.modules[i].id, campo: p.fields[lay.modules[i].field].nombre, string: si >= 0 ? rs.strings[si].name : null, mppt: si >= 0 ? rs.strings[si].mppt + 1 : null, opt: opts.has(i),
+    return { id: lay.modules[i].id, campo: grupos[grupoDe[i]].nombre, string: si >= 0 ? rs.strings[si].name : null, mppt: si >= 0 ? rs.strings[si].mppt + 1 : null, opt: opts.has(i),
       kwh: E && si >= 0 ? E.mods[i].mpp : null, sombra: Y.mods[i].sombraDirecta, irr: ref > 0 ? Math.max(0, 1 - suma(g.ef) / ref) : 0, elec: Y.mods[i].perdElec };
   }).sort((a, b) => b.elec - a.elec);
   const strings: StringRep[] | null = E ? rs.strings.map((s, i) => ({
@@ -212,10 +230,10 @@ export function buildReportData(q: ReportInput): ReportData {
     decision: hayE && q.escenarios ? decidir(q.escenarios, i => lay.modules[i].id, Y.mods.map(m => m.perdElec), e.mpptGlobal,
       { optimizador: opt.nombre, precio: q.precioOpt ?? null, tarifa: q.tarifa ?? null, motivos: rs.compat.nivel === 'bloqueado' ? rs.compat.motivos : [], limite: rs.compat.nivel === 'limite' ? rs.compat.motivos : [] }) : null,
     site: p.site, anio: q.anio,
-    emplazamiento, sistema, campos, kpis, planta: plantaDe(p, lay),
+    emplazamiento, sistema, agrupado: por, campos, kpis, planta: plantaDe(p, lay, grupoDe),
     notaHorizonte: 'Zona gris: casa, objetos y otros campos que tapan el cielo, calculados con el mismo trazado de rayos de la simulación. '
       + (p.site.horizonte ? `Incluye el horizonte lejano (cerros): perfil de ${p.site.horizonte.fuente}.` : 'El horizonte lejano (cerros) no está incluido: no se cargó su perfil (paso Sitio).') + ' Horas en la zona horaria del proyecto.',
-    horizontes: p.fields.flatMap((f, fi) => { const i = centralModule(lay, fi); return i < 0 ? [] : [{ campo: f.nombre, modulo: lay.modules[i].id, mask: horizonMask(lay, i, p.site.horizonte) }]; }),
+    horizontes: grupos.map(g => { const i = centralModule(lay, g.ids); return { campo: g.nombre, modulo: lay.modules[i].id, mask: horizonMask(lay, i, p.site.horizonte) }; }),
     clima, inclinado, produccion: prod, arbol, modulos, perdidaModulo: Y.mods.map(m => m.perdElec), strings, avisosElec,
     perdidaMensual: hayE ? Y.months.map(({ irr, mod: m, str, win }) => ({ irr, mod: m, str, win })) : null,
     comparacion: q.referencia ? comparar(q.referencia, inclinado, prod, p.fields.length ? campos.length : 0) : null,
