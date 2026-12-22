@@ -37,9 +37,9 @@ function prepare(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup, ste
  * La búsqueda usa el año reducido (3 días por mes, 15 min); el resultado se confirma con el año completo
  * (clima horario si hay, si no el año despejado).
  */
-export function recommend(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup, y: number, umbral: Umbral, clima: Weather | null, onProgress: (f: number) => void = () => {}): RecResult {
+export function buscarOptimizadores(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup, y: number, umbral: Umbral, onProgress: (f: number) => void = () => {}): Pick<RecResult, 'pasos' | 'siguiente' | 'umbral' | 'refMod'> {
   const strung = es.strings.flatMap(s => s.mods), N = lay.modules.length;
-  const red = prepare(lay, fdiff, sp, es, reducedYearSteps(sp, y), f => onProgress(0.2 * f));
+  const red = prepare(lay, fdiff, sp, es, reducedYearSteps(sp, y), f => onProgress(0.25 * f));
   const opt = new Set<number>(), pasos: RecPaso[] = [];
   let refMod = 0, u = Infinity, siguiente: RecPaso | null = null;
   for (let it = 0; it < strung.length; it++) {
@@ -52,10 +52,15 @@ export function recommend(lay: Layout, fdiff: number[], sp: SimParams, es: ElecS
     if (it === 0) { refMod = refTot / Math.max(1, strung.length); u = umbralKwh(umbral, refMod); }
     let best: RecPaso | null = null;
     for (const mi of strung) if (!opt.has(mi) && (!best || gains[mi] > best.gain)) best = { mi, gain: gains[mi] };
-    onProgress(0.2 + 0.6 * Math.min(1, (it + 1) / Math.max(1, strung.length)));
+    onProgress(0.25 + 0.75 * Math.min(1, (it + 1) / Math.max(1, strung.length)));
     if (!best || best.gain < u) { siguiente = best; break; }
     pasos.push(best); opt.add(best.mi);
   }
+  return { pasos, siguiente, umbral: u, refMod };
+}
+/** Búsqueda de optimizadores y sus escenarios con el año completo. */
+export function recommend(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup, y: number, umbral: Umbral, clima: Weather | null, onProgress: (f: number) => void = () => {}): RecResult {
+  const { pasos, siguiente, umbral: u, refMod } = buscarOptimizadores(lay, fdiff, sp, es, y, umbral, f => onProgress(0.8 * f)), opt = new Set(pasos.map(x => x.mi));
   onProgress(0.8);
   // confirmación: un solo trazado de rayos para todos los escenarios
   const full = clima ? weatherSteps(sp, clima) : reducedYearSteps(sp, y);

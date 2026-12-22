@@ -1,19 +1,27 @@
 // Botón «Descargar informe PDF» y su ventana: revisa que haya una simulación anual vigente y arma el informe.
 // Las librerías del PDF se cargan recién al generar, para no hacer más pesada la página.
 import { useEffect, useState } from 'react';
+import { optimizerOf } from '../engine/project';
 import { AVISO_DESPEJADO, buildReportData } from '../report/buildReportData';
 import { nombreArchivo } from '../report/fmt';
 import { leerDoce } from '../report/referencia';
 import type { Referencia, ReportData } from '../report/types';
-import { analyzeYear } from '../sim/analyze';
+import { analyzeEscenarios, analyzeYear } from '../sim/analyze';
 import { parseFecha, useSim } from '../sim/useSim';
 import { useStore } from '../store';
+
+/** Número positivo escrito por el usuario («34.488», «150,5»); null si está vacío o no es válido. */
+const positivo = (t: string) => { const x = Number(t.trim().replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')); return t.trim() && Number.isFinite(x) && x > 0 ? x : null; };
 
 export default function ReportButton() {
   const sim = useSim(), { lay, fieldInfo, rs } = sim;
   const project = useStore(s => s.project), yearRes = useStore(s => s.yearRes), stale = useStore(s => s.stale), busy = useStore(s => s.busy), error = useStore(s => s.error), fecha = useStore(s => s.fecha);
   const [open, setOpen] = useState(false), [prog, setProg] = useState<number | null>(null), [msg, setMsg] = useState('');
   const [ref, setRef] = useState({ nombre: 'Solargis', campo: 0, gim: '', esm: '' });
+  // null = precio del catálogo del optimizador elegido; la tarifa no tiene valor por defecto
+  const [precio, setPrecio] = useState<string | null>(null), [tarifa, setTarifa] = useState('');
+  const opt = optimizerOf(project.elec), precioTxt = precio ?? (opt.precio ? String(opt.precio) : '');
+  useEffect(() => { setPrecio(null); }, [opt.id]);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
@@ -27,14 +35,17 @@ export default function ReportButton() {
     setProg(0); setMsg('');
     try {
       const d = await datos(), [{ renderPdf }, { capturasPlanta }] = await Promise.all([import('../report/renderPdf'), import('../report/renderTop')]);
-      const doc = await renderPdf(d, { onProgress: setProg, capturas: (v, p, max) => capturasPlanta(lay, v, p, max) });
+      const doc = await renderPdf(d, { onProgress: f => setProg(0.7 + 0.3 * f), capturas: (v, p, max) => capturasPlanta(lay, v, p, max) });
       doc.save(nombreArchivo(d.proyecto, d.fecha)); setMsg('Informe descargado.');
     } catch (e) { setMsg(`No se pudo generar el informe: ${(e as Error).message}`); } finally { setProg(null); }
   };
-  const real = () => generar(() => {
+  const real = () => generar(async () => {
     const Gim = leerDoce(ref.gim), Esm = leerDoce(ref.esm);
     const referencia: Referencia | null = Gim || Esm ? { nombre: ref.nombre.trim() || 'Referencia externa', campo: ref.campo, ...(Gim ? { Gim } : {}), ...(Esm ? { Esm } : {}) } : null;
-    return buildReportData({ project, lay, fieldInfo, rs, year: yearRes!, fecha: new Date(), version: __APP_VERSION__, commit: __APP_COMMIT__, anio: parseFecha(fecha).y, referencia });
+    const anual = yearRes!, conE = !!anual.elec && anual.elec.actual > 0;
+    // los escenarios ocupan la primera mitad de la barra
+    const escenarios = conE ? await analyzeEscenarios(sim, anual.mods.map(m => m.perdElec), rs.compat.nivel === 'bloqueado', anual.entradas.real, f => setProg(f * 0.7)) : null;
+    return buildReportData({ escenarios, precioOpt: positivo(precioTxt), tarifa: positivo(tarifa), project, lay, fieldInfo, rs, year: anual, fecha: new Date(), version: __APP_VERSION__, commit: __APP_COMMIT__, anio: parseFecha(fecha).y, referencia });
   });
   const ocupado = prog != null || busy != null;
 
@@ -52,6 +63,12 @@ export default function ReportButton() {
           {!listo && lay.modules.length > 0 && <button className="btn sec" disabled={ocupado} onClick={() => analyzeYear(sim)}>Simular año</button>}
           {busy != null && <div className="prog"><div style={{ width: `${Math.round(busy * 100)}%` }} /></div>}
           {error && <div className="warn">⚠ {error}</div>}
+
+          {listo && <>
+            <label>Precio del optimizador {opt.nombre} (CLP, equipo sin instalación)<input type="text" inputMode="decimal" value={precioTxt} placeholder="sin precio" onChange={e => setPrecio(e.target.value)} /></label>
+            <label>Tarifa eléctrica (CLP/kWh)<input type="text" inputMode="decimal" value={tarifa} placeholder="opcional" onChange={e => setTarifa(e.target.value)} /></label>
+            <p className="note">Con los dos datos, la conclusión dice en cuántos años se paga el optimizador. Sin ellos, compara solo la energía.</p>
+          </>}
 
           <details>
             <summary>Comparar con otro informe (opcional)</summary>

@@ -610,7 +610,7 @@ function OptimizadorCfg() {
   return (
     <>
       <Row cols={2}>
-        <label>Modelo<select value={e.optModelo} onChange={x => setElec({ optModelo: x.target.value })}>
+        <label>Modelo<select value={e.optModelo} onChange={x => { const precio = OPTIMIZADORES.find(q => q.id === x.target.value)?.precio; setElec({ optModelo: x.target.value, ...(precio ? { umbral: { ...u, costo: precio } } : {}) }); }}>
           {OPTIMIZADORES.map(o => <option key={o.id} value={o.id}>{o.nombre}</option>)}</select></label>
         <Num label="Eficiencia η" unit="%" value={+(e.optEff * 100).toFixed(1)} step={0.1} min={90} max={100} onChange={v => setElec({ optEff: v / 100 })} />
       </Row>
@@ -618,7 +618,7 @@ function OptimizadorCfg() {
         <Num label="P nominal" unit="W" value={e.optGen.pnom} step={10} min={50} onChange={pnom => setElec({ optGen: { ...e.optGen, pnom } })} />
         <Num label="Isc máx." unit="A" value={e.optGen.iscMax} step={0.1} min={1} onChange={iscMax => setElec({ optGen: { ...e.optGen, iscMax } })} />
         <Num label="Vin máx." unit="V" value={e.optGen.vinMax} step={1} min={10} onChange={vinMax => setElec({ optGen: { ...e.optGen, vinMax } })} />
-      </Row> : <p className="note">{o.pnom} W nominal (+{Math.round(o.tolP * 100)} %, tope {Math.round(o.pnom * (1 + o.tolP))} W) · Isc máx. {String(o.iscMax).replace('.', ',')} A · Vin máx. {o.vinMax} V.</p>}
+      </Row> : <p className="note">{o.pnom} W nominal (+{Math.round(o.tolP * 100)} %, tope {Math.round(o.pnom * (1 + o.tolP))} W) · Isc máx. {String(o.iscMax).replace('.', ',')} A · Vin máx. {o.vinMax} V{o.precio ? ` · equipo $${o.precio.toLocaleString('es-CL')}` : ''}.</p>}
       {c.nivel === 'ok' && <p className="note">✓ Compatible con el panel elegido.</p>}
       {c.nivel !== 'ok' && c.motivos.map(m => <div key={m} className="warn">⚠ {c.nivel === 'bloqueado' ? 'No se puede asignar: ' : 'Al límite: '}{m}</div>)}
       {c.notas.map(n => <p key={n} className="note">{n}</p>)}

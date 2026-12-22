@@ -4,10 +4,12 @@ import { invById, OPTIMIZADORES, panelById, vocCold } from '../engine/catalog';
 import type { Layout } from '../engine/engine';
 import { add, mul } from '../engine/engine';
 import { cablePoints, lidTotal, obstacleOutline, optimizerOf, toWorld, ucOf, type FieldInfo, type Obstacle, type Project, type ResolvedStrings, type Volume } from '../engine/project';
+import type { EscenariosInforme } from '../engine/escenarios';
 import { perdidaTotal, type IrrMes, type YearResult } from '../engine/sim';
 import { centralModule, horizonMask } from '../sim/horizon';
 import { DIAS, dms, num, numeroInforme, pct, suma } from './fmt';
-import { calc, entrada, noModelado, supuesto, type Comparacion, type Dato, type Escenario, type Fila, type Kpi, type ModuloRep, type P2, type Paso, type Planta, type Produccion, type Referencia, type ReportData, type Serie, type StringRep, type TablaInclinado } from './types';
+import { decidir } from './veredicto';
+import { calc, entrada, noModelado, supuesto, type Comparacion, type Dato, type Fila, type Kpi, type ModuloRep, type P2, type Paso, type Planta, type Produccion, type Referencia, type ReportData, type Serie, type StringRep, type TablaInclinado } from './types';
 
 export const AVISO_DESPEJADO = 'Resultados con cielo despejado: sirven para comparar sombras, no para estimar energía.';
 
@@ -17,6 +19,10 @@ export interface ReportInput {
   /** año usado para la posición del sol en la carta solar */
   anio: number;
   referencia?: Referencia | null;
+  /** escenarios AC (engine/escenarios); sin ellos el informe sale sin conclusión */
+  escenarios?: EscenariosInforme | null;
+  /** precio del optimizador (CLP, equipo sin instalación) y tarifa (CLP/kWh) para el retorno; sin ellos se informa solo la energía */
+  precioOpt?: number | null; tarifa?: number | null;
 }
 
 // ---------- series ----------
@@ -200,19 +206,17 @@ export function buildReportData(q: ReportInput): ReportData {
     avisos: rs.avisos.filter(a => a.startsWith(`${s.name}: `)).map(a => a.slice(s.name.length + 2)),
   })) : null;
   const avisosElec = rs.avisos.filter(a => !rs.strings.some(s => a.startsWith(`${s.name}: `)));
-  const esc = (nombre: string, kwh: number, actual = false): Escenario => ({ nombre, actual, dato: calc({ kwh, vsRef: kwh / E!.ref - 1, vsActual: kwh / E!.actual - 1 }) });
-  const escenarios = hayE ? [
-    esc('Sin sombra (referencia)', E.ref), esc(`Configuración actual (${opts.size ? `${opts.size} optimizador${opts.size > 1 ? 'es' : ''}` : 'sin optimizadores'})`, E.actual, true), esc('Sin optimizadores', E.noOpt),
-    rs.compat.nivel === 'bloqueado' ? { nombre: 'Optimizadores en todos', actual: false, dato: noModelado(`No aplica: el módulo no es compatible con ${opt.nombre}`) } : esc('Optimizadores en todos', E.allOpt),
-  ] : null;
 
   return {
-    marcaAgua: null, numero: numeroInforme(p.nombre, q.fecha), fecha: q.fecha, version: q.version, commit: q.commit, proyecto: p.nombre, avisos, site: p.site, anio: q.anio,
+    marcaAgua: null, numero: numeroInforme(p.nombre, q.fecha), fecha: q.fecha, version: q.version, commit: q.commit, proyecto: p.nombre, avisos,
+    decision: hayE && q.escenarios ? decidir(q.escenarios, i => lay.modules[i].id, Y.mods.map(m => m.perdElec), e.mpptGlobal,
+      { optimizador: opt.nombre, precio: q.precioOpt ?? null, tarifa: q.tarifa ?? null, motivos: rs.compat.nivel === 'bloqueado' ? rs.compat.motivos : [], limite: rs.compat.nivel === 'limite' ? rs.compat.motivos : [] }) : null,
+    site: p.site, anio: q.anio,
     emplazamiento, sistema, campos, kpis, planta: plantaDe(p, lay),
     notaHorizonte: 'Zona gris: casa, objetos y otros campos que tapan el cielo, calculados con el mismo trazado de rayos de la simulación. '
       + (p.site.horizonte ? `Incluye el horizonte lejano (cerros): perfil de ${p.site.horizonte.fuente}.` : 'El horizonte lejano (cerros) no está incluido: no se cargó su perfil (paso Sitio).') + ' Horas en la zona horaria del proyecto.',
     horizontes: p.fields.flatMap((f, fi) => { const i = centralModule(lay, fi); return i < 0 ? [] : [{ campo: f.nombre, modulo: lay.modules[i].id, mask: horizonMask(lay, i, p.site.horizonte) }]; }),
-    clima, inclinado, produccion: prod, arbol, modulos, perdidaModulo: Y.mods.map(m => m.perdElec), strings, avisosElec, escenarios,
+    clima, inclinado, produccion: prod, arbol, modulos, perdidaModulo: Y.mods.map(m => m.perdElec), strings, avisosElec,
     perdidaMensual: hayE ? Y.months.map(({ irr, mod: m, str, win }) => ({ irr, mod: m, str, win })) : null,
     comparacion: q.referencia ? comparar(q.referencia, inclinado, prod, p.fields.length ? campos.length : 0) : null,
     ...textos(q),

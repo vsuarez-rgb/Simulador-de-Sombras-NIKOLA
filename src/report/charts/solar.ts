@@ -1,8 +1,8 @@
 // Carta solar (azimut × elevación) con la silueta de obstáculos, y duración del día a lo largo del año.
 import type { Site } from '../../engine/project';
 import { STEP } from '../../sim/horizon';
-import { daySummary, sunArc, sunHours, type SunPt } from '../../sim/sunpath';
-import { MESES, num } from '../fmt';
+import { sunArc, sunHours, type SunPt } from '../../sim/sunpath';
+import { MESES } from '../fmt';
 import { C, leyenda, line, path, rect, svg, text } from './svg';
 
 export function cartaSolarSvg(site: Site, anio: number, mask: Uint8Array | null, w = 510, h = 190): string {
@@ -45,20 +45,5 @@ export function cartaSolarSvg(site: Site, anio: number, mask: Uint8Array | null,
   }
   out.push(...horasTxt);
   out.push(leyenda(L, 8, [{ t: `21 ${MESES[inv].toLowerCase()} (invierno)`, color: C.azul, linea: true }, { t: `21 ${MESES[ver].toLowerCase()} (verano)`, color: C.am, linea: true }, { t: 'otros meses', color: C.gris, linea: true }, ...(mask ? [{ t: 'obstáculos: tapan el sol', color: C.sombra }] : [])]));
-  return svg(w, h, out);
-}
-
-/** Horas de sol sobre el horizonte (sin obstáculos) a lo largo del año. */
-export function duracionDiaSvg(site: Site, anio: number, w = 510, h = 110): string {
-  const L = 26, T = 8, B = 16, R = 8, pw = w - L - R, ph = h - T - B, pts: [number, number][] = [];
-  const X = (d: number) => L + (d / 365) * pw, out: string[] = [];
-  const hs: number[] = [];
-  for (let d = 0; d <= 365; d += 5) { const t = new Date(Date.UTC(anio, 0, 1 + d)); hs.push(daySummary(site, anio, t.getUTCMonth() + 1, t.getUTCDate()).horas); }
-  const lo = Math.floor(Math.min(...hs) / 2) * 2, hi = Math.ceil(Math.max(...hs) / 2) * 2, Y = (v: number) => T + ph - (ph * (v - lo)) / (hi - lo || 1);
-  hs.forEach((v, k) => pts.push([X(k * 5), Y(v)]));
-  for (let v = lo; v <= hi; v += 2) out.push(line(L, Y(v), L + pw, Y(v)), text(L - 4, Y(v) + 2.5, `${v} h`, { anchor: 'end', size: 6.5 }));
-  MESES.forEach((m, i) => out.push(text(L + (pw * (i + 0.5)) / 12, T + ph + 10, m, { anchor: 'middle' })));
-  out.push(path(pts, { stroke: C.am, w: 1.8 }));
-  for (const f of [Math.max, Math.min]) { const v = f(...hs), k = hs.indexOf(v), x = Math.min(Math.max(X(k * 5), L + 24), L + pw - 24); out.push(text(x, Y(v) + (f === Math.max ? 10 : -5), `${num(v, 1)} h`, { anchor: 'middle', fill: C.azul, bold: true })); }
   return svg(w, h, out);
 }

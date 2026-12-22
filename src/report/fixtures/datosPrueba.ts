@@ -15,6 +15,7 @@ export function datosPrueba(id: InformeSolargis, fecha: Date, version: string, c
   return {
     marcaAgua: 'DATOS DE PRUEBA – SOLARGIS ON 536', numero: `PRUEBA-${id}`, fecha, version, commit, proyecto: `${c.on} · Solargis ${s.numero}`,
     avisos: [`Datos de prueba para revisar la maqueta. Los números son de Solargis (${s.numero}), no del simulador Nikola.`],
+    decision: null,
     site: { nombre: c.sitio, lat: c.lat, lon: c.lon, tz: -3, albedo: 0.2 }, anio: 2026,
     emplazamiento: [
       F('Sitio', c.sitio), F('Latitud', `${num(c.lat, 4)}° · ${dms(c.lat, 'N', 'S')}`), F('Longitud', `${num(c.lon, 4)}° · ${dms(c.lon, 'E', 'O')}`), F('Elevación', `${c.elevacion_m} m`),
@@ -46,7 +47,7 @@ export function datosPrueba(id: InformeSolargis, fecha: Date, version: string, c
       const ant = i ? s.arbol[i - 1].energia : p.energia, v = { energia: p.energia, perdida: ant - p.energia, pct: (p.perdida ?? 0) / 100, acum: p.energia / s.arbol[0].energia };
       return { nombre: p.nombre, dato: i > 3 ? supuesto(v, 'Parámetro ingresado en Solargis') : calc(v) };
     }),
-    modulos: null, perdidaModulo: null, strings: null, avisosElec: [], escenarios: null, perdidaMensual: null, comparacion: null,
+    modulos: null, perdidaModulo: null, strings: null, avisosElec: [], perdidaMensual: null, comparacion: null,
     metodos: ['Datos transcritos de Solargis pvPlanner. Este documento solo prueba la maqueta del informe.'],
     supuestos: ['Ver el informe Solargis original.'],
     limitaciones: ['Solargis no modela sombra cercana ni pérdida eléctrica por panel.'],

@@ -97,9 +97,9 @@ describe('avisos y casos especiales', { timeout: 60000 }, () => {
     expect(b.avisos).toEqual([]); expect(b.clima.periodo).toBe('2005–2016');
     expect(serie(b.clima.T24).mes[0]).toBeGreaterThan(5); expect(serie(b.clima.T24).mes[0]).toBeLessThan(20); // media de 24 h: incluye la noche
   });
-  it('sin strings no hay energía, PR ni escenarios', () => {
+  it('sin strings no hay energía, PR ni conclusión', () => {
     const d = informe(p => ({ ...p, elec: { ...p.elec, modo: 'manual', strings: [] } }));
-    expect(d.produccion).toBeNull(); expect(d.escenarios).toBeNull(); expect(d.kpis[0].dato.tipo).toBe('no_modelado');
+    expect(d.produccion).toBeNull(); expect(d.decision).toBeNull(); expect(d.kpis[0].dato.tipo).toBe('no_modelado');
   });
   it('módulos excluidos: se avisan y la producción específica usa solo los kWp en strings', () => {
     const p = exampleProject(), k = buildLayout(p).lay.modules[0].key, d = informe(() => ({ ...p, elec: { ...p.elec, excluidos: [k] } }));

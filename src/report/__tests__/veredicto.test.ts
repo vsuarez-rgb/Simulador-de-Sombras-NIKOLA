@@ -1,0 +1,57 @@
+// Conclusión del informe con escenarios inventados (solo prueba la regla) y con el proyecto de ejemplo simulado.
+import { describe, expect, it } from 'vitest';
+import { OPTIMIZADORES, compatibilidad, panelById, panelSpec } from '../../engine/catalog';
+import { diffuseShading } from '../../engine/engine';
+import { escenariosInforme, type EscenariosInforme } from '../../engine/escenarios';
+import { buildLayout, exampleProject, PERDIDAS_DEFAULT } from '../../engine/project';
+import { simulateYearClear } from '../../engine/sim';
+import { elecSetup } from '../../sim/useSim';
+import { decidir, type Economia } from '../veredicto';
+
+const eco: Economia = { optimizador: 'Huawei X', precio: null, tarifa: null, motivos: [], limite: [] }, id = (i: number) => `P${i}`, perd = [0.2, 0.01];
+/** 10 paneles, base de 10.000 kWh: energía sin el panel 0 y con optimizador en él. */
+const caso = (sin: number | null, opt: number, o: Partial<EscenariosInforme> = {}): EscenariosInforme => ({
+  refAc: 11000, refMod: 1100, umbral: 30, recomendados: [0], hipotetico: false,
+  filas: [{ tipo: 'actual', mods: [], dc: 1, ac: 10000 }, { tipo: 'sin', mods: [0], dc: sin, ac: sin }, { tipo: 'opt', mods: [0], dc: 1, ac: opt }, { tipo: 'todos', mods: [0, 1], dc: 1, ac: opt - 20 }, { tipo: 'busqueda', mods: [], dc: 1, ac: 9800 }], ...o,
+});
+const D = (q: EscenariosInforme, e = eco, global = true) => decidir(q, id, perd, global, e)!;
+
+describe('regla de la conclusión', () => {
+  it('el panel aporta y el optimizador recupera menos que el umbral → está bien', () => { const d = D(caso(9200, 10010)); expect(d.nivel).toBe('bien'); expect(d.motivo).toContain('800 kWh/año'); });
+  it('el optimizador recupera más que el umbral → optimizador, y es la fila destacada', () => { const d = D(caso(9200, 10090)); expect(d.nivel).toBe('optimizador'); expect(d.mejora).toBe(90); expect(d.filas.find(f => f.tipo === 'mejor')!.nombre).toBe('Optimizador solo en P0'); });
+  it('sin el panel se genera más → sacar; si el optimizador gana más que sacarlo, gana el optimizador', () => { expect(D(caso(10050, 10010)).nivel).toBe('sacar'); expect(D(caso(10050, 10090)).nivel).toBe('optimizador'); });
+  it('aporta menos del 30 % de un panel sin sombra → evaluar', () => expect(D(caso(9800, 10010)).nivel).toBe('evaluar'));
+  it('optimizador incompatible: nunca se recomienda y se explica por qué', () => {
+    const d = D(caso(9200, 10090, { hipotetico: true }), { ...eco, motivos: ['Pmax sobre el máximo'] });
+    expect(d.nivel).toBe('bien'); expect(d.mejora).toBe(0); expect(d.titulo).toMatch(/elige otro optimizador/); expect(d.puntos.join()).toContain('no sirve con este panel: Pmax sobre el máximo');
+  });
+  it('string que quedaría bajo la ventana: no se evalúa sacar', () => { const d = D(caso(null, 10010)); expect(d.nivel).toBe('bien'); expect(d.filas.find(f => f.nombre.startsWith('Sin el panel'))!.ac).toBeNull(); });
+  it('retorno solo con precio y tarifa', () => {
+    expect(D(caso(9200, 10090)).puntos.join()).not.toMatch(/\$|años/);
+    expect(D(caso(9200, 10090), { ...eco, precio: 34488 }).puntos.join()).toMatch(/\$34\.488, sin instalación\./);
+    expect(D(caso(9200, 10100), { ...eco, precio: 30000, tarifa: 100 }).puntos.join()).toContain('unos 3,0 años'); // 30.000 / (100 kWh × $100)
+  });
+  it('sin búsqueda global, activarla cuenta como mejora posible', () => {
+    const q = caso(9200, 10010); q.filas[4].ac = 10200; const d = D(q, eco, false); expect(d.mejora).toBe(200); expect(d.mejoraNombre).toMatch(/búsqueda global/);
+  });
+});
+
+describe('escenarios del proyecto de ejemplo', () => {
+  const p = exampleProject(), { lay } = buildLayout(p), { es } = elecSetup(p, lay), fd = diffuseShading(lay);
+  const sp = { lat: p.site.lat, lon: p.site.lon, tz: p.site.tz, albedo: 0.2, sub: 1, soil: PERDIDAS_DEFAULT.suciedad };
+  const Y = simulateYearClear(lay, fd, sp, es, 2026), pe = Y.mods.map(m => m.perdElec), q = escenariosInforme(lay, fd, sp, es, 2026, p.elec.umbral, null, pe, false);
+  const f = (t: string) => q.filas.find(x => x.tipo === t)!;
+  it('la fila actual es la producción del informe', () => { expect(f('actual').ac!).toBeCloseTo(Y.elec!.sis.ac, 6); expect(f('actual').dc!).toBeCloseTo(Y.elec!.actual, 6); });
+  it('sin el panel: el cambio DC es el aporte que ya calcula la simulación', () => {
+    const i = f('sin').mods[0]; expect(pe[i]).toBe(Math.max(...pe)); expect(f('sin').dc! - f('actual').dc!).toBeCloseTo(Y.elec!.mods[i].removeGain, 1); // la rejilla de corriente cambia al sacarlo: difieren en milésimas de kWh
+  });
+  it('sin sombra es el máximo, y no se repiten conjuntos de optimizadores', () => {
+    for (const x of q.filas) expect(x.ac!).toBeLessThan(q.refAc);
+    const k = q.filas.filter(x => x.tipo === 'opt' || x.tipo === 'todos').map(x => x.mods.join()); expect(new Set(k).size).toBe(k.length);
+  });
+}, 120000);
+
+describe('optimizadores Huawei de 450 W', () => {
+  const nivel = (panel: string, opt: string) => compatibilidad(panelSpec(panelById(panel)!, 0.02), OPTIMIZADORES.find(o => o.id === opt)!).nivel;
+  it('no sirven con el Jinko 585; el P2 sí con el Jinko 445', () => { expect(nivel('jinko-585', 'huawei-450w-p2')).toBe('bloqueado'); expect(nivel('jinko-585', 'huawei-450w-p')).toBe('bloqueado'); expect(nivel('jinko-445-b', 'huawei-450w-p2')).toBe('ok'); });
+});

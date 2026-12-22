@@ -37,9 +37,14 @@ export interface OptimizerSpec {
   iscMax: number; vinMax: number;
   /** eficiencia (0–1) */
   eta: number;
+  /** precio de referencia del equipo, sin instalación (CLP); se puede cambiar al generar el informe */
+  precio?: number;
 }
 export const OPTIMIZADORES: OptimizerSpec[] = [
   { id: 'huawei-600w-p', nombre: 'Huawei SUN2000-600W-P', marca: 'Huawei', pnom: 600, tolP: 0.05, iscMax: 14.5, vinMax: 80, eta: 0.99 },
+  // fichas Huawei: la P2 admite Isc de 14,5 A; la P, 13 A. Precio dado por Nikola el 22-12-2026 para el «Smart PV Optimizer 450Wp»
+  { id: 'huawei-450w-p2', nombre: 'Huawei SUN2000-450W-P2', marca: 'Huawei', pnom: 450, tolP: 0.05, iscMax: 14.5, vinMax: 80, eta: 0.99, precio: 34488 },
+  { id: 'huawei-450w-p', nombre: 'Huawei SUN2000-450W-P', marca: 'Huawei', pnom: 450, tolP: 0.05, iscMax: 13, vinMax: 80, eta: 0.99, precio: 34488 },
   { id: 'generico', nombre: 'Genérico', marca: 'el fabricante', pnom: 600, tolP: 0.05, iscMax: 15, vinMax: 80, eta: 0.99 },
 ];
 export const OPT_DEFAULT = 'huawei-600w-p';

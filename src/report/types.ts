@@ -1,5 +1,6 @@
 // Datos del informe PDF, separados del dibujo: cada valor dice de dónde sale.
 import type { Site } from '../engine/project';
+import type { Decision } from './veredicto';
 
 /**
  * calculado  – sale de la simulación
@@ -37,7 +38,6 @@ export interface Planta {
 export interface Horizonte { campo: string; modulo: string; mask: Uint8Array | null }
 export interface ModuloRep { id: string; campo: string; string: string | null; mppt: number | null; opt: boolean; kwh: number | null; sombra: number; irr: number; elec: number }
 export interface StringRep { nombre: string; modulos: number; mppt: number; vmp: number; vocFrio: number; vmpPico: number; kwh: number; perdida: number; avisos: string[] }
-export interface Escenario { nombre: string; actual: boolean; dato: Dato<{ kwh: number; vsRef: number; vsActual: number }> }
 export interface PerdMes { irr: number; mod: number; str: number; win: number }
 
 /** Valores mensuales de otro informe (p. ej. Solargis) cargados por el usuario. Gim se compara con un campo. */
@@ -50,6 +50,8 @@ export interface ReportData {
   numero: string; fecha: Date; version: string; commit: string; proyecto: string;
   /** avisos destacados de la página 1 */
   avisos: string[];
+  /** conclusión y escenarios en AC; null si no hay energía calculada o faltan los escenarios */
+  decision: Decision | null;
   site: Site; anio: number;
   emplazamiento: Fila[]; sistema: Fila[]; campos: CampoRep[]; kpis: Kpi[];
   planta: Planta | null;
@@ -64,7 +66,7 @@ export interface ReportData {
   modulos: ModuloRep[] | null;
   /** pérdida eléctrica por módulo (fracción), en el orden de `planta.modulos` */
   perdidaModulo: number[] | null;
-  strings: StringRep[] | null; avisosElec: string[]; escenarios: Escenario[] | null;
+  strings: StringRep[] | null; avisosElec: string[];
   perdidaMensual: PerdMes[] | null;
   comparacion: Comparacion | null;
   metodos: string[]; supuestos: string[]; limitaciones: string[];

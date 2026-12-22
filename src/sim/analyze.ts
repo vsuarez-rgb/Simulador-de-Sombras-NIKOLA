@@ -1,6 +1,7 @@
 // Lanzar los análisis de Día / Año en el Web Worker (lo usan el paso "Simular" y el panel de resultados).
 import type { PerfilHorizonte, Weather } from '../engine/project';
 import type { DayResult, YearResult } from '../engine/sim';
+import type { EscenariosInforme } from '../engine/escenarios';
 import type { RecResult } from '../engine/recommend';
 import { parseWeather } from '../engine/weather';
 import { useStore, type Mode } from '../store';
@@ -93,4 +94,11 @@ export async function analyzeYear({ lay, fdiff, es }: Ctx) {
     const res = await runWorker({ job: 'anio', lay, fdiff, sp, es, y, clima }, f => set({ busy: f }));
     done({ yearRes: res as YearResult }, 'anio', p0);
   } catch (e) { set({ error: String((e as Error).message) }); } finally { set({ busy: null }); }
+}
+
+/** Escenarios AC del informe, con el mismo clima de la simulación vigente (año de `perd`, pérdida por módulo). */
+export async function analyzeEscenarios({ lay, fdiff, es }: Ctx, perd: number[], bloqueado: boolean, real: boolean, onProgress: (f: number) => void): Promise<EscenariosInforme> {
+  const { sp, y } = params(), clima = real ? await climaAnual() : null;
+  if (real && !clima) throw new Error('El clima elegido cambió desde la simulación: vuelve a simular el año.');
+  return runWorker<EscenariosInforme>({ job: 'escenarios', lay, fdiff, sp, es, y, clima, umbral: useStore.getState().project.elec.umbral, perd, bloqueado }, onProgress);
 }

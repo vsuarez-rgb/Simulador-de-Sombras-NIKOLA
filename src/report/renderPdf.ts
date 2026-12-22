@@ -6,11 +6,12 @@ import autoTable, { type CellDef, type RowInput } from 'jspdf-autotable';
 import 'svg2pdf.js';
 import { escalaSvg, mapaPerdidaSvg, plantaSvg, topeEscala, vistaCampo, vistaGeneral, type Vista } from './charts/planta';
 import { perdidaMensualSvg, produccionSvg } from './charts/mensual';
-import { cartaSolarSvg, duracionDiaSvg } from './charts/solar';
+import { cartaSolarSvg } from './charts/solar';
 import { C } from './charts/svg';
 import { isoDia, MESES, num, pct, rumbo } from './fmt';
 import { LOGO_AZUL } from './logo';
 import type { Dato, Fila, Paso, ReportData, Serie } from './types';
+import type { Nivel } from './veredicto';
 import montserratSemi from './fonts/Montserrat-SemiBold.ttf?url';
 import montserratBold from './fonts/Montserrat-Bold.ttf?url';
 import poppins from './fonts/Poppins-Regular.ttf?url';
@@ -22,6 +23,8 @@ export const TITULO = 'Informe de simulación FV y sombras';
 const W = 595.28, H = 841.89, MX = 42.64, CW = 510, TOP = 74, BOT = H - 52;
 /** Fondos de celda: supuesto del usuario y no modelado. */
 const SUP = '#FDF5DF', NOM = '#ECEFF2';
+/** Fondo y borde del recuadro de la conclusión. */
+const COLOR: Record<Nivel, [string, string]> = { bien: ['#E6F3EA', '#2E8B57'], optimizador: ['#FDF5DF', '#FAB704'], evaluar: ['#FDEBDD', '#E07B2A'], sacar: ['#FBE4E1', '#C8402F'] };
 
 const FUENTES: [string, string, 'normal' | 'bold'][] = [[montserratSemi, 'Montserrat', 'normal'], [montserratBold, 'Montserrat', 'bold'], [poppins, 'Poppins', 'normal'], [poppinsSemi, 'Poppins', 'bold']];
 async function base64(url: string): Promise<string> {
@@ -117,7 +120,7 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
   }
   y += 2;
   const kw = (CW - 24) / 4, kh = 58;
-  d.kpis.forEach((k, i) => {
+  const resumenKpis = () => { d.kpis.forEach((k, i) => {
     const x = MX + (i % 4) * (kw + 8), y0 = y + Math.floor(i / 4) * (kh + 8), osc = i < 4;
     doc.setFillColor(osc ? C.oscuro : C.fondo); doc.rect(x, y0, kw, kh, 'F');
     font('Montserrat', 'normal', 6.4, osc ? C.am : C.gris); doc.text(k.etiqueta, x + 8, y0 + 13);
@@ -128,7 +131,82 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
     }
     font('Poppins', 'normal', 5.8, osc ? C.linea : C.gris); doc.text(partir(k.dato.tipo === 'no_modelado' ? k.dato.motivo : k.nota, kw - 14), x + 8, y0 + 43, { lineHeightFactor: 1.25 });
   });
-  y += Math.ceil(d.kpis.length / 4) * (kh + 8) + 4;
+  y += Math.ceil(d.kpis.length / 4) * (kh + 8) + 4; };
+
+  // ---------- 1: la decisión ----------
+  const D = d.decision;
+  if (D) {
+    parrafo('¿La sombra está limitando este sistema? ¿Conviene dejarlo así, agregar optimizadores o sacar un panel?', 11, C.azul, 10);
+    const [fondo, borde] = COLOR[D.nivel];
+    font('Montserrat', 'bold', 15, C.oscuro); const lt = partir(D.titulo, CW - 40);
+    font('Poppins', 'normal', 10, C.azul); const lm = partir(D.motivo, CW - 40), hb = lt.length * 20 + lm.length * 15 + 26;
+    doc.setFillColor(fondo); doc.rect(MX, y, CW, hb, 'F'); doc.setFillColor(borde); doc.rect(MX, y, 7, hb, 'F');
+    font('Montserrat', 'bold', 15, C.oscuro); lt.forEach((l, i) => doc.text(l, MX + 22, y + 26 + i * 20));
+    font('Poppins', 'normal', 10, C.azul); lm.forEach((l, i) => doc.text(l, MX + 22, y + 24 + lt.length * 20 + i * 15)); y += hb + 12;
+    const cw = (CW - 20) / 3, ch = 74;
+    ([['Producción anual', num(D.acActual), 'kWh/año', 'energía AC con sombra y pérdidas del sistema'], ['Pérdida por sombra', num(100 * D.perdida, 1), '%', 'de la energía que daría sin ninguna sombra'],
+      ['Mejora posible', D.mejora > 0 ? `+${num(D.mejora)}` : '0', 'kWh/año', D.mejoraNombre]] as const).forEach(([a, b, c, n], i) => {
+      const x = MX + i * (cw + 10); doc.setFillColor(C.oscuro); doc.rect(x, y, cw, ch, 'F');
+      font('Montserrat', 'normal', 8.5, C.am); doc.text(a, x + 11, y + 17);
+      font('Montserrat', 'bold', 21, C.blanco); doc.text(b, x + 11, y + 41); const w = doc.getTextWidth(b);
+      font('Poppins', 'normal', 9, C.blanco); doc.text(c, x + 15 + w, y + 41);
+      font('Poppins', 'normal', 7.2, C.linea); doc.text(partir(n, cw - 20).slice(0, 2), x + 11, y + 54, { lineHeightFactor: 1.3 });
+    });
+    y += ch + 14;
+    const dato = (fs: Fila[], e: string) => { const f = fs.find(q => q.etiqueta === e)?.dato; return f && f.tipo !== 'no_modelado' ? f.valor : 'Sin dato'; };
+    tabla(['El sistema evaluado', ''], [['Sitio', d.site.nombre], ...['Potencia instalada', 'Módulo', 'Inversor', 'Optimizadores'].map(e => [e, dato(d.sistema, e)]), ['Strings', d.strings?.map(q => `${q.nombre}: ${q.modulos} paneles`).join(' · ') || 'Sin dato'], ['Clima', `${d.clima.fuente}. Período: ${d.clima.periodo}`]], { izq: [0, 1], anchos: { 0: 120 } });
+    parrafo('Este informe compara escenarios del mismo sistema bajo el mismo clima. No garantiza la producción: los kWh dependen del clima real y de que la casa, los árboles y los vecinos estén bien medidos.', 8);
+  } else resumenKpis();
+  await paso(0.2);
+
+  if (D) pagina();
+  // ---------- mapa de pérdida ----------
+  const SIN_MODULOS = 'Estos datos no incluyen resultados por módulo: la sección se completa con una simulación del proyecto.';
+  const ids = d.perdidaModulo ? [...new Set(d.planta?.modulos.map(m => m.campo))] : [], vs = ids.map(i => vistaCampo(d.planta!, i));
+  seccion('Pérdida por sombra de cada panel', vs.length ? vs[0].h + 90 : 60); // la escala queda junto al primer mapa
+  if (d.planta && d.perdidaModulo) {
+    const max = topeEscala(d.perdidaModulo), nombres = nombresCampos(d);
+    parrafo('Parte de su energía anual que pierde cada panel por la sombra. Más oscuro es más pérdida.', 8.5, C.azul);
+    const esc = escalaSvg(max); await dibuja(esc); y += alto(esc) + 8;
+    const imgs = o.capturas?.(vs, d.perdidaModulo, max) ?? null;
+    for (const [k, i] of ids.entries()) {
+      const v = vs[k]; sub(nombres[i], v.h);
+      if (imgs) doc.addImage(imgs[k], 'JPEG', MX, y, v.w, v.h);
+      await grafico(mapaPerdidaSvg(d.planta, v, d.perdidaModulo, max, i, !!imgs)); await paso(0.72);
+    }
+  } else vacio(SIN_MODULOS);
+  await paso(0.8);
+
+  // ---------- escenarios ----------
+  if (D) {
+    seccion('Qué pasa si cambiamos algo', 40 + 18 * D.filas.length);
+    tabla(['Escenario', 'kWh/año', 'Frente a la actual'], D.filas.map((f): RowInput => {
+      const t = f.nombre + (f.nota ? `\n${f.nota}` : '');
+      if (f.ac == null) return [f.nombre, NM(f.nota, { colSpan: 2 })];
+      const c = [t, num(f.ac), f.dif == null ? '—' : `${Math.round(f.dif) > 0 ? '+' : ''}${num(f.dif)}`];
+      return f.tipo === 'actual' ? destacada(c) : f.tipo === 'mejor' ? c.map(content => ({ content, styles: { fontStyle: 'bold' as const, fillColor: SUP } })) : c;
+    }), { anchos: { 0: 310 } });
+    parrafo(`Energía AC anual de todo el sistema, con el recorte del inversor y las pérdidas del sistema. Sacar un panel deja los demás en sus mismos strings.${D.nivel === 'sacar' || D.nivel === 'optimizador' ? ' En amarillo, el cambio recomendado.' : ''}`, 7);
+  }
+
+  // ---------- pérdida mensual ----------
+  seccion('Pérdida mensual por sombra', 190);
+  if (d.perdidaMensual) {
+    await grafico(perdidaMensualSvg(d.perdidaMensual));
+    parrafo('Porcentaje de la energía DC sin sombra de cada mes. El número sobre la barra es la pérdida total del mes.', 7);
+  } else vacio('Estos datos no separan la pérdida por sombra mes a mes.');
+
+  // ---------- conclusión ----------
+  if (D) {
+    seccion('Conclusión', 150); sub(D.titulo, 60); lista(D.puntos);
+    sub('Lo que supone este resultado', 50);
+    lista([...d.avisos, `Clima: ${d.clima.fuente}.`, 'El resultado depende de que las medidas de la casa y de los objetos correspondan a la realidad. Los métodos y todos los supuestos están en el anexo.']);
+  }
+
+  // ---------- anexo técnico ----------
+  pagina(); font('Montserrat', 'bold', 16, C.oscuro); doc.text('Anexo técnico', MX, y + 13); y += 22;
+  parrafo('Datos, tablas y métodos que respaldan la conclusión.', 8.5, C.gris, 8);
+  if (D) resumenKpis();
 
   seccion('Emplazamiento y sistema FV');
   const ficha = (fs: Fila[]): RowInput[] => fs.map(f => [f.etiqueta, f.dato.tipo === 'no_modelado' ? NM(/^No se calc/.test(f.dato.motivo) ? 'No modelado' : 'Sin dato en el proyecto')
@@ -141,7 +219,7 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
   await paso(0.2);
 
   // ---------- localización ----------
-  pagina(); seccion('Localización');
+  seccion('Localización', 300);
   parrafo(`${d.site.nombre}. Latitud ${num(d.site.lat, 4)}°, longitud ${num(d.site.lon, 4)}°.`, 8.5, C.azul);
   if (d.planta?.modulos.length) {
     await grafico(plantaSvg(d.planta, vistaGeneral(d.planta), nombresCampos(d)));
@@ -156,7 +234,6 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
     await grafico(cartaSolarSvg(d.site, d.anio, h.mask)); await paso(0.35);
   }
   if (d.horizontes.some(h => h.mask)) parrafo(d.notaHorizonte, 7);
-  sub('Duración del día (sol sobre el horizonte, sin obstáculos)', 110); await grafico(duracionDiaSvg(d.site, d.anio));
   await paso(0.42);
 
   // ---------- clima ----------
@@ -205,23 +282,6 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
   parrafo('Cada porcentaje se calcula sobre el paso anterior. Una irradiación de 1 kWh/m² equivale a 1 kWh/kWp en condiciones estándar.', 7);
   await paso(0.7);
 
-  // ---------- mapa de pérdida ----------
-  const SIN_MODULOS = 'Estos datos no incluyen resultados por módulo: la sección se completa con una simulación del proyecto.';
-  const ids = d.perdidaModulo ? [...new Set(d.planta?.modulos.map(m => m.campo))] : [], vs = ids.map(i => vistaCampo(d.planta!, i));
-  seccion('Mapa de pérdida por módulo', vs.length ? vs[0].h + 90 : 60); // la escala queda junto al primer mapa
-  if (d.planta && d.perdidaModulo) {
-    const max = topeEscala(d.perdidaModulo), nombres = nombresCampos(d);
-    parrafo('Pérdida eléctrica anual de cada módulo frente a sin sombra, trabajando en su propio punto de máxima potencia. Más oscuro es más pérdida.', 8.5, C.azul);
-    const esc = escalaSvg(max); await dibuja(esc); y += alto(esc) + 8;
-    const imgs = o.capturas?.(vs, d.perdidaModulo, max) ?? null;
-    for (const [k, i] of ids.entries()) {
-      const v = vs[k]; sub(nombres[i], v.h);
-      if (imgs) doc.addImage(imgs[k], 'JPEG', MX, y, v.w, v.h);
-      await grafico(mapaPerdidaSvg(d.planta, v, d.perdidaModulo, max, i, !!imgs)); await paso(0.72);
-    }
-  } else vacio(SIN_MODULOS);
-  await paso(0.8);
-
   // ---------- tabla por módulo ----------
   seccion('Resultados por módulo', 120);
   if (d.modulos) {
@@ -230,31 +290,6 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
     parrafo('Ordenados de mayor a menor pérdida eléctrica. kWh/año: energía DC del módulo en su propio punto de máxima potencia, antes del mismatch del string y de las pérdidas del sistema; por eso la suma es mayor que la producción. Sombra directa: parte de la luz directa anual tapada. Pérdida eléctrica: total del módulo, incluye la de irradiancia.', 7);
   } else vacio(SIN_MODULOS);
   await paso(0.86);
-
-  // ---------- strings y escenarios ----------
-  seccion('Strings y escenarios', 120);
-  if (d.strings?.length) {
-    tabla(['String', 'Mód.', 'MPPT', 'Vmp 25 °C', 'Voc en frío', 'Vmp pico', 'kWh/año', 'Pérdida', 'Ventana MPPT'], d.strings.map(s => [s.nombre, num(s.modulos), num(s.mppt), `${num(s.vmp)} V`, `${num(s.vocFrio)} V`, `${num(s.vmpPico)} V`, num(s.kwh), pct(s.perdida),
-      s.avisos.length ? { content: s.avisos.join('. '), styles: { fillColor: C.am2 } } : 'Dentro de rango']), { izq: [0, 8], anchos: { 8: 130 }, size: 7.3 });
-    if (d.avisosElec.length) lista(d.avisosElec);
-    parrafo('Voc en frío a −5 °C de celda. Vmp pico: voltaje en el instante de mayor potencia del año, a temperatura de celda. Pérdida frente a la energía del string sin sombra.', 7);
-  } else vacio(SIN_MODULOS);
-  if (d.escenarios) {
-    sub('Comparación de escenarios (energía DC, antes de las pérdidas del sistema)', 110);
-    tabla(['Escenario', 'kWh/año', 'Frente a sin sombra', 'Frente a la actual'], d.escenarios.map((e): RowInput => {
-      if (e.dato.tipo === 'no_modelado') return [e.nombre, NM(e.dato.motivo, { colSpan: 3 })];
-      const v = e.dato.valor, sg = (x: number) => (Math.abs(x) < 5e-5 ? '—' : (x > 0 ? '+' : '') + pct(x, 2)), f = [e.nombre, num(v.kwh), sg(v.vsRef), sg(v.vsActual)];
-      return e.actual ? destacada(f) : f;
-    }));
-  }
-  await paso(0.9);
-
-  // ---------- pérdida mensual ----------
-  seccion('Pérdida mensual por sombra', 190);
-  if (d.perdidaMensual) {
-    await grafico(perdidaMensualSvg(d.perdidaMensual));
-    parrafo('Porcentaje de la energía DC sin sombra de cada mes. El número sobre la barra es la pérdida total del mes.', 7);
-  } else vacio('Estos datos no separan la pérdida por sombra mes a mes.');
 
   // ---------- comparación ----------
   if (d.comparacion) {
@@ -266,6 +301,16 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
     }));
     d.comparacion.notas.forEach(n => parrafo(n, 7, C.gris, 3));
   }
+
+  // ---------- strings ----------
+  seccion('Strings', 120);
+  if (d.strings?.length) {
+    tabla(['String', 'Mód.', 'MPPT', 'Vmp 25 °C', 'Voc en frío', 'Vmp pico', 'kWh/año', 'Pérdida', 'Ventana MPPT'], d.strings.map(s => [s.nombre, num(s.modulos), num(s.mppt), `${num(s.vmp)} V`, `${num(s.vocFrio)} V`, `${num(s.vmpPico)} V`, num(s.kwh), pct(s.perdida),
+      s.avisos.length ? { content: s.avisos.join('. '), styles: { fillColor: C.am2 } } : 'Dentro de rango']), { izq: [0, 8], anchos: { 8: 130 }, size: 7.3 });
+    if (d.avisosElec.length) lista(d.avisosElec);
+    parrafo('Voc en frío a −5 °C de celda. Vmp pico: voltaje en el instante de mayor potencia del año, a temperatura de celda. Pérdida frente a la energía del string sin sombra.', 7);
+  } else vacio(SIN_MODULOS);
+  await paso(0.9);
 
   // ---------- métodos ----------
   seccion('Métodos y supuestos', 120);
