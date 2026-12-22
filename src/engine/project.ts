@@ -123,7 +123,7 @@ export interface PerdidasSistema {
   margen: number;
 }
 export const PERDIDAS_DEFAULT: PerdidasSistema = {
-  suciedad: Array<number>(12).fill(0.03), mismatch: 0.015, lid: 0.01, degAnual: 0.004, anio: 1, cablesDc: 0.015, cablesAc: 0.005, disponibilidad: 0.01, margen: 0.05,
+  suciedad: Array<number>(12).fill(0.03), mismatch: 0.015, lid: 0.01, degAnual: 0.004, anio: 1, cablesDc: 0.015, cablesAc: 0.005, disponibilidad: 0.01, margen: 0.2,
 };
 /** LID + degradación del año de operación (fracción). */
 export const lidTotal = (q: PerdidasSistema) => Math.min(1, q.lid + q.degAnual * Math.max(0, Math.round(q.anio) - 1));
