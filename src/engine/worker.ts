@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import type { Layout } from './engine';
+import type { Difusa, Layout } from './engine';
 import type { ElecSetup } from './electrical';
 import type { Umbral, Weather } from './project';
 import { escenariosInforme } from './escenarios';
@@ -7,10 +7,10 @@ import { recommend } from './recommend';
 import { simulateDay, simulateYearClear, simulateYearWeather, type SimParams } from './sim';
 
 type Msg =
-  | { job: 'dia'; lay: Layout; fdiff: number[]; sp: SimParams; es: ElecSetup | null; y: number; m: number; d: number }
-  | { job: 'anio'; lay: Layout; fdiff: number[]; sp: SimParams; es: ElecSetup | null; y: number; clima: Weather | null }
-  | { job: 'recomendar'; lay: Layout; fdiff: number[]; sp: SimParams; es: ElecSetup; y: number; clima: Weather | null; umbral: Umbral }
-  | { job: 'escenarios'; lay: Layout; fdiff: number[]; sp: SimParams; es: ElecSetup; y: number; clima: Weather | null; umbral: Umbral; perd: number[]; bloqueado: boolean };
+  | { job: 'dia'; lay: Layout; fdiff: Difusa; sp: SimParams; es: ElecSetup | null; y: number; m: number; d: number }
+  | { job: 'anio'; lay: Layout; fdiff: Difusa; sp: SimParams; es: ElecSetup | null; y: number; clima: Weather | null }
+  | { job: 'recomendar'; lay: Layout; fdiff: Difusa; sp: SimParams; es: ElecSetup; y: number; clima: Weather | null; umbral: Umbral }
+  | { job: 'escenarios'; lay: Layout; fdiff: Difusa; sp: SimParams; es: ElecSetup; y: number; clima: Weather | null; umbral: Umbral; perd: number[]; bloqueado: boolean };
 
 self.onmessage = (e: MessageEvent<Msg>) => {
   const q = e.data;

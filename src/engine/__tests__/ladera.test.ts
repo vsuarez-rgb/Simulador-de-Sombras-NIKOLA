@@ -1,6 +1,6 @@
 // Ladera: cuña de terreno con el pie en (x, y) que sube hacia el azimut `rot`.
 import { describe, expect, it } from 'vitest';
-import { diffuseShading, occluded, sunVector, type Layout, type V3 } from '../engine';
+import { difusaMes, diffuseShading, occluded, sunVector, type Layout, type V3 } from '../engine';
 import { buildLayout, defaultProject, distanceToHouse, laderaA, laderaFondo, migrate, obstacleOutline, obstaclePrims, uid, VOL_TEMPLATES, type Obstacle, type Project, type Volume } from '../project';
 
 const R = Math.PI / 180;
@@ -39,7 +39,7 @@ describe('ladera', () => {
     const campo = (altura: number, y: number): Project => ({ ...p0, volumes: [], fields: [{ id: uid(), nombre: 'C', x: 0, y, montaje: 'inclinada', rango: '10-15', tilt: 15, azim: 0, filas: 1, mods: 2, enAlto: 1, orient: 'V', pitch: 5, altura }] });
     const con = (p: Project, o: Obstacle) => buildLayout({ ...p, obstacles: [o] }), o = ladera({ y: 6, ancho: 60 });
     const lejos = con(campo(0.5, 0), o).lay, sin = buildLayout(campo(0.5, 0)).lay;
-    expect(lejos.modules).toHaveLength(2); expect(diffuseShading(lejos)[0]).toBeGreaterThan(diffuseShading(sin)[0]);
+    expect(lejos.modules).toHaveLength(2); expect(difusaMes(diffuseShading(lejos), 0, 1)).toBeGreaterThan(difusaMes(diffuseShading(sin), 0, 1));
     expect(con(campo(5, 8), o).lay.modules).toHaveLength(2);        // terreno a ~1–2 m, paneles a 5 m
     expect(con(campo(0.5, 12), o).lay.modules).toHaveLength(0);     // enterrados en la ladera
   });

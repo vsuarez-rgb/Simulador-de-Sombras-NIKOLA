@@ -7,6 +7,7 @@ import { useCursor } from '../sim/cursor';
 import { useSim } from '../sim/useSim';
 import { STRING_COLORS } from '../sim/viz';
 import { useStore, type PlanTool, type Tab } from '../store';
+import CopaLuz from './CopaLuz';
 import Resizer from './Resizer';
 import Results from './Results';
 import { Electrico, ModuloPicker, Simular, Sitio } from './Sidebar';
@@ -146,7 +147,7 @@ function PropObjeto({ o }: { o: Obstacle }) {
   const p = useStore(s => s.project), dist = lad ? distanceToHouse(p, o) : null;
   return <>
     <Prop n={o.tipo === 'chimenea' ? 'Alto sobre el techo' : 'Alto'}><N u="m" v={o.alto} min={0.1} set={alto => pon({ alto })} /></Prop>
-    {o.tipo === 'arbol' && <Prop n="Diámetro de la copa"><N u="m" v={o.copa} min={0.5} set={copa => pon({ copa })} /></Prop>}
+    {o.tipo === 'arbol' && <><Prop n="Diámetro de la copa"><N u="m" v={o.copa} min={0.5} set={copa => pon({ copa })} /></Prop><CopaLuz key={o.id} o={o} /></>}
     {o.tipo === 'poste' && <Prop n="Diámetro"><N u="m" v={o.ancho} min={0.05} set={ancho => pon({ ancho })} /></Prop>}
     {lad && <>
       <Prop n="Inclinación" ayuda="Ángulo del terreno con la horizontal"><N u="°" v={o.pend ?? LADERA_PEND} paso={1} min={1} max={89} set={pend => pon({ pend })} /></Prop>

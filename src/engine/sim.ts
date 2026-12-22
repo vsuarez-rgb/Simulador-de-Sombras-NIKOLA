@@ -1,4 +1,4 @@
-import { accumulate, arrayStats, clearSky, computeStep, dayOfYear, newAcc, summarize, sunPosition, sunVector, type Irr, type Layout, type Horizonte, type ModSummary, type StepOpts, type V3 } from './engine';
+import { accumulate, arrayStats, clearSky, computeStep, dayOfYear, newAcc, summarize, sunPosition, sunVector, type Irr, type Difusa, type Layout, type Horizonte, type ModSummary, type StepOpts, type V3 } from './engine';
 import { applyModuleLoss, electricalStep, hasShade, stepThermal, uniformMpp, type ElecSetup, type SisSetup, type StepElec } from './electrical';
 import type { Weather } from './project';
 
@@ -9,9 +9,9 @@ export interface SimParams {
   /** horizonte lejano (PVGIS): tapa la directa y la circunsolar; la difusa que tapa va en fdiff (diffuseShading) */
   horizon?: Horizonte | null;
 }
-/** Opciones de computeStep para un paso de la simulación (albedo, resolución, Pérez, suciedad del mes). */
+/** Opciones de computeStep para un paso de la simulación (albedo, resolución, Pérez, suciedad y copas del mes). */
 export const stepOpts = (sp: SimParams, st: Pick<Step, 'doy' | 'el' | 'month'>): StepOpts =>
-  ({ albedo: sp.albedo, sub: sp.sub, doy: st.doy, el: st.el, soil: sp.soil?.[st.month - 1] ?? 0, horizon: sp.horizon });
+  ({ albedo: sp.albedo, sub: sp.sub, doy: st.doy, el: st.el, soil: sp.soil?.[st.month - 1] ?? 0, horizon: sp.horizon, mes: st.month });
 /**
  * Pérdidas por sombra de la cadena (fracciones de la energía sin sombra; se suman a la pérdida total):
  * irr = irradiancia que no llega, mod = eléctrica dentro de cada módulo (bypass), str = mismatch entre módulos
@@ -108,7 +108,7 @@ function newElec(lay: Layout, es: ElecSetup | null): ElecResult | null {
 }
 
 /** Recorre los pasos de tiempo, acumula sombra por módulo y energía por escenario eléctrico. */
-export function run(lay: Layout, fdiff: number[], sp: SimParams, steps: Step[], es: ElecSetup | null, marginal: boolean, onProgress?: (f: number) => void) {
+export function run(lay: Layout, fdiff: Difusa, sp: SimParams, steps: Step[], es: ElecSetup | null, marginal: boolean, onProgress?: (f: number) => void) {
   const acc = newAcc(lay);
   type Chain = { ref: number; irr: number; mod: number; free: number; act: number };
   const zero = (): Chain => ({ ref: 0, irr: 0, mod: 0, free: 0, act: 0 });
@@ -182,7 +182,7 @@ function clearStep(sp: SimParams, y: number, m: number, d: number, h: number, w:
   return { sv: sunVector(pos.el, pos.az), el: pos.el, irr: clearSky(pos.el), doy: dayOfYear(y, m, d), ta: 20, w, month: m, h };
 }
 
-export function simulateDay(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup | null, y: number, m: number, d: number, dtMin = 5): DayResult {
+export function simulateDay(lay: Layout, fdiff: Difusa, sp: SimParams, es: ElecSetup | null, y: number, m: number, d: number, dtMin = 5): DayResult {
   const steps: Step[] = [];
   for (let h = 0; h < 24; h += dtMin / 60) { const s = clearStep(sp, y, m, d, h + dtMin / 120, dtMin / 60); if (s) steps.push(s); }
   const r = run(lay, fdiff, sp, steps, es, true);
@@ -219,14 +219,14 @@ export function weatherSteps(sp: SimParams, w: Weather): Step[] {
 }
 
 /** Año con cielo despejado: 3 días representativos por mes, paso 15 min. */
-export function simulateYearClear(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup | null, y: number, onProgress?: (f: number) => void): YearResult {
+export function simulateYearClear(lay: Layout, fdiff: Difusa, sp: SimParams, es: ElecSetup | null, y: number, onProgress?: (f: number) => void): YearResult {
   const steps = reducedYearSteps(sp, y), r = run(lay, fdiff, sp, steps, es, true, onProgress);
   return { kind: 'anio', mods: r.mods, months: r.months, fuente: 'Cielo despejado', elec: r.elec, irr: r.irr, clima: climaMensual(null, steps),
     entradas: { real: false, periodo: null, paso: '15 min, 3 días representativos por mes', sub: sp.sub } };
 }
 
 /** Año con clima horario real (TMY de Explorador Solar, PVGIS, EPW...). 8760 horas. */
-export function simulateYearWeather(lay: Layout, fdiff: number[], sp: SimParams, es: ElecSetup | null, w: Weather, onProgress?: (f: number) => void): YearResult {
+export function simulateYearWeather(lay: Layout, fdiff: Difusa, sp: SimParams, es: ElecSetup | null, w: Weather, onProgress?: (f: number) => void): YearResult {
   const steps = weatherSteps(sp, w), r = run(lay, fdiff, sp, steps, es, true, onProgress);
   return { kind: 'anio', mods: r.mods, months: r.months, fuente: `${w.fuente} · ${w.nombre}`, elec: r.elec, irr: r.irr, clima: climaMensual(w, steps),
     entradas: { real: true, periodo: w.periodo ?? null, paso: `1 h, ${w.ghi.length} horas`, sub: sp.sub } };

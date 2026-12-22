@@ -10,6 +10,7 @@ import { perdidaTotal } from '../engine/sim';
 import { goStep, NUDGE, panelTargetOf, STEPS, useStore, type Clima, type Sel, type Tab } from '../store';
 import { parseFecha, useSim } from '../sim/useSim';
 import { CIUDADES } from '../ciudades';
+import CopaLuz from './CopaLuz';
 import { H3, Num, Row, Seg } from './ui';
 
 const OBS_LBL: Record<ObsType, string> = { arbol: 'Árbol', poste: 'Poste', edificio: 'Edificio vecino', muro: 'Muro', chimenea: 'Chimenea / ducto', ladera: 'Ladera' };
@@ -400,6 +401,7 @@ export function Objetos() {
           {o.tipo === 'arbol' && <Num label="Diámetro copa" unit="m" value={o.copa} min={0.5} onChange={copa => setObs(o.id, { copa })} />}
           {o.tipo === 'poste' && <Num label="Diámetro" unit="m" value={o.ancho} min={0.05} onChange={ancho => setObs(o.id, { ancho })} />}
         </Row>
+        {o.tipo === 'arbol' && <CopaLuz key={o.id} o={o} />}
         {o.tipo === 'ladera' && <>
           <Row>
             <Num label="Inclinación" unit="°" value={o.pend ?? LADERA_PEND} step={1} min={1} max={89} onChange={pend => setObs(o.id, { pend })} />

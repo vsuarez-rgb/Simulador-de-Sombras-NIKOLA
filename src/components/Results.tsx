@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { cadenaCompleta, moduleImpact, prMensual, perdidaTotal, type ElecResult, type Perdidas } from '../engine/sim';
+import { difusaMes } from '../engine/engine';
 import { analyzeDay, analyzeRec, analyzeYear } from '../sim/analyze';
-import { useSim } from '../sim/useSim';
+import { parseFecha, useSim } from '../sim/useSim';
 import { heat, pct } from '../sim/viz';
 import { DESIGN_STEPS, useStore, type Mode } from '../store';
 import CompararPanel from './CompararPanel';
@@ -43,12 +44,12 @@ interface RowT { i: number; id: string; a: number; b: number; c: number; d: numb
 
 export function useRows(): { rows: RowT[]; have: boolean } {
   const { lay, instant, fdiff } = useSim();
-  const mode = useStore(s => s.mode), day = useStore(s => s.day), yearRes = useStore(s => s.yearRes);
+  const mode = useStore(s => s.mode), day = useStore(s => s.day), yearRes = useStore(s => s.yearRes), mes = useStore(s => parseFecha(s.fecha).m);
   return useMemo(() => {
     if (mode === 'instante') return {
       have: true, rows: lay.modules.map((m, i) => {
         const r = instant?.[i];
-        return { i, id: m.id, a: r ? r.geom : 0, b: r && r.Gtot > 0 ? 1 - r.Psh / r.Gtot : 0, c: fdiff[i] ?? 0, d: NaN, e: NaN, f: NaN, arrastra: false };
+        return { i, id: m.id, a: r ? r.geom : 0, b: r && r.Gtot > 0 ? 1 - r.Psh / r.Gtot : 0, c: difusaMes(fdiff, i, mes), d: NaN, e: NaN, f: NaN, arrastra: false };
       }),
     };
     const R = mode === 'dia' ? day : yearRes;
@@ -59,7 +60,7 @@ export function useRows(): { rows: RowT[]; have: boolean } {
         return { i, id: m.id, a: R.mods[i].sombraDirecta, b: R.mods[i].perdIrr, c: R.mods[i].perdElec, d: x?.propia ?? NaN, e: x?.costo ?? NaN, f: em?.fuera ? NaN : x?.aporte ?? NaN, arrastra: !!x?.arrastra, nota: em && em.s < 0 ? SIN_STRING : em?.fuera ? FUERA : undefined };
       }),
     };
-  }, [mode, lay, instant, fdiff, day, yearRes]);
+  }, [mode, lay, instant, fdiff, day, yearRes, mes]);
 }
 const fmtCell = (c: Col, v: number) => (Number.isNaN(v) ? '—' : c.kwh ? kwh(v) : pct(v));
 export function rowsToCsv(mode: Mode, rows: RowT[]) {
@@ -124,13 +125,13 @@ function Chart() {
 
 function Detail() {
   const { lay, instant, fdiff } = useSim();
-  const selModule = useStore(s => s.selModule), day = useStore(s => s.day), yearRes = useStore(s => s.yearRes);
+  const selModule = useStore(s => s.selModule), day = useStore(s => s.day), yearRes = useStore(s => s.yearRes), mes = useStore(s => parseFecha(s.fecha).m);
   const m = lay.modules[selModule];
   if (!m) return <p className="note">Haz clic en un módulo (3D o tabla) para ver su detalle.</p>;
   const r = instant?.[selModule];
   return (
     <p className="note">
-      <b className="am">Módulo {m.id}</b> · {m.portrait ? 'vertical' : 'horizontal'} · difusa bloqueada {pct(fdiff[selModule])}
+      <b className="am">Módulo {m.id}</b> · {m.portrait ? 'vertical' : 'horizontal'} · difusa bloqueada {pct(difusaMes(fdiff, selModule, mes))}
       {r && <><br />Instante: substrings al {r.Isub.map(I => Math.round((100 * I) / Math.max(1e-9, r.Gref)) + '%').join(' / ')} de su corriente sin sombra</>}
       {day && day.mods[selModule] && <><br />Día: pérdida eléctrica {pct(day.mods[selModule].perdElec)}</>}
       {yearRes && yearRes.mods[selModule] && <> · Año ({yearRes.fuente}): {pct(yearRes.mods[selModule].perdElec)}</>}
