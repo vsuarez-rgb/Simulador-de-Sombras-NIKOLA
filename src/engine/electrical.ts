@@ -30,10 +30,16 @@ export interface ElecSetup {
   /** pérdidas después del MPPT (inversor…); sin esto la energía final es la DC */
   sis?: SisSetup;
 }
-/** Inversor y pérdidas del sistema después del MPPT (potencias en W). */
+/** Inversor y pérdidas del sistema después del MPPT (fracciones 0–1; potencias en W). */
 export interface SisSetup {
   /** eficiencia del inversor (0–1) y potencia AC máxima (W; Infinity = sin recorte) */
   invEta: number; invPmax: number;
+  /** mismatch de fabricación; LID + degradación del año de operación; disponibilidad */
+  mismatch: number; lid: number; disponibilidad: number;
+  /** cables DC y AC: pérdida a potencia STC, que escala con (P / P_STC)² (fracción ∝ P / P_STC) */
+  cablesDc: number; cablesAc: number;
+  /** potencia STC de los módulos en strings (W) */
+  pstc: number;
 }
 
 const VBYPASS = -0.5;

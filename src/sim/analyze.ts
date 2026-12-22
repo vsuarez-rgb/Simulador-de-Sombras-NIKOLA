@@ -31,7 +31,7 @@ type Ctx = Pick<SimCtx, 'lay' | 'fdiff' | 'es'>;
 
 function params() {
   const s = useStore.getState(), site = s.project.site;
-  return { sp: { lat: site.lat, lon: site.lon, tz: site.tz, albedo: site.albedo, sub: s.sub }, ...parseFecha(s.fecha) };
+  return { sp: { lat: site.lat, lon: site.lon, tz: site.tz, albedo: site.albedo, sub: s.sub, soil: s.project.elec.perdidas.suciedad }, ...parseFecha(s.fecha) };
 }
 
 // Al terminar, el visor pasa solo al mapa de color del análisis. Si la geometría cambió mientras se

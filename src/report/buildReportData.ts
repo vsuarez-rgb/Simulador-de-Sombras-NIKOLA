@@ -3,7 +3,7 @@
 import { invById, OPTIMIZADORES, panelById, vocCold } from '../engine/catalog';
 import type { Layout } from '../engine/engine';
 import { add, mul } from '../engine/engine';
-import { cablePoints, optimizerOf, toWorld, type FieldInfo, type Obstacle, type Project, type ResolvedStrings, type Volume } from '../engine/project';
+import { cablePoints, lidTotal, optimizerOf, toWorld, ucOf, type FieldInfo, type Obstacle, type Project, type ResolvedStrings, type Volume } from '../engine/project';
 import { perdidaTotal, type IrrMes, type YearResult } from '../engine/sim';
 import { centralModule, horizonMask } from '../sim/horizon';
 import { DIAS, dms, num, numeroInforme, pct, suma } from './fmt';
@@ -95,10 +95,11 @@ export function buildReportData(q: ReportInput): ReportData {
   const todos = lay.modules.map((_, i) => i), enString = rs.strings.flatMap(s => s.mods);
   const base = enString.length ? enString : todos, kw = mod.pmax / 1000, kwp = N * kw, kwpE = enString.length * kw;
   const G = irrMedia(Y.irr, base), Gref = suma(G.ref), Gef = suma(G.ef), sh = shloss(G);
-  const hayE = !!E && kwpE > 0 && E.actual > 0, perd = e.perdOtras ?? 0, pTot = hayE ? perdidaTotal(E) : null;
+  const hayE = !!E && kwpE > 0 && E.actual > 0, ps = e.perdidas, pTot = hayE ? perdidaTotal(E) : null;
   const SIN_E = 'No hay módulos asignados a strings en la simulación: no se calculó energía.';
 
-  const kwhMes = Y.months.map(m => m.kwh * (1 - perd)), prod = hayE ? produccion(kwhMes, kwpE, G.ref) : null;
+  // producción: energía AC con sombra y las pérdidas del sistema (supuestos)
+  const kwhMes = Y.months.map(m => m.ac), prod = hayE ? produccion(kwhMes, kwpE, G.ref) : null;
   const val = (s: Dato<Serie>) => (s.tipo === 'no_modelado' ? NaN : s.valor.anual);
   const kpi = (etiqueta: string, v: number, unidad: string, dec: number, nota: string): Kpi => ({ etiqueta, unidad, dec, nota, dato: hayE ? calc(v) : noModelado(SIN_E) });
 
@@ -127,8 +128,10 @@ export function buildReportData(q: ReportInput): ReportData {
     ...(e.invKw > 0 ? [F('Relación DC / AC', calc(num(kwp / e.invKw, 2)))] : []),
     F('MPPT', entrada(`${e.nMppt} · ventana ${num(e.mpptMin)}–${num(e.mpptMax)} V · máx. ${num(e.vdcMax)} Vdc`)),
     F('Optimizadores', entrada(rs.optimized.length ? `${rs.optimized.length} × ${opt.nombre}` : 'Sin optimizadores')),
-    F('Otras pérdidas', supuesto(pct(perd), 'cables, inversor, suciedad, etc.')),
-    F('Eficiencia del inversor', noModelado('No se calcula por separado')), F('Pérdidas AC', noModelado('No se calcula por separado')), F('Disponibilidad', noModelado('No se calcula')),
+    F('Eficiencia del inversor', supuesto(pct(e.invEta), invById(e.invModelo)?.etaEuro != null ? 'eficiencia europea de la ficha' : 'falta la de la ficha Huawei; valor de Solargis para el ON 536')),
+    F('Suciedad', supuesto(rangoPct(ps.suciedad), 'por mes')), F('Mismatch de fabricación', supuesto(pct(ps.mismatch))),
+    F('LID y degradación', supuesto(`${pct(ps.lid)} + ${pct(ps.degAnual)}/año · año ${ps.anio}`)),
+    F('Cables DC / AC', supuesto(`${pct(ps.cablesDc)} / ${pct(ps.cablesAc)} a potencia STC`)), F('Disponibilidad', supuesto(pct(ps.disponibilidad))),
   ];
   const campos = p.fields.map((f, fi) => {
     const n = lay.modules.filter(m => m.field === fi).length, info = fieldInfo[fi];
@@ -136,7 +139,7 @@ export function buildReportData(q: ReportInput): ReportData {
   }).filter(c => c.modulos);
 
   const kpis: Kpi[] = [
-    kpi('Producción anual', prod ? val(prod.Etm) : NaN, 'kWh/año', 0, `con sombra y ${pct(perd)} de otras pérdidas (supuesto)`),
+    kpi('Producción anual', prod ? val(prod.Etm) : NaN, 'kWh/año', 0, 'AC, con sombra y pérdidas del sistema (supuestos)'),
     kpi('Producción específica', prod ? val(prod.Esm) : NaN, 'kWh/kWp', 0, 'por kWp en strings'),
     kpi('Rendimiento (PR)', prod ? 100 * val(prod.PR) : NaN, '%', 1, 'sobre la irradiación sin sombra'),
     { etiqueta: 'Sombra cercana', unidad: '%', dec: 1, nota: 'irradiación anual que no llega', dato: calc(100 * sh.anual) },
@@ -160,24 +163,27 @@ export function buildReportData(q: ReportInput): ReportData {
   });
 
   // ---------- árbol ----------
-  const u = (x: number) => x / (kwpE || 1), EN_OTRAS = 'Si aplica, va dentro de «Otras pérdidas»';
+  // misma cadena que la app: de la irradiación sin sombra (kWh/m²) a energías por kWp; los supuestos van marcados
+  const u = (x: number) => x / (kwpE || 1), S = E?.sis, sup = 'Supuesto a calibrar';
   const arbol = cascada(Gref, [
     { nombre: 'Horizonte lejano / topográfico', motivo: 'Solo se modelan objetos cercanos' },
-    { nombre: 'Sombra cercana (irradiancia)', energia: Gef },
-    { nombre: 'Suciedad', motivo: EN_OTRAS },
-    { nombre: 'Reflectividad (IAM)', motivo: 'El motor no la calcula' },
-    ...(hayE ? [
-      { nombre: 'Conversión DC (temperatura, baja irradiancia)', energia: u(E.irr) },
+    ...(hayE && S ? [
+      { nombre: 'Conversión a DC a 25 °C (eficiencia del módulo, baja irradiancia)', energia: u(S.nom) },
+      { nombre: 'Reflectividad (IAM)', energia: u(S.iam) },
+      { nombre: 'Suciedad', energia: u(S.c25), supuesto: `${sup}: ${rangoPct(ps.suciedad)} por mes` },
+      { nombre: 'Temperatura de celda', energia: u(E.ref) },
+      { nombre: 'Sombra cercana (irradiancia)', energia: u(E.irr) },
       { nombre: 'Sombra parcial en el módulo (diodos bypass)', energia: u(E.modMpp) },
       { nombre: 'Mismatch entre módulos (string / MPPT)', energia: u(E.free) },
       { nombre: 'Ventana de voltaje / seguimiento MPPT', energia: u(E.actual) },
-      { nombre: 'LID y mismatch de fabricación', motivo: EN_OTRAS },
-      { nombre: 'Recorte por potencia del inversor (clipping)', motivo: 'El motor no limita la potencia al inversor' },
-      { nombre: 'Otras pérdidas del sistema', energia: u(E.actual) * (1 - perd), supuesto: `Supuesto del usuario: ${pct(perd)}` },
-      { nombre: 'Eficiencia del inversor', motivo: EN_OTRAS },
-      { nombre: 'Pérdidas AC', motivo: EN_OTRAS },
-      { nombre: 'Disponibilidad', motivo: 'El motor no la calcula' },
-    ] : []),
+      { nombre: 'Mismatch de fabricación', energia: u(S.mm), supuesto: `${sup}: ${pct(ps.mismatch)}` },
+      { nombre: 'LID y degradación', energia: u(S.lid), supuesto: `${sup}: ${pct(lidTotal(ps))} (año ${ps.anio})` },
+      { nombre: 'Cables DC', energia: u(S.cdc), supuesto: `${sup}: ${pct(ps.cablesDc)} a potencia STC` },
+      { nombre: 'Eficiencia del inversor', energia: u(S.inv), supuesto: `${sup}: ${pct(e.invEta)}` },
+      e.invKw > 0 ? { nombre: 'Recorte por potencia del inversor (clipping)', energia: u(S.clip) } : { nombre: 'Recorte por potencia del inversor (clipping)', motivo: 'El inversor no tiene potencia AC ingresada' },
+      { nombre: 'Cables AC', energia: u(S.cac), supuesto: `${sup}: ${pct(ps.cablesAc)} a potencia STC` },
+      { nombre: 'Disponibilidad', energia: u(S.ac), supuesto: `${sup}: ${pct(ps.disponibilidad)}` },
+    ] : [{ nombre: 'Sombra cercana (irradiancia)', energia: Gef }]),
   ]);
 
   // ---------- módulos, strings y escenarios ----------
@@ -210,6 +216,8 @@ export function buildReportData(q: ReportInput): ReportData {
     ...textos(q),
   };
 }
+/** Rango de porcentajes («3 %» si todos son iguales, «2–4 %» si no). */
+const rangoPct = (a: number[]) => { const lo = Math.min(...a), hi = Math.max(...a); return lo === hi ? pct(lo) : `${pct(lo)}–${pct(hi)}`; };
 /** T24 mensual y media anual ponderada por días. */
 const t24 = (mes: number[]): Serie => ({ mes, anual: suma(mes.map((x, i) => x * DIAS[i])) / 365 });
 
@@ -226,7 +234,7 @@ export function comparar(r: Referencia, inc: TablaInclinado[], prod: Produccion 
 }
 
 function textos({ project: p, year: Y, rs }: ReportInput): Pick<ReportData, 'metodos' | 'supuestos' | 'limitaciones'> {
-  const e = p.elec, mod = p.modulo, cat = panelById(mod.modelo), opt = OPTIMIZADORES.find(o => o.id === e.optModelo), n = Y.entradas.sub ** 2;
+  const e = p.elec, mod = p.modulo, opt = OPTIMIZADORES.find(o => o.id === e.optModelo), n = Y.entradas.sub ** 2;
   return {
     metodos: [
       `Posición del sol: ecuaciones NOAA. Paso de tiempo: ${Y.entradas.paso}; se descartan instantes con el sol a menos de 0,5° de elevación.`,
@@ -234,22 +242,25 @@ function textos({ project: p, year: Y, rs }: ReportInput): Pick<ReportData, 'met
       'Irradiancia en el plano: modelo de Pérez 1990 (directa, circunsolar, isotrópica, horizonte) más reflejada por el suelo.',
       `Sombra cercana: trazado de rayos hacia el sol desde ${n} ${n === 1 ? 'punto' : 'puntos'} por celda, contra casa, objetos, cables y otros campos. La circunsolar se sombrea como la directa; la difusa se reduce según el cielo bloqueado para cada módulo.`,
       'Electricidad: curva I-V por celda (un diodo, ajustada a la ficha), 3 diodos bypass por módulo, módulos en serie, strings en paralelo por MPPT y ventana de voltaje del inversor.',
-      `Temperatura de celda: modelo NOCT. Inversor con búsqueda ${e.mpptGlobal ? 'global' : 'local'} del punto de máxima potencia.`,
+      'Reflexión: IAM ASHRAE (b0 = 0,05) con el ángulo de incidencia para la directa y la circunsolar, y su promedio sobre el hemisferio para la difusa y el albedo.',
+      `Temperatura de celda: modelo PVsyst, Tc = Ta + 0,9·G·(1 − η)/Uc, con la irradiancia de cada módulo y Uc según el montaje de su campo (${p.fields.map(f => `${f.nombre}: ${ucOf(f)} W/m²·K`).join('; ')}). Inversor con búsqueda ${e.mpptGlobal ? 'global' : 'local'} del punto de máxima potencia.`,
+      'Después del MPPT, hora a hora: mismatch de fabricación, LID y degradación, cables DC (pérdida ∝ P²), eficiencia del inversor, recorte a su potencia AC, cables AC y disponibilidad.',
     ],
     supuestos: [
-      `Otras pérdidas del sistema (cables, inversor, suciedad, etc.): ${pct(e.perdOtras ?? 0)} de la energía DC con sombra.`,
+      `Pérdidas del sistema (supuestos a calibrar con la producción real): suciedad ${rangoPct(e.perdidas.suciedad)} por mes, mismatch de fabricación ${pct(e.perdidas.mismatch)}, LID ${pct(e.perdidas.lid)} + degradación ${pct(e.perdidas.degAnual)}/año (año ${e.perdidas.anio}), cables DC ${pct(e.perdidas.cablesDc)} y AC ${pct(e.perdidas.cablesAc)} a potencia STC, disponibilidad ${pct(e.perdidas.disponibilidad)}.`,
+      `Eficiencia del inversor: ${pct(e.invEta)}${invById(e.invModelo)?.etaEuro != null ? ' (europea, de la ficha)' : ' (supuesto: falta la eficiencia de la ficha Huawei)'}.`,
+      `Uc térmico por campo: ${p.fields.map(f => `${f.nombre} ${ucOf(f)} W/m²·K${f.uc != null ? ' (editado)' : ''}`).join('; ')}.`,
       `Albedo del suelo: ${num(p.site.albedo, 2)}.`,
-      `NOCT del módulo: ${num(mod.noct)} °C${cat?.noctSupuesto && mod.noct === cat.noct ? ' (la ficha no lo indica)' : ''}.`,
       'Voc en frío a −5 °C de celda.',
       ...(rs.optimized.length || rs.compat.nivel !== 'bloqueado' ? [`Eficiencia del optimizador${opt ? ` (${opt.nombre})` : ''}: ${pct(e.optEff)}.`] : []),
       ...(Y.entradas.real && Y.clima.ta ? [] : ['Temperatura ambiente fija de 20 °C.']),
     ],
     limitaciones: [
-      'No se modelan: horizonte lejano, reflectividad (IAM), suciedad, LID, recorte por potencia del inversor, eficiencia del inversor, pérdidas AC ni disponibilidad por separado.',
+      'No se modelan: horizonte lejano, pérdida espectral ni la eficiencia del inversor según su carga (se usa una constante).',
       'Los árboles son esferas opacas, sin hojas ni transparencia según la estación.',
       mod.tipo === 'half' ? 'Las celdas half-cut se modelan como dos mitades en paralelo por cada diodo bypass.' : 'El módulo se modela con celdas enteras; si es half-cut, la pérdida por sombra parcial queda sobrestimada.',
       ...(mod.bifacial > 0 ? ['La ganancia por la cara trasera del módulo bifacial no se calcula.'] : []),
-      'Las celdas sombreadas no se modelan en ruptura inversa, y todas las celdas de la planta tienen la misma temperatura.',
+      'Las celdas sombreadas no se modelan en ruptura inversa. La temperatura de cada módulo depende de su irradiancia y su montaje, pero se aplica como un factor común por hora.',
       'El resultado depende de que las medidas de la casa y de los objetos ingresados correspondan a la realidad.',
     ],
   };

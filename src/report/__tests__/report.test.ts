@@ -59,27 +59,30 @@ describe.each([['cielo despejado', false], ['clima horario', true]])('informe co
   });
   it('el árbol encadena: cada paso = anterior · (1 − pérdida), y termina en la producción y el PR', () => {
     const v = d.arbol.flatMap(p => (p.dato.tipo === 'no_modelado' ? [] : [p.dato.valor]));
-    expect(v.length).toBe(7);
+    // incidente + conversión a DC, IAM, suciedad, temperatura, 4 de sombra y 7 del sistema (mismatch … disponibilidad)
+    expect(v.length).toBe(16);
     for (let i = 1; i < v.length; i++) {
       expect(v[i].energia).toBeCloseTo(v[i - 1].energia * (1 - v[i].pct), 8);
       expect(v[i].acum).toBeCloseTo(v[i].energia / v[0].energia, 10);
     }
     expect(v[v.length - 1].energia).toBeCloseTo(serie(P.Esm).anual, 6);
     expect(v[v.length - 1].acum).toBeCloseTo(serie(P.PR).anual, 8);
-    expect(v[1].energia).toBeCloseTo(serie(d.inclinado[0].Gim).anual, 8);
+    expect(d.arbol[2].nombre).toMatch(/Conversión a DC/);
   });
   it('irradiación: directa + difusa + reflejada ≤ global, y todo positivo', () => {
     const t = d.inclinado[0], g = serie(t.Gid), dif = serie(t.Did), alb = serie(t.Rid);
     for (let i = 0; i < 12; i++) { expect(dif.mes[i]).toBeGreaterThan(0); expect(alb.mes[i]).toBeGreaterThan(0); expect(dif.mes[i] + alb.mes[i]).toBeLessThan(g.mes[i]); }
   });
   it('nada «no modelado» lleva un número', () => {
-    const nm = noModelados(d); expect(nm.length).toBeGreaterThan(5);
+    // ahora el motor calcula IAM, suciedad, inversor… quedan menos «no modelado» (horizonte, elevación, pendiente…)
+    const nm = noModelados(d); expect(nm.length).toBeGreaterThan(2);
     for (const x of nm) { expect(Object.keys(x).sort()).toEqual(['motivo', 'tipo']); expect(x.motivo).toBeTypeOf('string'); }
   });
-  it('lo que el motor no calcula queda «no modelado» y las otras pérdidas como supuesto', () => {
+  it('lo que el motor no calcula queda «no modelado» y las pérdidas del sistema como supuesto', () => {
     const t = (re: RegExp) => d.arbol.find(p => re.test(p.nombre))!.dato.tipo;
-    for (const re of [/IAM/, /Suciedad/, /LID/, /clipping/, /Eficiencia del inversor/, /Horizonte lejano/, /Disponibilidad/]) expect(t(re)).toBe('no_modelado');
-    expect(t(/Otras pérdidas/)).toBe('supuesto');
+    expect(t(/Horizonte lejano/)).toBe('no_modelado');
+    for (const re of [/IAM/, /Temperatura/, /clipping/]) expect(t(re)).toBe('calculado');
+    for (const re of [/Suciedad/, /fabricación/, /LID/, /Cables DC/, /Eficiencia del inversor/, /Cables AC/, /Disponibilidad/]) expect(t(re)).toBe('supuesto');
   });
   it('los módulos van de mayor a menor pérdida', () => { const e = d.modulos!.map(m => m.elec); expect(e).toEqual([...e].sort((a, b) => b - a)); });
   it('los gráficos no contienen NaN', () => {

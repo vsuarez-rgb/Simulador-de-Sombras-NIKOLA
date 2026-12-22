@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { clearSky, computeStep, dayOfYear, diffuseShading, sunPosition, sunVector, type Layout, type ModStep } from '../engine/engine';
-import { buildLayout, optimizerOf, resolveStrings, ucOf, type FieldInfo, type Project, type ResolvedStrings } from '../engine/project';
-import { applyModuleLoss, fitCell, type ElecSetup } from '../engine/electrical';
+import { buildLayout, lidTotal, optimizerOf, resolveStrings, ucOf, type FieldInfo, type Project, type ResolvedStrings } from '../engine/project';
+import { applyModuleLoss, fitCell, type ElecSetup, type SisSetup } from '../engine/electrical';
 import { useStore } from '../store';
 
 export interface SimCtx {
@@ -34,13 +34,18 @@ export function useSimState(): SimCtx {
   const instant = useMemo(() => {
     if (sun.el <= 0 || fdiff.length !== lay.modules.length) return null;
     const { y, m, d } = parseFecha(fecha);
-    const res = computeStep(lay, sun.vec, sun.irr, fdiff, { albedo: project.site.albedo, sub, doy: dayOfYear(y, m, d), el: sun.el });
+    const res = computeStep(lay, sun.vec, sun.irr, fdiff, { albedo: project.site.albedo, sub, doy: dayOfYear(y, m, d), el: sun.el, soil: project.elec.perdidas.suciedad[m - 1] });
     return applyModuleLoss(lay, res, fitCell(project.modulo));
-  }, [lay, fdiff, sun, sub, project.site.albedo, project.modulo, fecha]);
+  }, [lay, fdiff, sun, sub, project.site.albedo, project.modulo, project.elec.perdidas, fecha]);
   const { rs, es } = useMemo(() => elecSetup(project, lay), [project, lay]);
   return { lay, fieldInfo, fdiff, sun, instant, rs, es };
 }
 
+/** Inversor y pérdidas después del MPPT; pstc = potencia STC de los módulos en strings (W). */
+export function sisSetup(p: Project, pstc: number): SisSetup {
+  const e = p.elec, q = e.perdidas;
+  return { invEta: e.invEta, invPmax: e.invKw > 0 ? e.invKw * 1000 : Infinity, mismatch: q.mismatch, lid: lidTotal(q), disponibilidad: q.disponibilidad, cablesDc: q.cablesDc, cablesAc: q.cablesAc, pstc };
+}
 export function elecSetup(p: Project, lay: Layout): { rs: ResolvedStrings; es: ElecSetup } {
   const rs = resolveStrings(p, lay), e = p.elec, o = optimizerOf(e), m = p.modulo;
   return {
@@ -49,6 +54,6 @@ export function elecSetup(p: Project, lay: Layout): { rs: ResolvedStrings; es: E
       mpptGlobal: e.mpptGlobal, optPmax: o.pnom * (1 + o.tolP),
       // temperatura de celda (PVsyst): Uc del campo de cada módulo y eficiencia del módulo
       uc: lay.modules.map(md => ucOf(p.fields[md.field] ?? { montaje: 'inclinada' })), etaMod: m.pmax / Math.max(0.01, m.largo * m.ancho * 1000),
-      sis: { invEta: e.invEta, invPmax: e.invKw > 0 ? e.invKw * 1000 : Infinity } },
+      sis: sisSetup(p, rs.strings.reduce((n, s) => n + s.mods.length, 0) * m.pmax) },
   };
 }

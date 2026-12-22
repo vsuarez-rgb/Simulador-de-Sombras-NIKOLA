@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { assignToString, buildLayout, defaultProject, fillStrings, stringsOf, type StringCfg, exampleProject, fieldVolume, insideBlock, rangoDe, keepOnRoof, pitchedFace, freePitch, tableSize, fieldOrientation, structureOnRoof, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor } from './engine/project';
+import { assignToString, buildLayout, defaultProject, fillStrings, stringsOf, type StringCfg, exampleProject, fieldVolume, insideBlock, rangoDe, keepOnRoof, pitchedFace, freePitch, tableSize, fieldOrientation, structureOnRoof, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type PerdidasSistema, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor } from './engine/project';
 import type { RecResult } from './engine/recommend';
 import type { DayResult, YearResult } from './engine/sim';
 
@@ -52,8 +52,10 @@ interface State {
   setSite: (s: Partial<Site>) => void;
   setModulo: (m: Partial<ModuleSpec>) => void;
   setElec: (e: Partial<ElecConfig>) => void;
-  /** Otras pérdidas (fracción): se aplican sobre los resultados ya simulados, sin dejarlos desactualizados. */
-  setPerdOtras: (v: number) => void;
+  /** pérdidas del sistema: cambian el resultado, hay que volver a simular */
+  setPerdidas: (q: Partial<PerdidasSistema>) => void;
+  /** margen de la cifra conservadora: se aplica sin volver a simular */
+  setMargen: (v: number) => void;
   setClimaData: (w: Weather | null) => void;
   clickModuleElec: (key: string) => void;
   /** Cambia un módulo de string (id, 'nuevo' o null = sin string). Parte de la asignación vigente, automática o manual. */
@@ -197,7 +199,8 @@ export const useStore = create<State>((set, get) => {
     setNombre: nombre => { clearTimeout(saveT); saveT = setTimeout(save, 400); set({ project: { ...get().project, nombre } }); },
     setSite: s => touch({ ...get().project, site: { ...get().project.site, ...s } }),
     setModulo: m => touch({ ...get().project, modulo: { ...get().project.modulo, ...m } }),
-    setPerdOtras: v => { const p = get().project; set({ project: { ...p, elec: { ...p.elec, perdOtras: v } } }); clearTimeout(saveT); saveT = setTimeout(save, 400); },
+    setPerdidas: q => { const p = get().project; touch({ ...p, elec: { ...p.elec, perdidas: { ...p.elec.perdidas, ...q } } }); },
+    setMargen: v => { const p = get().project; set({ project: { ...p, elec: { ...p.elec, perdidas: { ...p.elec.perdidas, margen: v } } } }); clearTimeout(saveT); saveT = setTimeout(save, 400); },
     setElec: e => touch({ ...get().project, elec: { ...get().project.elec, ...e } }),
     setClimaData: w => { touch({ ...get().project, clima: w }); set({ clima: w ? 'archivo' : 'despejado' }); },
     clickModuleElec: key => {

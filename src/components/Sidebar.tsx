@@ -476,10 +476,48 @@ function Simular() {
         <p className="note">Sombra directa: {pct(sombra)}. Es la parte de la luz directa que queda tapada, no la pérdida de energía. El detalle por módulo está abajo y el color de cada panel en el 3D. En «Con / sin un panel» ves si un panel ayuda o perjudica.</p>
         {stale && <div className="warn">⚠ Cambiaste algo después de simular: vuelve a simular.</div>}
       </div>}
+      <More label="Pérdidas del sistema (supuestos a calibrar)">
+        <PerdidasCfg />
+      </More>
       <More label="Precisión del cálculo">
         <label>Puntos por celda<select value={sub} onChange={e => set({ sub: +e.target.value, day: null, yearRes: null })}>
           <option value={1}>1 (rápido)</option><option value={2}>4 (recomendado)</option><option value={3}>9 (fino)</option></select></label>
       </More>
+    </>
+  );
+}
+
+const MESES_CORTOS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+/** Pérdidas del sistema fuera de la sombra. Todas son supuestos: se calibran comparando con la producción real. */
+function PerdidasCfg() {
+  const q = useStore(s => s.project.elec.perdidas), { setPerdidas } = useStore.getState();
+  const P = (v: number) => +(v * 100).toFixed(2), pctNum = (label: string, k: 'mismatch' | 'lid' | 'degAnual' | 'cablesDc' | 'cablesAc' | 'disponibilidad', max = 20) =>
+    <Num label={label} unit="%" value={P(q[k])} step={0.1} min={0} max={max} onChange={v => setPerdidas({ [k]: v / 100 })} />;
+  const igual = q.suciedad.every(x => x === q.suciedad[0]);
+  return (
+    <>
+      <p className="note">Valores por defecto de referencia, <b>no medidos</b>: ajústalos al comparar con la producción real (FusionSolar). Cambiarlos requiere volver a simular.</p>
+      <Row>
+        <Num label={igual ? 'Suciedad (todo el año)' : 'Suciedad (todo el año)*'} unit="%" value={P(igual ? q.suciedad[0] : q.suciedad.reduce((a, b) => a + b, 0) / 12)} step={0.5} min={0} max={30}
+          onChange={v => setPerdidas({ suciedad: Array<number>(12).fill(v / 100) })} />
+        {pctNum('Mismatch de fabricación', 'mismatch')}
+      </Row>
+      {!igual && <p className="note">* Promedio de los 12 meses; al editarlo se aplica a todos.</p>}
+      <More label="Suciedad mes a mes">
+        {[0, 3, 6, 9].map(i0 => <Row cols={3} key={i0}>{[i0, i0 + 1, i0 + 2].map(i =>
+          <Num key={i} label={MESES_CORTOS[i]} unit="%" value={P(q.suciedad[i])} step={0.5} min={0} max={30} onChange={v => setPerdidas({ suciedad: q.suciedad.map((x, j) => (j === i ? v / 100 : x)) })} />)}</Row>)}
+      </More>
+      <Row cols={3}>
+        {pctNum('LID', 'lid')}
+        {pctNum('Degradación', 'degAnual', 5)}
+        <Num label="Año de operación" value={q.anio} step={1} min={1} max={40} onChange={v => setPerdidas({ anio: Math.round(v) })} />
+      </Row>
+      <Row cols={3}>
+        {pctNum('Cables DC a STC', 'cablesDc')}
+        {pctNum('Cables AC a STC', 'cablesAc')}
+        {pctNum('Disponibilidad', 'disponibilidad')}
+      </Row>
+      <p className="note">La suciedad se descuenta de la irradiancia antes del modelo eléctrico; el resto, de la potencia después del MPPT. Degradación en %/año: el año 1 lleva solo el LID. Los cables pierden ese % a potencia STC y menos con poca potencia (pérdida ∝ P²). La eficiencia y la potencia del inversor están en el paso Eléctrico.</p>
     </>
   );
 }

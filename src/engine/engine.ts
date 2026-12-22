@@ -303,6 +303,8 @@ export interface StepOpts {
   albedo?: number; sub?: number; doy?: number; el?: number;
   /** pérdida por reflexión (IAM ASHRAE); por defecto sí */
   iam?: boolean;
+  /** suciedad (fracción de la irradiancia que no pasa, 0–1); se aplica antes del modelo eléctrico */
+  soil?: number;
 }
 /**
  * Un instante. Por módulo:
@@ -311,17 +313,17 @@ export interface StepOpts {
  *  - Gdu: componente uniforme (difusa isotrópica + horizonte, ya descontado el cielo bloqueado, + albedo)
  *  - Gref: irradiancia total sin ninguna sombra (Gtot es la misma)
  *  - Psh: irradiancia equivalente; la pérdida eléctrica del módulo es 1 − Psh/Gtot
- * Gb, Gbc, Gdu, Gref, Gtot y GdLost ya incluyen el IAM: lo que entra al modelo eléctrico. Sin IAM:
+ * Gb, Gbc, Gdu, Gref, Gtot y GdLost ya incluyen el IAM y la suciedad: lo que entra al modelo eléctrico. Sin IAM ni suciedad:
  *  - G0: irradiancia en el plano sin sombra (lo que mide un piranómetro en el plano)
  *  - Gb0: directa en el plano; Gef0: la que llega con la sombra cercana (directa y circunsolar por celda, difusa bloqueada)
- * Giam: G0 con IAM (sin sombra); hoy es igual a Gref.
+ * Giam: G0 con IAM, sin suciedad ni sombra (Gref = Giam × (1 − suciedad)).
  */
 export interface ModStep {
   geom: number; Gb: number; Gbc: number; Gdu: number; Gref: number; GdLost: number; Gtot: number; Psh: number; cells: Float32Array; Isub: number[];
   G0: number; Gb0: number; Gef0: number; Giam: number;
 }
 export function computeStep(lay: Layout, sv: V3, irr: Irr, fdiff: number[], opts: StepOpts = {}): ModStep[] {
-  const albedo = opts.albedo ?? 0.2, sub = opts.sub ?? 2, conIam = opts.iam ?? true;
+  const albedo = opts.albedo ?? 0.2, sub = opts.sub ?? 2, conIam = opts.iam ?? true, ks = 1 - Math.max(0, Math.min(1, opts.soil ?? 0));
   const el = opts.el ?? Math.asin(Math.max(-1, Math.min(1, sv[1]))) * R2D;
   const { F1, F2 } = opts.doy != null ? perezF(irr, el, opts.doy) : { F1: 0, F2: 0 };
   const cz = Math.max(Math.cos(85 * D2R), sv[1]);
@@ -338,7 +340,9 @@ export function computeStep(lay: Layout, sv: V3, irr: Irr, fdiff: number[], opts
     const Gr0 = irr.ghi * albedo * (1 - cb) / 2;
     // con IAM: directa y circunsolar con θ = AOI; difusa y albedo con el equivalente integrado según la inclinación
     const kb = conIam ? iamAshrae(cosAOI) : 1, kd = conIam ? iamDiffuse(Math.acos(Math.max(-1, Math.min(1, cb))) * R2D) : { sky: 1, gnd: 1, hor: 1 };
-    const Gb = Gb0 * kb, Gcirc = Gcirc0 * kb, Giso = Giso0 * kd.sky, Ghor = Ghor0 * kd.hor, Gr = Gr0 * kd.gnd;
+    const GiamTot = Math.max(0, (Gb0 + Gcirc0) * kb + Giso0 * kd.sky + Ghor0 * kd.hor + Gr0 * kd.gnd);
+    // suciedad: misma fracción de todas las componentes
+    const Gb = Gb0 * kb * ks, Gcirc = Gcirc0 * kb * ks, Giso = Giso0 * kd.sky * ks, Ghor = Ghor0 * kd.hor * ks, Gr = Gr0 * kd.gnd * ks;
     const nc = m.nu * m.nv, cells = new Float32Array(nc);
     let shaded = 0;
     const cand = Gb0 > 0 ? candidates(lay, mi, sv) : [];
@@ -382,7 +386,7 @@ export function computeStep(lay: Layout, sv: V3, irr: Irr, fdiff: number[], opts
     const geom = Gb0 > 0 ? shaded / nc : 0;
     const G0 = Math.max(0, Gb0 + Gcirc0 + Giso0 + Ghor0 + Gr0);
     const Gef0 = Math.max(0, (Gb0 + Gcirc0) * (1 - geom) + (Giso0 + Ghor0) * (1 - fd) + Gr0);
-    return { geom, Gb, Gbc, Gdu, Gref, GdLost: (Giso + Ghor) * fd, Gtot: Gref, Psh: best / 3, cells, Isub, G0, Gb0, Gef0, Giam: Gref };
+    return { geom, Gb, Gbc, Gdu, Gref, GdLost: (Giso + Ghor) * fd, Gtot: Gref, Psh: best / 3, cells, Isub, G0, Gb0, Gef0, Giam: GiamTot };
   });
 }
 
