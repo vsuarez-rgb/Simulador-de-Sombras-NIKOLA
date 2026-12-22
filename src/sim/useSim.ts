@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { clearSky, computeStep, dayOfYear, diffuseShading, sunPosition, sunVector, type Layout, type ModStep } from '../engine/engine';
-import { buildLayout, optimizerOf, resolveStrings, type FieldInfo, type Project, type ResolvedStrings } from '../engine/project';
+import { buildLayout, optimizerOf, resolveStrings, ucOf, type FieldInfo, type Project, type ResolvedStrings } from '../engine/project';
 import { applyModuleLoss, fitCell, type ElecSetup } from '../engine/electrical';
 import { useStore } from '../store';
 
@@ -42,10 +42,12 @@ export function useSimState(): SimCtx {
 }
 
 export function elecSetup(p: Project, lay: Layout): { rs: ResolvedStrings; es: ElecSetup } {
-  const rs = resolveStrings(p, lay), e = p.elec, o = optimizerOf(e);
+  const rs = resolveStrings(p, lay), e = p.elec, o = optimizerOf(e), m = p.modulo;
   return {
     rs,
-    es: { cell: fitCell(p.modulo), strings: rs.strings, optimized: rs.optimized, mpptMin: e.mpptMin, mpptMax: e.mpptMax, optEff: e.optEff, gammaP: p.modulo.gammaP, noct: p.modulo.noct, betaVoc: p.modulo.betaVoc,
-      mpptGlobal: e.mpptGlobal, optPmax: o.pnom * (1 + o.tolP) },
+    es: { cell: fitCell(m), strings: rs.strings, optimized: rs.optimized, mpptMin: e.mpptMin, mpptMax: e.mpptMax, optEff: e.optEff, gammaP: m.gammaP, noct: m.noct, betaVoc: m.betaVoc,
+      mpptGlobal: e.mpptGlobal, optPmax: o.pnom * (1 + o.tolP),
+      // temperatura de celda (PVsyst): Uc del campo de cada módulo y eficiencia del módulo
+      uc: lay.modules.map(md => ucOf(p.fields[md.field] ?? { montaje: 'inclinada' })), etaMod: m.pmax / Math.max(0.01, m.largo * m.ancho * 1000) },
   };
 }

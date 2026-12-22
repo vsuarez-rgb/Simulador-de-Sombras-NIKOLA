@@ -1,5 +1,5 @@
 import { accumulate, arrayStats, clearSky, computeStep, dayOfYear, newAcc, summarize, sunPosition, sunVector, type Irr, type Layout, type ModSummary, type V3 } from './engine';
-import { applyModuleLoss, electricalStep, hasShade, tempFactor, uniformMpp, voltFactor, type ElecSetup, type StepElec } from './electrical';
+import { applyModuleLoss, electricalStep, hasShade, stepThermal, uniformMpp, type ElecSetup, type StepElec } from './electrical';
 import type { Weather } from './project';
 
 export interface SimParams { lat: number; lon: number; tz: number; albedo: number; sub: number }
@@ -14,10 +14,12 @@ export interface DayProfile extends Perdidas { h: number; sombra: number; poa: n
 export interface MonthStat extends Perdidas { sombra: number; kwh: number; ref: number }
 /**
  * Energías (kWh) de la cadena de pérdidas físicas fuera de la sombra, para los módulos en strings. Cada una parte de la anterior:
- *  nom – cada módulo en su MPP con la irradiancia en el plano sin sombra y sin IAM
- *  iam – con la pérdida por reflexión (IAM); de aquí se llega a ElecResult.ref
+ *  nom – cada módulo en su MPP con la irradiancia en el plano sin sombra, sin IAM, a 25 °C
+ *  iam – con la pérdida por reflexión (IAM)
+ *  c25 – sin sombra a 25 °C con todo lo anterior; con la temperatura de celda pasa a ser ElecResult.ref
+ * tcW: temperatura de celda × energía c25 (tcW / c25 = temperatura media ponderada por energía, °C)
  */
-export interface SisEnergias { nom: number; iam: number }
+export interface SisEnergias { nom: number; iam: number; c25: number; tcW: number }
 export interface ElecResult {
   // energías anuales (o del día) en kWh DC, en el orden de la cadena de pérdidas (ver StepElec)
   ref: number; irr: number; modMpp: number; free: number; actual: number; noOpt: number; allOpt: number;
@@ -61,7 +63,7 @@ function newElec(lay: Layout, es: ElecSetup | null): ElecResult | null {
   if (!es) return null;
   const vmp = uniformMpp(1000, es.cell).v;
   return {
-    ref: 0, irr: 0, modMpp: 0, free: 0, actual: 0, noOpt: 0, allOpt: 0, sis: { nom: 0, iam: 0 },
+    ref: 0, irr: 0, modMpp: 0, free: 0, actual: 0, noOpt: 0, allOpt: 0, sis: { nom: 0, iam: 0, c25: 0, tcW: 0 },
     strings: es.strings.map(s => ({ name: s.name, n: s.mods.length, mppt: s.mppt, actual: 0, modMpp: 0, irr: 0, ref: 0, vmpMax: 0 })),
     mods: lay.modules.map((_, i) => {
       const s = es.strings.findIndex(x => x.mods.includes(i));
@@ -90,10 +92,12 @@ export function run(lay: Layout, fdiff: number[], sp: SimParams, steps: Step[], 
     });
     let ch = zero(), step: StepElec | undefined;
     if (es && E) {
-      const gAvg = res.reduce((s, r) => s + r.Gref, 0) / Math.max(1, res.length), tf = tempFactor(es, st.ta, gAvg), w = (st.w * tf) / 1000;
-      const el = electricalStep(lay, res, es, marginal, undefined, voltFactor(es, st.ta, gAvg));
+      const th = stepThermal(es, st.ta, res), w = (st.w * th.tf) / 1000, w25 = st.w / 1000;
+      const el = electricalStep(lay, res, es, marginal, undefined, th.kV);
       step = el;
-      for (const s of es.strings) for (const mi of s.mods) { E.sis.nom += uniformMpp(res[mi].G0, es.cell).p * w; E.sis.iam += uniformMpp(res[mi].Giam, es.cell).p * w; }
+      // antes de la temperatura, a 25 °C: sin IAM, con IAM, y sin sombra con todo lo anterior (= el.ref a 25 °C)
+      for (const s of es.strings) for (const mi of s.mods) { E.sis.nom += uniformMpp(res[mi].G0, es.cell).p * w25; E.sis.iam += uniformMpp(res[mi].Giam, es.cell).p * w25; }
+      E.sis.c25 += el.ref * w25; E.sis.tcW += th.tc * el.ref * w25;
       E.ref += el.ref * w; E.irr += el.irr * w; E.modMpp += el.modMpp * w; E.free += el.free * w; E.actual += el.actual * w; E.noOpt += el.noOpt * w; E.allOpt += el.allOpt * w;
       el.strings.forEach((s, i) => {
         const S = E.strings[i]; S.actual += s.actual * w; S.modMpp += s.modMpp * w; S.irr += s.irr * w; S.ref += s.ref * w;

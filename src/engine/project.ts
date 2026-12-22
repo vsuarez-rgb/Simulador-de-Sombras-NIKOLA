@@ -45,7 +45,15 @@ export interface Field {
   pitch: number; altura: number; // pitch (planta) entre filas para bases inclinadas; altura del borde inferior sobre la superficie
   /** Volumen sobre cuyo techo va montado el campo (si no, va en el suelo o donde caiga). */
   vol?: string;
+  /** coeficiente térmico Uc (W/m²·K) del modelo PVsyst; sin valor se usa el del montaje (ucDefault) */
+  uc?: number;
 }
+/** Uc (W/m²·K) del modelo térmico de PVsyst por montaje: supuestos a calibrar con datos reales. */
+export const UC_MONTAJE = { suelo: 29, techoInclinada: 20, coplanar: 15 } as const;
+/** Uc por defecto del campo: pegado a la superficie 15, estructura sobre un techo 20, estructura elevada en el suelo 29. */
+export const ucDefault = (f: Pick<Field, 'montaje' | 'vol'>) => (f.montaje === 'coplanar' ? UC_MONTAJE.coplanar : f.vol ? UC_MONTAJE.techoInclinada : UC_MONTAJE.suelo);
+/** Uc que se usa en el cálculo: el editado o el del montaje. */
+export const ucOf = (f: Pick<Field, 'montaje' | 'vol' | 'uc'>) => (f.uc != null && f.uc > 0 ? f.uc : ucDefault(f));
 export type ObsType = 'arbol' | 'poste' | 'edificio' | 'muro' | 'chimenea';
 export interface Obstacle { id: string; tipo: ObsType; x: number; y: number; alto: number; ancho: number; largo: number; rot: number; copa: number }
 export interface ModuleSpec {

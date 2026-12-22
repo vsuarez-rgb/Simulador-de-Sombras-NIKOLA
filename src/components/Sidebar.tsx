@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { distanceToHouse, isSimple, stackedOn, wallTop, TILT_MIN, TILT_MAX, rangoDe, newString, optimizerOf, stringsOf, umbralKwh, validCeldas, type StringCfg, type ElecTool, type ModuleSpec, type Obstacle, type ObsType, type RoofType, type VolTipo, type Field } from '../engine/project';
+import { distanceToHouse, isSimple, stackedOn, wallTop, TILT_MIN, TILT_MAX, rangoDe, newString, optimizerOf, stringsOf, ucDefault, ucOf, UC_MONTAJE, umbralKwh, validCeldas, type StringCfg, type ElecTool, type ModuleSpec, type Obstacle, type ObsType, type RoofType, type VolTipo, type Field } from '../engine/project';
 import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from '../engine/electrical';
 import { INVERSORES, invById, invSpec, OPTIMIZADORES, PANELES, panelById, panelSpec } from '../engine/catalog';
 import { parseWeather, weatherSummary } from '../engine/weather';
@@ -277,6 +277,11 @@ function Paneles() {
             {f.montaje === 'inclinada' && <Num label="Azimut" unit="°" value={f.azim} step={1} onChange={azim => setField(f.id, { azim })} />}
           </Row>
           <p className="note">X = metros hacia el Este, Y = metros hacia el Norte (0, 0 = centro de la casa por defecto).</p>
+          <Row>
+            <Num label="Uc térmico*" unit="W/m²·K" value={ucOf(f)} step={1} min={5} max={60} onChange={uc => setField(f.id, { uc })} />
+            {f.uc != null && <button className="btn ter sm" onClick={() => setField(f.id, { uc: undefined })} title="Vuelve al valor del montaje">Usar el del montaje ({ucDefault(f)})</button>}
+          </Row>
+          <p className="note">* Supuesto a calibrar. Temperatura de celda Tc = Ta + 0,9·G·(1 − η)/Uc (PVsyst). Por defecto según el montaje: {UC_MONTAJE.coplanar} pegado a la superficie, {UC_MONTAJE.techoInclinada} con estructura sobre un techo, {UC_MONTAJE.suelo} con estructura elevada en el suelo.</p>
         </More>
         <div className="addrow">
           {f.vol && <button className="btn ter" onClick={() => mountField(f.id, f.vol!)} title="Vuelve a ubicar y dimensionar el campo para que llene el faldón que mira al norte">Ajustar al techo</button>}
@@ -520,7 +525,7 @@ function FichaModulo() {
         <Num label={cat?.noctSupuesto ? 'NOCT*' : 'NOCT'} unit="°C" value={m.noct} step={1} onChange={noct => setModulo({ noct })} />
         <Num label="Bifacialidad" unit="%" value={Math.round(m.bifacial * 100)} step={5} min={0} max={100} onChange={v => edit({ bifacial: v / 100 })} />
       </Row>
-      {cat?.noctSupuesto && <p className="note">* NOCT no indicado en la ficha: se usa 45 °C (editable).</p>}
+      <p className="note">{cat?.noctSupuesto ? '* NOCT no indicado en la ficha (45 °C). ' : ''}El NOCT solo se guarda: la temperatura de celda se calcula con el Uc del montaje de cada campo (paso Paneles → campo → Más opciones).</p>
       <p className="note">Vmp×Imp = {(m.vmp * m.imp).toFixed(0)} W{Math.abs(m.vmp * m.imp - m.pmax) > m.pmax * 0.03 ? ' ⚠ no coincide con Pmax' : ''}. {m.tipo === 'half'
         ? `Half-cut: grilla 6 × ${m.celdas / 6} medias celdas; cada diodo bypass cubre las dos mitades del grupo en paralelo.`
         : `Celda entera: grilla 6 × ${m.celdas / 6}.`}{m.bifacial > 0 ? ' La cara trasera del bifacial no se simula (solo se guarda la bifacialidad).' : ''}</p>
