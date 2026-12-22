@@ -125,8 +125,9 @@ describe('horizonte lejano', () => {
  * ángulo de incidencia 2,4 %, temperatura y baja irradiancia 8,29 %, sistema 14 %.
  * Este simulador no busca estimar la producción como PVGIS, sino la sombra y su efecto en la generación con las pérdidas
  * por string; por eso se controla lo comparable componente a componente, y el total solo se informa. Diferencia conocida
- * (22-dic-2026): el total da ≈ +5,8 %: ≈ 4 puntos de temperatura y baja irradiancia (PVGIS usa un c-Si genérico, aquí
- * el γ = −0,29 %/°C de la ficha Jinko y la curva I-V ajustada) y ≈ 2 de la transposición (Pérez frente a la de PVGIS).
+ * (22-dic-2026): el total da ≈ +1,1 % (era +5,8 % con la directa de PVGIS a deshora): ≈ 4 puntos más por temperatura y
+ * baja irradiancia (PVGIS usa un c-Si genérico, aquí el γ = −0,29 %/°C de la ficha Jinko y la curva I-V ajustada) y
+ * ≈ 2,5 % menos de irradiación en el plano.
  */
 describe('control contra PVGIS PVcalc', () => {
   /** TMY de PVGIS de la fixture, por el mismo camino que la app (JSON con «hours» → parseWeather). */

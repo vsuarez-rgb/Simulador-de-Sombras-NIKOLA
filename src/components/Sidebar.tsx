@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { distanceToHouse, filasDelPlano, laderaA, laderaFondo, LADERA_PEND, isSimple, stackedOn, wallTop, TILT_MIN, TILT_MAX, rangoDe, newString, optimizerOf, stringsOf, ucDefault, ucOf, UC_MONTAJE, umbralKwh, validCeldas, type StringCfg, type ElecTool, type ModuleSpec, type Obstacle, type ObsType, type RoofType, type VolTipo, type Field } from '../engine/project';
 import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from '../engine/electrical';
-import { ETA_INV_SUPUESTA, INVERSORES, invById, invSpec, OPTIMIZADORES, PANELES, panelById, panelSpec } from '../engine/catalog';
+import { etaDeFicha, INVERSORES, invById, invSpec, OPTIMIZADORES, PANELES, panelById, panelSpec } from '../engine/catalog';
 import { parseWeather, weatherSummary } from '../engine/weather';
 import { analyzeDay, analyzeYear, fetchHorizonte } from '../sim/analyze';
 import { daySummary, hhmm } from '../sim/sunpath';
@@ -644,7 +644,7 @@ function OptimizadorCfg() {
 
 /** Modelo de inversor (catálogo EMAT) y sus datos; cambiar un dato a mano lo pasa a «Personalizado». */
 function InversorCfg({ kwp }: { kwp: number }) {
-  const e = useStore(s => s.project.elec), { setElec } = useStore.getState(), cat = invById(e.invModelo);
+  const e = useStore(s => s.project.elec), { setElec } = useStore.getState(), cat = invById(e.invModelo), ficha = etaDeFicha(e.invModelo, e.invEta);
   const edit = (x: Parameters<typeof setElec>[0]) => setElec({ ...x, invModelo: 'custom' });
   const grupo = (fase: string) => INVERSORES.filter(c => c.fase === fase).map(c => <option key={c.id} value={c.id}>{c.modelo} · {c.kw} kW</option>);
   return (
@@ -653,12 +653,12 @@ function InversorCfg({ kwp }: { kwp: number }) {
         <optgroup label="Huawei monofásico">{grupo('Monofásico')}</optgroup>
         <optgroup label="Huawei trifásico">{grupo('Trifásico')}</optgroup>
         <option value="custom">Personalizado (datos a mano)</option></select></label>
-      <p className="note">{cat ? <>{cat.fase.toLowerCase()} · SKU {cat.sku} · </> : null}{e.invKw > 0 ? `${e.invKw} kW AC` : 'sin potencia AC (no se calcula recorte)'} · η {(e.invEta * 100).toFixed(1)} %{cat?.etaEuro == null ? '*' : ''} · {e.nMppt} MPPT × {e.cadenasPorMppt} string · MPPT {e.mpptMin}–{e.mpptMax} V · Vdc máx. {e.vdcMax} V · Isc {e.iscMppt} A por MPPT{e.invKw > 0 && kwp > 0 ? <> · DC/AC {(kwp / e.invKw).toFixed(2)}</> : null}</p>
+      <p className="note">{cat ? <>{cat.fase.toLowerCase()} · SKU {cat.sku} · </> : null}{e.invKw > 0 ? `${e.invKw} kW AC` : 'sin potencia AC (no se calcula recorte)'} · η {(e.invEta * 100).toFixed(1)} %{ficha ? '' : '*'} · {e.nMppt} MPPT × {e.cadenasPorMppt} string · MPPT {e.mpptMin}–{e.mpptMax} V · Vdc máx. {e.vdcMax} V · Isc {e.iscMppt} A por MPPT{e.invKw > 0 && kwp > 0 ? <> · DC/AC {(kwp / e.invKw).toFixed(2)}</> : null}</p>
       <Row>
-        <Num label="Eficiencia*" unit="%" value={+(e.invEta * 100).toFixed(2)} step={0.1} min={80} max={100} onChange={v => setElec({ invEta: v / 100 })} />
+        <Num label={ficha ? 'Eficiencia' : 'Eficiencia*'} unit="%" value={+(e.invEta * 100).toFixed(2)} step={0.1} min={80} max={100} onChange={v => setElec({ invEta: v / 100 })} />
         <Num label="Potencia AC" unit="kW" value={e.invKw} step={0.5} min={0} onChange={invKw => edit({ invKw })} />
       </Row>
-      {cat?.etaEuro == null && <p className="note">* Supuesto a calibrar: el catálogo aún no trae la eficiencia europea de la ficha Huawei; {(ETA_INV_SUPUESTA * 100).toFixed(1)} % es la que usó Solargis en el ON 536. P_AC = mín(P_DC × η, potencia AC) en cada hora.</p>}
+      <p className="note">{ficha ? 'Eficiencia europea de la ficha Huawei.' : cat?.etaEuro != null ? `* Valor distinto al de la ficha Huawei (${(cat.etaEuro * 100).toFixed(1)} %, eficiencia europea).` : '* Supuesto: revisa la eficiencia europea en la ficha del inversor.'} P_AC = mín(P_DC × η, potencia AC) en cada hora.</p>
       <More label="Datos del inversor">
         <Row cols={3}>
           <Num label="MPPT mín." unit="V" value={e.mpptMin} step={5} min={0} onChange={mpptMin => edit({ mpptMin })} />

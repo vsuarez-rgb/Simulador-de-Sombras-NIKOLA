@@ -41,7 +41,7 @@ export function triPrim(a: V3, b: V3, c: V3, kind: string): Tri {
 export function dayOfYear(y: number, m: number, d: number) {
   return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 1)) / 864e5) + 1;
 }
-/** Posición solar NOAA (precisión ~0.1°). hourLocal en horas decimales; tz = offset UTC (ej. -3). */
+/** Posición solar NOAA (frente a pvlib: 0,3° de error medio, 0,46° como máximo). hourLocal en horas decimales; tz = offset UTC (ej. -3). */
 export function sunPosition(lat: number, lon: number, tz: number, y: number, m: number, d: number, hourLocal: number) {
   const doy = dayOfYear(y, m, d);
   const g = 2 * Math.PI / 365 * (doy - 1 + (hourLocal - tz - 12) / 24);
@@ -253,12 +253,13 @@ export const azOf = (s: V3) => ((Math.atan2(s[0], -s[2]) * R2D) % 360 + 360) % 3
 
 /**
  * Fracción de la difusa isotrópica bloqueada para cada módulo (ponderada por coseno): objetos cercanos (trazado de rayos)
- * y, si se da, el horizonte lejano (la parte de cada banda de 6° de elevación que queda bajo él). Los rayos se trazan una
+ * y, si se da, el horizonte lejano (la parte de cada banda de elevación que queda bajo él). Los rayos se trazan una
  * sola vez: donde solo hay copas que dejan pasar luz, el mismo rayo se pondera con la fracción de cada mes.
  */
 export function diffuseShading(lay: Layout, horizonte?: Horizonte | null): Difusa {
-  const dirs: [V3, number, number][] = [], BANDA = 6;
-  for (let el = BANDA / 2; el < 90; el += BANDA) for (let az = 0; az < 360; az += 10) {
+  // 3° × 5°: hasta 0,15 puntos de la integral exacta con un muro largo (con 6° × 10° eran 1,4)
+  const dirs: [V3, number, number][] = [], BANDA = 3, PASO_AZ = 5;
+  for (let el = BANDA / 2; el < 90; el += BANDA) for (let az = 0; az < 360; az += PASO_AZ) {
     const hz = horizonte ? Math.max(0, Math.min(1, (horizonEl(horizonte, az) - (el - BANDA / 2)) / BANDA)) : 0;
     dirs.push([sunVector(el, az), Math.cos(el * D2R), hz]);
   }
@@ -284,6 +285,7 @@ export function diffuseShading(lay: Layout, horizonte?: Horizonte | null): Difus
 
 // ---------- Transposición Perez (1990, allsitescomposite) ----------
 const PEREZ_EPS = [1.065, 1.23, 1.5, 1.95, 2.8, 4.5, 6.2];
+// F12…F23 de la última fila (cielo muy despejado): −1,377 y 0,251, como Perez 1990 en Sandia PVPMC y pvlib
 const PEREZ_F = [
   [-0.0083117, 0.5877285, -0.0620636, -0.0596012, 0.0721249, -0.0220216],
   [0.1299457, 0.6825954, -0.1513752, -0.0189325, 0.065965, -0.0288748],
@@ -292,7 +294,7 @@ const PEREZ_F = [
   [0.873028, -0.3920403, -0.3616149, 0.2255647, -0.4620442, 0.0012448],
   [1.1326077, -1.2367284, -0.4118494, 0.2877813, -0.8230357, 0.0558651],
   [1.0601591, -1.5999137, -0.3589221, 0.2642124, -1.127234, 0.1310694],
-  [0.677747, -0.3272588, -0.2504286, 0.1561313, -0.3785302, 0.1888],
+  [0.677747, -0.3272588, -0.2504286, 0.1561313, -1.377, 0.251],
 ];
 /** Coeficientes F1 (circunsolar) y F2 (brillo de horizonte) de Perez. */
 export function perezF(irr: Irr, el: number, doy: number) {
@@ -359,14 +361,15 @@ export interface StepOpts {
  *  - Gdu: componente uniforme (difusa isotrópica + horizonte, ya descontado el cielo bloqueado, + albedo)
  *  - Gref: irradiancia total sin ninguna sombra (Gtot es la misma)
  *  - Psh: irradiancia equivalente; la pérdida eléctrica del módulo es 1 − Psh/Gtot
- * Gb, Gbc, Gdu, Gref, Gtot y GdLost ya incluyen el IAM y la suciedad: lo que entra al modelo eléctrico. Sin IAM ni suciedad:
+ *  - GcircLost, GdLost: circunsolar tapada (misma fracción que la directa) y difusa del cielo bloqueado
+ * Gb, Gbc, Gdu, Gref, Gtot, GcircLost y GdLost ya incluyen el IAM y la suciedad: lo que entra al modelo eléctrico. Sin IAM ni suciedad:
  *  - G0: irradiancia en el plano sin sombra (lo que mide un piranómetro en el plano)
  *  - Gb0: directa en el plano; Gef0: la que llega con la sombra cercana (directa y circunsolar por celda, difusa bloqueada)
  * Giam: G0 con IAM, sin suciedad ni sombra (Gref = Giam × (1 − suciedad)).
  * G0 ya descuenta la directa y la circunsolar tapadas por el horizonte lejano; G0nh es la misma sin horizonte.
  */
 export interface ModStep {
-  geom: number; Gb: number; Gbc: number; Gdu: number; Gref: number; GdLost: number; Gtot: number; Psh: number; cells: Float32Array; Isub: number[];
+  geom: number; Gb: number; Gbc: number; Gdu: number; Gref: number; GcircLost: number; GdLost: number; Gtot: number; Psh: number; cells: Float32Array; Isub: number[];
   G0: number; Gb0: number; Gef0: number; Giam: number; G0nh: number;
 }
 export function computeStep(lay: Layout, sv: V3, irr: Irr, fdiff: Difusa, opts: StepOpts = {}): ModStep[] {
@@ -438,24 +441,24 @@ export function computeStep(lay: Layout, sv: V3, irr: Irr, fdiff: Difusa, opts: 
     const G0 = Math.max(0, Gb0 + Gcirc0 + Giso0 + Ghor0 + Gr0);
     const Gef0 = Math.max(0, (Gb0 + Gcirc0) * (1 - geom) + (Giso0 + Ghor0) * (1 - fd) + Gr0);
     const G0nh = Math.max(0, Gb0nh + Gcirc0nh + Giso0 + Ghor0 + Gr0);
-    return { geom, Gb, Gbc, Gdu, Gref, GdLost: (Giso + Ghor) * fd, Gtot: Gref, Psh: best / 3, cells, Isub, G0, Gb0, Gef0, Giam: GiamTot, G0nh };
+    return { geom, Gb, Gbc, Gdu, Gref, GcircLost: Gcirc * geom, GdLost: (Giso + Ghor) * fd, Gtot: Gref, Psh: best / 3, cells, Isub, G0, Gb0, Gef0, Giam: GiamTot, G0nh };
   });
 }
 
 // ---------- Acumulación ----------
-export interface Acc { Gb: number; GbSh: number; GdLost: number; Gtot: number; Psh: number; cell: Float64Array }
+export interface Acc { Gb: number; GbSh: number; GcircLost: number; GdLost: number; Gtot: number; Psh: number; cell: Float64Array }
 export interface ModSummary { sombraDirecta: number; perdIrr: number; perdElec: number; cell: number[]; Gtot: number }
-export const newAcc = (lay: Layout): Acc[] => lay.modules.map(m => ({ Gb: 0, GbSh: 0, GdLost: 0, Gtot: 0, Psh: 0, cell: new Float64Array(m.nu * m.nv) }));
+export const newAcc = (lay: Layout): Acc[] => lay.modules.map(m => ({ Gb: 0, GbSh: 0, GcircLost: 0, GdLost: 0, Gtot: 0, Psh: 0, cell: new Float64Array(m.nu * m.nv) }));
 export function accumulate(acc: Acc[], res: ModStep[], w: number) {
   res.forEach((r, i) => {
     const a = acc[i];
-    a.Gb += r.Gb * w; a.GbSh += r.Gb * r.geom * w; a.GdLost += r.GdLost * w; a.Gtot += r.Gtot * w; a.Psh += r.Psh * w;
+    a.Gb += r.Gb * w; a.GbSh += r.Gb * r.geom * w; a.GcircLost += r.GcircLost * w; a.GdLost += r.GdLost * w; a.Gtot += r.Gtot * w; a.Psh += r.Psh * w;
     if (r.Gb > 0) for (let c = 0; c < r.cells.length; c++) if (r.cells[c]) a.cell[c] += r.Gb * r.cells[c] * w;
   });
 }
 export const summarize = (acc: Acc[]): ModSummary[] => acc.map(a => ({
   sombraDirecta: a.Gb > 0 ? a.GbSh / a.Gb : 0,
-  perdIrr: a.Gtot > 0 ? (a.GbSh + a.GdLost) / a.Gtot : 0,
+  perdIrr: a.Gtot > 0 ? (a.GbSh + a.GcircLost + a.GdLost) / a.Gtot : 0,
   perdElec: a.Gtot > 0 ? 1 - a.Psh / a.Gtot : 0,
   cell: Array.from(a.cell, x => (a.Gb > 0 ? x / a.Gb : 0)),
   Gtot: a.Gtot,

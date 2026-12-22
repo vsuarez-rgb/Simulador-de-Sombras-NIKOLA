@@ -1,6 +1,6 @@
 // Arma los datos del informe a partir del resultado anual del simulador. Sin dibujo ni DOM: se puede probar sola.
 // Regla: cada número sale de la simulación o de un dato del proyecto; lo que el motor no calcula queda «no_modelado».
-import { invById, OPTIMIZADORES, panelById, vocCold } from '../engine/catalog';
+import { etaDeFicha, invById, OPTIMIZADORES, panelById, vocCold } from '../engine/catalog';
 import type { Layout } from '../engine/engine';
 import { add, mul } from '../engine/engine';
 import { cablePoints, lidTotal, obstacleOutline, optimizerOf, toWorld, transDe, ucOf, type FieldInfo, type Obstacle, type Project, type ResolvedStrings, type Volume } from '../engine/project';
@@ -150,7 +150,7 @@ export function buildReportData(q: ReportInput): ReportData {
     ...(e.invKw > 0 ? [F('Relación DC / AC', calc(num(kwp / e.invKw, 2)))] : []),
     F('MPPT', entrada(`${e.nMppt} · ventana ${num(e.mpptMin)}–${num(e.mpptMax)} V · máx. ${num(e.vdcMax)} Vdc`)),
     F('Optimizadores', entrada(rs.optimized.length ? `${rs.optimized.length} × ${opt.nombre}` : 'Sin optimizadores')),
-    F('Eficiencia del inversor', supuesto(pct(e.invEta), invById(e.invModelo)?.etaEuro != null ? 'eficiencia europea de la ficha' : 'falta la de la ficha Huawei; valor de Solargis para el ON 536')),
+    F('Eficiencia del inversor', supuesto(pct(e.invEta), etaDeFicha(e.invModelo, e.invEta) ? 'eficiencia europea de la ficha' : 'no es el valor de la ficha')),
     F('Suciedad', supuesto(rangoPct(ps.suciedad), 'por mes')), F('Mismatch de fabricación', supuesto(pct(ps.mismatch))),
     F('LID y degradación', supuesto(`${pct(ps.lid)} + ${pct(ps.degAnual)}/año · año ${ps.anio}`)),
     F('Cables DC / AC', supuesto(`${pct(ps.cablesDc)} / ${pct(ps.cablesAc)} a potencia STC`)), F('Disponibilidad', supuesto(pct(ps.disponibilidad))),
@@ -276,7 +276,7 @@ function textos({ project: p, year: Y, rs }: ReportInput): Pick<ReportData, 'met
     ],
     supuestos: [
       `Pérdidas del sistema (supuestos a calibrar con la producción real): suciedad ${rangoPct(e.perdidas.suciedad)} por mes, mismatch de fabricación ${pct(e.perdidas.mismatch)}, LID ${pct(e.perdidas.lid)} + degradación ${pct(e.perdidas.degAnual)}/año (año ${e.perdidas.anio}), cables DC ${pct(e.perdidas.cablesDc)} y AC ${pct(e.perdidas.cablesAc)} a potencia STC, disponibilidad ${pct(e.perdidas.disponibilidad)}.`,
-      `Eficiencia del inversor: ${pct(e.invEta)}${invById(e.invModelo)?.etaEuro != null ? ' (europea, de la ficha)' : ' (supuesto: falta la eficiencia de la ficha Huawei)'}.`,
+      `Eficiencia del inversor: ${pct(e.invEta)}${etaDeFicha(e.invModelo, e.invEta) ? ' (europea, de la ficha)' : ' (supuesto: no es el valor de la ficha)'}.`,
       ...(Y.elec && Y.elec.sis.ac > 0 ? [`Cifra conservadora: ${num(Y.elec.sis.ac * (1 - e.perdidas.margen))} kWh/año = producción esperada × (1 − ${pct(e.perdidas.margen)}). Es un margen de incertidumbre, no una pérdida física.`] : []),
       `Uc térmico por campo: ${p.fields.map(f => `${f.nombre} ${ucOf(f)} W/m²·K${f.uc != null ? ' (editado)' : ''}`).join('; ')}.`,
       ...luz.map(({ n, t }) => `Luz que pasa por la copa del árbol ${n} (dato ingresado, no medido): ${t.map((x, i) => `${MESES[i].toLowerCase()} ${pct(x)}`).join(', ')}.`),

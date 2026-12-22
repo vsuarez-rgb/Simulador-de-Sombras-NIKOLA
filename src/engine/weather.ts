@@ -85,6 +85,28 @@ function parseTable(lines: string[], fileName: string): Parsed {
   return { rows, tz: isPvgis ? 0 : tz, lat, lon, nombre, fuente, utc: isPvgis };
 }
 
+/** Altura solar mínima (seno) para despejar la directa de GHI − DHI, y tope físico (constante solar, W/m²). */
+const SEN_MIN = 0.03, DNI_MAX = 1367;
+/**
+ * ¿La directa del archivo se calculó con el sol de otra hora que la global? Pasa en el TMY de PVGIS (ERA5): GHI y DHI son
+ * de HH:30 pero Gb(n) = (GHI − DHI) / sen(altura a HH:00). Se detecta con el cierre GHI − DHI = DNI · sen(altura): si cierra
+ * mucho mejor con otro corrimiento que con el que se usa, la directa se recalcula para la hora de la simulación (conserva
+ * GHI y DHI). Un archivo coherente cierra en la hora usada y no se toca.
+ */
+function directaDesfasada(rows: Raw[], lat: number, lon: number, tz: number, offset: number): boolean {
+  const rms = (o: number) => {
+    let s = 0, n = 0;
+    for (let i = 0; i < rows.length; i += 3) {
+      const r = rows[i]; if (!(r.dni > 0) || !isFinite(r.dhi)) continue;
+      const e = r.ghi - r.dhi - r.dni * Math.max(0, Math.sin(sunPosition(lat, lon, tz, 2023, r.m, r.d, r.h + o).el * D2R));
+      s += e * e; n++;
+    }
+    return n > 100 ? Math.sqrt(s / n) : NaN;
+  };
+  const usada = rms(offset), otra = Math.min(...[-1, -0.5, 0, 0.5, 1].filter(o => o !== offset).map(rms));
+  return usada > 15 && otra < usada / 3;
+}
+
 /** Lee un archivo de clima y lo deja como horas UTC centradas, listo para simular. */
 export function parseWeather(text: string, fileName: string, fallback: { lat: number; lon: number; tz: number }): Weather {
   const lines = text.replace(/\r/g, '').split('\n').filter(l => l.trim().length);
@@ -116,10 +138,12 @@ export function parseWeather(text: string, fileName: string, fallback: { lat: nu
     const score = sxy / Math.sqrt(sxx * syy || 1);
     if (score > best) { best = score; offset = o; }
   }
+  const desfasada = directaDesfasada(rows, lat, lon, tz, offset);
   const W: Weather = { nombre: P.nombre || fileName, fuente: P.fuente, tz, offset, lat, lon, m: [], d: [], h: [], ghi: [], dni: [], dhi: [], ta: [] };
   for (const r of rows) {
     const hLocal = r.h + offset, pos = sunPosition(lat, lon, tz, 2023, r.m, r.d, hLocal), cz = Math.sin(Math.max(0, pos.el) * D2R);
     let { dni, dhi } = r; const ghi = Math.max(0, r.ghi);
+    if (desfasada && isFinite(dhi)) dni = cz > SEN_MIN ? Math.min(DNI_MAX, Math.max(0, ghi - dhi) / cz) : 0;
     if (!isFinite(dhi) && isFinite(dni)) dhi = Math.max(0, ghi - dni * cz);
     if (!isFinite(dni) && isFinite(dhi)) dni = cz > 0.05 ? Math.max(0, (ghi - dhi) / cz) : 0;
     if (!isFinite(dni) || !isFinite(dhi)) { dni = 0; dhi = ghi; }

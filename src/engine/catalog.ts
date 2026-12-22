@@ -86,51 +86,52 @@ export interface InversorCat {
   /** MPPT y strings en paralelo por MPPT; ventana MPPT y Vdc máx. (V); Isc máx. por MPPT (A) */
   nMppt: number; cadenasPorMppt: number; vmin: number; vmax: number; vdcMax: number; iscMppt: number;
   /**
-   * Eficiencia europea (0–1) de la ficha Huawei.
-   * TODO: falta el dato. El cubicador EMAT no la trae y las fichas no están en el repo: completar desde la ficha de cada
-   * modelo. Mientras falte, el proyecto usa ETA_INV_SUPUESTA (editable en el paso Eléctrico).
+   * Eficiencia europea ponderada (0–1) de la ficha de Huawei: solar.huawei.com/en/products/…/specs, revisadas el
+   * 22-12-2026 (100KTL-M2: ficha PDF, valor a 400 V). Si un modelo nuevo no la trae, el proyecto usa ETA_INV_SUPUESTA.
    */
   etaEuro?: number;
 }
 /**
- * Eficiencia del inversor mientras falte la de la ficha: 97,5 % es la que usó Solargis en el ON 536
+ * Eficiencia del inversor si el modelo no trae la de la ficha: 97,5 % es la que usó Solargis en el ON 536
  * (src/report/fixtures/on536-solargis.json, «inversor_pct»). Es un supuesto, no un dato de Huawei.
  */
 export const ETA_INV_SUPUESTA = 0.975;
-const inv = (sku: string, modelo: string, kw: number, fase: InversorCat['fase'], nMppt: number, cadenasPorMppt: number, vmin: number, vmax: number, iscMppt: number): InversorCat =>
-  ({ id: modelo.toLowerCase(), modelo, sku, kw, fase, nMppt, cadenasPorMppt, vmin, vmax, vdcMax: fase === 'Monofásico' ? 600 : 1100, iscMppt });
+const inv = (sku: string, modelo: string, kw: number, fase: InversorCat['fase'], nMppt: number, cadenasPorMppt: number, vmin: number, vmax: number, iscMppt: number, etaEuro?: number): InversorCat =>
+  ({ id: modelo.toLowerCase(), modelo, sku, kw, fase, nMppt, cadenasPorMppt, vmin, vmax, vdcMax: fase === 'Monofásico' ? 600 : 1100, iscMppt, etaEuro });
 const M = 'Monofásico', T = 'Trifásico';
 export const INVERSORES: InversorCat[] = [
-  inv('A02008004L006', 'SUN2000-2KTL-L1', 2, M, 2, 1, 90, 560, 18),
-  inv('A02008004L007', 'SUN2000-3KTL-L1', 3, M, 2, 1, 90, 560, 18),
-  inv('A02008004L008', 'SUN2000-4KTL-L1', 4, M, 2, 1, 90, 560, 18),
-  inv('A02008010L024', 'SUN2000-4K-LB0', 4, M, 2, 1, 40, 560, 20),
-  inv('A02008004L009', 'SUN2000-5KTL-L1', 5, M, 2, 1, 90, 560, 18),
-  inv('A02008010L025', 'SUN2000-5K-LB0', 5, M, 2, 1, 40, 560, 20),
-  inv('A02008004L010', 'SUN2000-6KTL-L1', 6, M, 2, 1, 90, 560, 18),
-  inv('A02008010L026', 'SUN2000-6K-LB0', 6, M, 2, 1, 40, 560, 20),
-  inv('A02008004L011', 'SUN2000-8K-LC0', 8, M, 3, 1, 40, 560, 20),
-  inv('A02008004L005', 'SUN2000-10K-LC0', 10, M, 3, 1, 40, 560, 20),
-  inv('A02008004L013', 'SUN2000-5KTL-M1', 5, T, 2, 1, 140, 980, 19.5),
-  inv('A02008004L003', 'SUN2000-6KTL-M1', 6, T, 2, 1, 140, 980, 19.5),
-  inv('A02008004L004', 'SUN2000-8KTL-M1', 8, T, 2, 1, 140, 980, 19.5),
-  inv('A02008004L001', 'SUN2000-10KTL-M1', 10, T, 2, 1, 140, 980, 19.5),
-  inv('A02008010L017', 'SUN2000-6K-MAP0', 6, T, 2, 1, 160, 1000, 22),
-  inv('A02008004L016', 'SUN2000-8K-MAP0', 8, T, 2, 1, 160, 1000, 22),
-  inv('A02008004L017', 'SUN2000-10K-MAP0', 10, T, 2, 1, 160, 1000, 22),
-  inv('A02008010L018', 'SUN2000-12K-MAP0', 12, T, 2, 1, 160, 1000, 22),
-  inv('A02008010L019', 'SUN2000-15K-MB0', 15, T, 2, 2, 200, 1000, 40),
-  inv('A02008010L020', 'SUN2000-20K-MB0', 20, T, 2, 2, 200, 1000, 40),
-  inv('A02008010L021', 'SUN2000-25K-MB0', 25, T, 2, 2, 200, 1000, 40),
-  inv('A02008010L013', 'SUN2000-30KTL-M3', 30, T, 4, 2, 200, 1000, 40),
-  inv('A02008010L014', 'SUN2000-36KTL-M3', 36, T, 4, 2, 200, 1000, 40),
-  inv('A02008010L004', 'SUN2000-40KTL-M3', 40, T, 4, 2, 200, 1000, 40),
-  inv('A02008010L005', 'SUN2000-50KTL-M3', 50, T, 4, 2, 200, 1000, 40),
-  inv('A02008010L002', 'SUN2000-100KTL-M2', 100, T, 10, 2, 200, 1000, 40),
-  inv('A02008010L016', 'SUN2000-150K-MG0', 150, T, 7, 3, 200, 1000, 66),
+  inv('A02008004L006', 'SUN2000-2KTL-L1', 2, M, 2, 1, 90, 560, 18, 0.967),
+  inv('A02008004L007', 'SUN2000-3KTL-L1', 3, M, 2, 1, 90, 560, 18, 0.973),
+  inv('A02008004L008', 'SUN2000-4KTL-L1', 4, M, 2, 1, 90, 560, 18, 0.975),
+  inv('A02008010L024', 'SUN2000-4K-LB0', 4, M, 2, 1, 40, 560, 20, 0.968),
+  inv('A02008004L009', 'SUN2000-5KTL-L1', 5, M, 2, 1, 90, 560, 18, 0.978),
+  inv('A02008010L025', 'SUN2000-5K-LB0', 5, M, 2, 1, 40, 560, 20, 0.971),
+  inv('A02008004L010', 'SUN2000-6KTL-L1', 6, M, 2, 1, 90, 560, 18, 0.978),
+  inv('A02008010L026', 'SUN2000-6K-LB0', 6, M, 2, 1, 40, 560, 20, 0.972),
+  inv('A02008004L011', 'SUN2000-8K-LC0', 8, M, 3, 1, 40, 560, 20, 0.975),
+  inv('A02008004L005', 'SUN2000-10K-LC0', 10, M, 3, 1, 40, 560, 20, 0.975),
+  inv('A02008004L013', 'SUN2000-5KTL-M1', 5, T, 2, 1, 140, 980, 19.5, 0.975),
+  inv('A02008004L003', 'SUN2000-6KTL-M1', 6, T, 2, 1, 140, 980, 19.5, 0.977),
+  inv('A02008004L004', 'SUN2000-8KTL-M1', 8, T, 2, 1, 140, 980, 19.5, 0.98),
+  inv('A02008004L001', 'SUN2000-10KTL-M1', 10, T, 2, 1, 140, 980, 19.5, 0.981),
+  inv('A02008010L017', 'SUN2000-6K-MAP0', 6, T, 2, 1, 160, 1000, 22, 0.977),
+  inv('A02008004L016', 'SUN2000-8K-MAP0', 8, T, 2, 1, 160, 1000, 22, 0.98),
+  inv('A02008004L017', 'SUN2000-10K-MAP0', 10, T, 2, 1, 160, 1000, 22, 0.981),
+  inv('A02008010L018', 'SUN2000-12K-MAP0', 12, T, 2, 1, 160, 1000, 22, 0.982),
+  inv('A02008010L019', 'SUN2000-15K-MB0', 15, T, 2, 2, 200, 1000, 40, 0.98),
+  inv('A02008010L020', 'SUN2000-20K-MB0', 20, T, 2, 2, 200, 1000, 40, 0.981),
+  inv('A02008010L021', 'SUN2000-25K-MB0', 25, T, 2, 2, 200, 1000, 40, 0.982),
+  inv('A02008010L013', 'SUN2000-30KTL-M3', 30, T, 4, 2, 200, 1000, 40, 0.984),
+  inv('A02008010L014', 'SUN2000-36KTL-M3', 36, T, 4, 2, 200, 1000, 40, 0.984),
+  inv('A02008010L004', 'SUN2000-40KTL-M3', 40, T, 4, 2, 200, 1000, 40, 0.984),
+  inv('A02008010L005', 'SUN2000-50KTL-M3', 50, T, 4, 2, 200, 1000, 40, 0.98),
+  inv('A02008010L002', 'SUN2000-100KTL-M2', 100, T, 10, 2, 200, 1000, 40, 0.984),
+  inv('A02008010L016', 'SUN2000-150K-MG0', 150, T, 7, 3, 200, 1000, 66, 0.984),
 ];
 export const INV_DEFAULT = 'sun2000-5ktl-l1';
 export const invById = (id: string) => INVERSORES.find(x => x.id === id);
+/** ¿La eficiencia en uso es la de la ficha del modelo elegido? (los proyectos guardados antes conservan el supuesto) */
+export const etaDeFicha = (invModelo: string, invEta: number) => { const x = invById(invModelo)?.etaEuro; return x != null && Math.abs(x - invEta) < 1e-6; };
 /** Datos del inversor del catálogo para la configuración eléctrica. */
 export function invSpec(c: InversorCat): Partial<ElecConfig> {
   return { invModelo: c.id, mpptMin: c.vmin, mpptMax: c.vmax, nMppt: c.nMppt, vdcMax: c.vdcMax, iscMppt: c.iscMppt, cadenasPorMppt: c.cadenasPorMppt, invKw: c.kw,

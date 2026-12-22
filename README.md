@@ -9,7 +9,7 @@ Simulador web de sombras por panel para instalaciones fijas (techo, suelo y carp
 - Sombra por celda (72 celdas/módulo) con raytracing analítico, difusa isotrópica bloqueada, pérdida eléctrica con 3 diodos bypass.
 - Análisis instante / día / año. Año con cielo despejado, archivo de clima horario o PVGIS (TMY, vía `/api/pvgis`).
 - Clima: archivos del **Explorador Solar** (Descargas → “Datos Horarios TMY SAM” o “Datos Horarios PVsyst”), EPW, PVGIS CSV/JSON
-  y CSV genéricos. Detecta zona horaria y desfase horario automáticamente. Transposición Perez (difusa circunsolar sombreada como la directa).
+  y CSV genéricos. Detecta zona horaria y desfase horario automáticamente, y recalcula la directa si viene con el sol de otra hora (TMY de PVGIS). Transposición Perez (difusa circunsolar sombreada como la directa).
 - Modelo eléctrico detallado: curva IV por celda (diodo simple ajustado a la ficha), 3 diodos bypass, strings en serie,
   strings en paralelo por MPPT, ventana de voltaje del inversor, temperatura (NOCT).
 - Escenarios: sin sombra, configuración actual, string sin optimizadores, optimizadores en todos. Recomendaciones automáticas:
