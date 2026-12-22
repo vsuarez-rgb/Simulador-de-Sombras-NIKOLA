@@ -387,3 +387,29 @@ header .btn{white-space:nowrap}
 .pmed button.pri{background:var(--am);color:var(--azul);border-color:var(--am)}
 .pmed button:disabled{opacity:.45;cursor:default}
 .pmed span{color:var(--txt3);font-size:10px}
+/* plano: barra del volumen elegido y edición de medidas */
+.pselbar{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:center;background:rgba(8,37,55,.95);border:1px solid var(--am);border-radius:14px;padding:5px 9px;max-width:calc(100% - 20px);font-size:11px;color:#fff}
+.pselbar b{font-family:var(--tit);font-size:11px;color:var(--am);margin-right:2px}
+.pselbar button,.pedit button{background:rgba(8,37,55,.92);color:#fff;border:1px solid var(--linea);border-radius:14px;padding:4px 10px;font-family:var(--tit);font-size:10px;font-weight:600;cursor:pointer}
+.pselbar button:hover,.pedit button:hover{border-color:var(--am)}
+.pedit button.pri{background:var(--am);color:var(--azul);border-color:var(--am)}
+.pselbar label,.pedrow label{display:flex;flex-direction:row;align-items:center;gap:5px;margin:0;font-family:var(--tit);font-weight:600;font-size:10px}
+.pselbar select{padding:2px 4px;font-size:11px}
+.pedit{position:absolute;top:48px;right:8px;width:min(380px,calc(100% - 16px));max-height:calc(100% - 60px);overflow-y:auto;background:rgba(8,37,55,.97);border:1px solid var(--am);border-radius:12px;padding:9px 11px;color:#fff;font-size:11px;display:flex;flex-direction:column;gap:7px}
+.pedtit{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pedtit b{font-family:var(--tit);font-size:12px;color:var(--am)}
+.pedit table{width:100%;border-collapse:collapse}
+.pedit th{font-weight:600;font-size:10px;color:var(--txt2);text-align:left;padding:2px 3px}
+.pedit td{padding:2px 3px;white-space:nowrap}
+.pedit td input{text-align:right;padding:2px 5px}
+.pedit td select{padding:2px 3px;font-size:11px;min-width:78px}
+.pedit td.acc button{padding:1px 7px;margin-left:3px}
+.pedit p{margin:0;color:var(--txt2);font-size:10px;line-height:1.45}
+.pedrow{display:flex;gap:10px;flex-wrap:wrap}
+.pedrow input{width:58px;text-align:right;padding:2px 5px}
+.planed .pvert{fill:#fff;stroke:#FAB704;stroke-width:2.5;cursor:move}
+.planed .pmid circle{fill:rgba(8,37,55,.9);stroke:#FAB704;stroke-width:1.5;cursor:copy}
+.planed .pmid text{fill:#FAB704;font:700 11px var(--tit);pointer-events:none}
+.planed .palero{stroke:#FAB704;stroke-width:3.5;pointer-events:none}
+.planed .phastial{stroke:#fff;stroke-width:2;stroke-dasharray:5 4;pointer-events:none}
+.planed .pridge{stroke:#fff;stroke-width:1.5;stroke-dasharray:6 4;opacity:.8;pointer-events:none}

@@ -13,9 +13,14 @@ export interface Block {
   techo: RoofType; pendiente: number; alero: number; parapeto: number;
   /** cota de la base (m): 0 en el suelo; si el volumen está apilado, la altura de los muros del de abajo */
   z0?: number;
-  /** figura: planta poligonal (coordenadas locales, m) extruida a la altura de los muros, con techo plano */
+  /** figura: planta poligonal (coordenadas locales [x, −z], m; x e y del volumen son el centro de su caja) extruida a la
+   * altura de los muros. Su techo: plano, 1 o 2 aguas (el frente mira al azimut rot) o 4 aguas si la planta es convexa. Sin alero. */
   poly?: [number, number][];
+  /** figura con techo por lados (4 aguas): cada lado de poly (del vértice i al i+1) es alero con su pendiente (por defecto la
+   * del volumen) o hastial (sin faldón: el muro sube hasta el techo) */
+  lados?: LadoTecho[];
 }
+export interface LadoTecho { hastial?: boolean; pendiente?: number }
 export type VolTipo = 'casa' | 'ampliacion' | 'quincho' | 'garage' | 'bloque' | 'figura';
 /** Un volumen del diseño: la casa se arma con uno o varios (dos pisos + un piso, quincho separado, etc.). */
 export interface Volume extends Block {
@@ -381,7 +386,7 @@ export function toWorld(h: Block, lx: number, y: number, lz: number): V3 {
   return add(add([c[0], y, c[2]], mul(ex, lx)), mul(ez, lz));
 }
 const halfDims = (h: Block) => {
-  const o = h.techo === 'plano' ? 0 : h.alero;
+  const o = h.techo === 'plano' || polyOf(h) ? 0 : h.alero;
   return { Wh: h.ancho / 2 + o, Dh: h.fondo / 2 + o, o };
 };
 /** Casa del formato anterior (con alas L/T/U) como bloques rectangulares. */
@@ -409,7 +414,7 @@ export function blockRoofHeight(h: Block, x: number, yN: number): number | null 
   const { lx, lz } = toLocal(h, x, yN), { Wh, Dh, o } = halfDims(h);
   if (Math.abs(lx) > Wh || Math.abs(lz) > Dh) return null;
   const pl = polyOf(h);
-  if (pl) return inPoly(pl, lx, -lz) ? wallTop(h) : null;
+  if (pl) return inPoly(pl, lx, -lz) ? wallTop(h) + envolvente(figuraPlanos(h), lx, lz).v : null;
   const z0 = baseOf(h), H = z0 + eaveHeight(h), tp = Math.tan(h.pendiente * D2R), H0 = H - o * tp;
   switch (h.techo) {
     case 'plano': return H;
@@ -440,7 +445,16 @@ export function volumeFace(v: Volume, x: number, yN: number, named = true) {
 }
 function blockFace(h: Block, x: number, yN: number): { tilt: number; azim: number; nombre: string } {
   const { lx, lz } = toLocal(h, x, yN), { Wh, Dh } = halfDims(h), az = (d: number) => ((h.rot + d) % 360 + 360) % 360;
-  if (polyOf(h)) return { tilt: 0, azim: h.rot, nombre: 'techo plano' };
+  const pl = polyOf(h);
+  if (pl) {
+    const P = figuraPlanos(h); if (!P.length) return { tilt: 0, azim: h.rot, nombre: 'techo plano' };
+    const { k } = envolvente(P, lx, lz), [a, b] = P[k], tilt = Math.round(Math.atan(Math.hypot(a, b)) / D2R * 10) / 10;
+    if (!tilt) return { tilt: 0, azim: h.rot, nombre: 'techo plano' };
+    // el faldón mira hacia donde baja: −(a, b) en planta local, pasado a azimut
+    const { ex, ez } = houseAxes(h), X = -(ex[0] * a + ez[0] * b), Z = -(ex[2] * a + ez[2] * b), azim = ((Math.atan2(X, -Z) / D2R) % 360 + 360) % 360;
+    const nombre = h.techo === 'una_agua' ? 'faldón único' : h.techo === 'dos_aguas' ? (k === 0 ? 'faldón frontal' : 'faldón trasero') : `faldón ${rumboCorto(azim)}`;
+    return { tilt, azim: Math.round(azim * 10) / 10, nombre };
+  }
   switch (h.techo) {
     case 'plano': return { tilt: 0, azim: h.rot, nombre: 'techo plano' };
     case 'una_agua': return { tilt: h.pendiente, azim: az(0), nombre: 'faldón único' };
@@ -459,6 +473,20 @@ export const surfaceHeight = (p: Project, x: number, yN: number) => roofHeightAt
 export function roofSpot(v: Block, lat: number): { x: number; y: number; azim: number; plano: boolean } {
   const eq = lat < 0 ? 0 : 180, diff = (a: number) => Math.abs(((a - eq + 540) % 360) - 180);
   const at = (lx: number, lz: number) => { const w = toWorld(v, lx, 0, lz); return { x: Math.round(w[0] * 100) / 100, y: Math.round(-w[2] * 100) / 100 }; };
+  if (polyOf(v)) {
+    // figura: se muestrea la planta y se elige el faldón que mira más al ecuador; el lugar es el punto de ese faldón más cerca de su centro
+    const n = 16, ps: { x: number; y: number; az: number; tilt: number }[] = [];
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      const q = at(-v.ancho / 2 + v.ancho * (i + 0.5) / n, -v.fondo / 2 + v.fondo * (j + 0.5) / n);
+      if (insideBlock(v, q.x, q.y)) { const f = blockFace(v, q.x, q.y); ps.push({ ...q, az: f.azim, tilt: f.tilt }); }
+    }
+    if (!ps.length) return { ...at(0, 0), azim: eq === 0 ? 0 : 180, plano: v.techo === 'plano' };
+    const plano = ps.every(p => p.tilt === 0), azim = plano ? eq : ps.reduce((a, b) => (diff(b.az) < diff(a.az) ? b : a)).az;
+    const mios = plano ? ps : ps.filter(p => Math.abs(((p.az - azim + 540) % 360) - 180) < 1);
+    const cx = mios.reduce((s, p) => s + p.x, 0) / mios.length, cy = mios.reduce((s, p) => s + p.y, 0) / mios.length;
+    const best = mios.reduce((a, b) => (Math.hypot(b.x - cx, b.y - cy) < Math.hypot(a.x - cx, a.y - cy) ? b : a));
+    return { x: best.x, y: best.y, azim: plano ? (eq === 0 ? 0 : 180) : Math.round(azim), plano };
+  }
   if (v.techo === 'plano') return { ...at(0, 0), azim: eq === 0 ? 0 : 180, plano: true };
   if (v.techo === 'una_agua') return { ...at(0, 0), azim: v.rot, plano: false };
   const cands: [number, number, number][] = [[0, -v.fondo / 4, v.rot], [0, v.fondo / 4, v.rot + 180]];
@@ -480,15 +508,119 @@ export function volumePrims(h: Block, others: Block[] = []): Prim[] {
   if (pl) return figuraPrims(h, pl);
   return z0 ? flatPrims(h, others).map(p => shiftPrim(p, z0)) : flatPrims(h, others);
 }
-/** Prisma de una figura: muros y losa como triángulos (la losa usa kind «losa»). */
-function figuraPrims(h: Block, pl: [number, number][]): Prim[] {
-  const y0 = baseOf(h), y1 = wallTop(h), P = (q: [number, number], y: number) => toWorld(h, q[0], y, -q[1]), out: Prim[] = [];
-  for (let i = 0; i < pl.length; i++) {
-    const a = pl[i], b = pl[(i + 1) % pl.length];
-    out.push(triPrim(P(a, y0), P(b, y0), P(b, y1), 'muros'), triPrim(P(a, y0), P(b, y1), P(a, y1), 'muros'));
+// ---------- techo de una figura ----------
+/** Plano del techo de una figura en planta local: f = a·lx + b·lz + c es lo que sube sobre los muros (m). */
+type PlanoTecho = [number, number, number];
+/** ¿La planta es convexa? (solo entonces admite 4 aguas) */
+function convexa(pl: [number, number][]) {
+  const n = pl.length;
+  for (let i = 0; i < n; i++) {
+    const a = pl[i], b = pl[(i + 1) % n], c = pl[(i + 2) % n];
+    if ((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) < -1e-9) return false;
   }
-  for (const [i, j, k] of triangulate(pl)) out.push(triPrim(P(pl[i], y1), P(pl[j], y1), P(pl[k], y1), 'losa'));
+  return true;
+}
+export const figuraConvexa = (h: Block) => { const pl = polyOf(h); return !!pl && convexa(pl); };
+/**
+ * Planos del techo de una figura (vacío si es plano). 1 agua: sube desde el frente hacia atrás; 2 aguas: cumbrera a lo
+ * largo del frente, a media profundidad. Por lados (4 aguas, solo planta convexa): un faldón por cada lado que es alero,
+ * con su pendiente, que sube desde ese lado hacia adentro; los lados hastial no tienen faldón (el muro sube hasta el techo).
+ */
+function figuraPlanos(h: Block): PlanoTecho[] {
+  const pl = h.poly; if (!pl || pl.length < 3 || h.techo === 'plano') return [];
+  const t = Math.tan(h.pendiente * D2R), lzs = pl.map(q => -q[1]), z0 = Math.min(...lzs), z1 = Math.max(...lzs);
+  if (h.techo === 'una_agua') return [[0, t, -t * z0]];
+  if (h.techo === 'dos_aguas') return [[0, t, -t * z0], [0, -t, t * z1]];
+  if (!convexa(polyOf(h)!)) return [];
+  // sentido del dibujo: en antihorario el interior queda a la izquierda de cada lado
+  let area = 0; for (let i = 0; i < pl.length; i++) { const p = pl[i], q = pl[(i + 1) % pl.length]; area += p[0] * q[1] - q[0] * p[1]; }
+  const s = area >= 0 ? 1 : -1;
+  return pl.flatMap((p, i) => {
+    const lado = h.lados?.[i]; if (lado?.hastial) return [];
+    const q = pl[(i + 1) % pl.length], L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, nx = -s * (q[1] - p[1]) / L, ny = s * (q[0] - p[0]) / L;
+    const tk = Math.tan((lado?.pendiente ?? h.pendiente) * D2R);
+    return [[tk * nx, -tk * ny, -tk * (nx * p[0] + ny * p[1])] as PlanoTecho];
+  });
+}
+const evalPlano = (P: PlanoTecho, lx: number, lz: number) => P[0] * lx + P[1] * lz + P[2];
+/** Plano más bajo en un punto (el techo es la envolvente inferior) y su valor. */
+function envolvente(P: PlanoTecho[], lx: number, lz: number) {
+  let k = 0, v = Infinity;
+  P.forEach((q, i) => { const f = evalPlano(q, lx, lz); if (f < v - 1e-9) { v = f; k = i; } });
+  return { k, v: P.length ? Math.max(0, v) : 0 };
+}
+/** Recorta un polígono convexo (planta local [lx, lz]) al semiplano g ≤ 0 (Sutherland–Hodgman). */
+function recortar(ps: [number, number][], g: (p: [number, number]) => number): [number, number][] {
+  const out: [number, number][] = [];
+  for (let i = 0; i < ps.length; i++) {
+    const a = ps[i], b = ps[(i + 1) % ps.length], ga = g(a), gb = g(b);
+    if (ga <= 0) out.push(a);
+    if ((ga < 0 && gb > 0) || (ga > 0 && gb < 0)) { const t = ga / (ga - gb); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
+  }
   return out;
+}
+/** Prisma de una figura: muros hasta el techo y el techo (plano: kind «losa»; inclinado: «techo»), como triángulos. */
+function figuraPrims(h: Block, pl: [number, number][]): Prim[] {
+  const y0 = baseOf(h), H = wallTop(h), P0 = figuraPlanos(h), tp = P0.length > 0, P = tp ? P0 : [[0, 0, 0] as PlanoTecho], out: Prim[] = [];
+  const W = (p: [number, number], y: number) => toWorld(h, p[0], y, p[1]); // p en planta local [lx, lz]
+  const alto = (p: [number, number]) => H + envolvente(P, p[0], p[1]).v;
+  const loc = pl.map(q => [q[0], -q[1]] as [number, number]);
+  // muros: cada lado se corta donde cambia el plano que manda, así el borde superior sigue al techo
+  for (let i = 0; i < loc.length; i++) {
+    const a = loc[i], b = loc[(i + 1) % loc.length], at = (t: number): [number, number] => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    const ts = [0, 1];
+    for (let j = 0; j < P.length; j++) for (let k = j + 1; k < P.length; k++) {
+      const ga = evalPlano(P[j], ...a) - evalPlano(P[k], ...a), gb = evalPlano(P[j], ...b) - evalPlano(P[k], ...b);
+      if (ga * gb < 0) ts.push(ga / (ga - gb));
+    }
+    ts.sort((x, y) => x - y);
+    for (let s = 0; s + 1 < ts.length; s++) {
+      const p = at(ts[s]), q = at(ts[s + 1]); if (Math.hypot(q[0] - p[0], q[1] - p[1]) < 1e-6) continue;
+      const hp = alto(p), hq = alto(q);
+      out.push(triPrim(W(p, y0), W(q, y0), W(q, hq), 'muros'), triPrim(W(p, y0), W(q, hq), W(p, hp), 'muros'));
+    }
+  }
+  // techo: cada triángulo de la planta se reparte entre los planos (donde cada uno es el más bajo)
+  const kind = tp ? 'techo' : 'losa';
+  for (const [i, j, k] of triangulate(pl)) {
+    for (let m = 0; m < P.length; m++) {
+      let poly: [number, number][] = [loc[i], loc[j], loc[k]];
+      for (let n = 0; n < P.length && poly.length >= 3; n++) if (n !== m) poly = recortar(poly, p => evalPlano(P[m], ...p) - evalPlano(P[n], ...p));
+      if (poly.length < 3) continue;
+      const Y = (p: [number, number]) => H + Math.max(0, evalPlano(P[m], ...p));
+      for (let t = 1; t + 1 < poly.length; t++) {
+        const A = poly[0], B = poly[t], C = poly[t + 1];
+        if (Math.abs((B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0])) < 1e-9) continue;
+        out.push(triPrim(W(A, Y(A)), W(B, Y(B)), W(C, Y(C)), kind));
+      }
+    }
+  }
+  return out;
+}
+/** Contorno de una figura en planta (X Este, Y Norte), en el orden en que se dibujó. */
+export function figuraMundo(h: Block): [number, number][] {
+  return (h.poly ?? []).map(q => { const w = toWorld(h, q[0], 0, -q[1]); return [w[0], -w[2]]; });
+}
+/**
+ * Figura a partir de su contorno en planta y del azimut del frente: centro en el medio de su caja (en ese giro), medidas
+ * de la caja y vértices locales. Cambiar solo rot reorienta el techo sin mover la figura.
+ */
+export function figuraDesde(mundo: [number, number][], rot: number): Pick<Block, 'x' | 'y' | 'rot' | 'ancho' | 'fondo' | 'poly'> {
+  const r3 = (x: number) => Math.round(x * 1e5) / 1e5, b0: Block = { x: 0, y: 0, rot, ancho: 0, fondo: 0, pisos: 1, altoPiso: 1, techo: 'plano', pendiente: 0, alero: 0, parapeto: 0 };
+  const loc = mundo.map(([x, y]) => toLocal(b0, x, y)), xs = loc.map(l => l.lx), zs = loc.map(l => l.lz);
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cz = (Math.min(...zs) + Math.max(...zs)) / 2, c = toWorld(b0, cx, 0, cz);
+  return {
+    x: r3(c[0]), y: r3(-c[2]), rot: ((rot % 360) + 360) % 360, ancho: r3(Math.max(...xs) - Math.min(...xs)), fondo: r3(Math.max(...zs) - Math.min(...zs)),
+    poly: loc.map(l => [r3(l.lx - cx), r3(-(l.lz - cz))] as [number, number]),
+  };
+}
+/** Frente sugerido para el techo de una figura: perpendicular a su lado más largo, del lado que mira más al ecuador. */
+export function frenteSugerido(h: Block, lat: number): number {
+  const m = figuraMundo(h); if (m.length < 2) return h.rot;
+  let best = 0, az = h.rot;
+  m.forEach((p, i) => { const q = m[(i + 1) % m.length], L = Math.hypot(q[0] - p[0], q[1] - p[1]); if (L > best + 1e-6) { best = L; az = Math.atan2(q[0] - p[0], q[1] - p[1]) / D2R; } });
+  const eq = lat < 0 ? 0 : 180, dif = (a: number) => Math.abs(((a - eq + 540) % 360) - 180), a1 = ((az + 90) % 360 + 360) % 360, a2 = (a1 + 180) % 360;
+  return Math.round(dif(a1) <= dif(a2) ? a1 : a2);
 }
 /** Sube una primitiva dy metros. */
 function shiftPrim(p: Prim, dy: number): Prim {
@@ -570,7 +702,7 @@ export function fieldOrientation(p: Project, f: Field) {
 /** Límites en planta local (x a lo largo del frente, z hacia atrás) del faldón que baja hacia el azimut dado. */
 function faceBounds(v: Block, azim: number) {
   const { Wh, Dh } = halfDims(v), b = { x0: -Wh, x1: Wh, z0: -Dh, z1: Dh };
-  if (polyOf(v) || (v.techo !== 'dos_aguas' && v.techo !== 'cuatro_aguas')) return b;
+  if (v.techo !== 'dos_aguas' && (polyOf(v) || v.techo !== 'cuatro_aguas')) return b;
   const lado = Math.round((((azim - v.rot) % 360) + 360) % 360 / 90) % 4; // 0 frontal, 1 derecho, 2 trasero, 3 izquierdo
   if (lado === 0) b.z1 = 0; else if (lado === 2) b.z0 = 0; else if (lado === 1) b.x0 = 0; else b.x1 = 0;
   return b;

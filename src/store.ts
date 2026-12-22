@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { assignToString, buildLayout, defaultProject, fillStrings, stringsOf, type StringCfg, exampleProject, fieldVolume, insideBlock, rangoDe, keepOnRoof, pitchedFace, freePitch, tableSize, fieldOrientation, structureOnRoof, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type PerdidasSistema, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor, editado, LADERA_PEND, type FotoFondo } from './engine/project';
+import { figuraDesde, figuraMundo, frenteSugerido, type LadoTecho, assignToString, buildLayout, defaultProject, fillStrings, stringsOf, type StringCfg, exampleProject, fieldVolume, insideBlock, rangoDe, keepOnRoof, pitchedFace, freePitch, tableSize, fieldOrientation, structureOnRoof, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type PerdidasSistema, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor, editado, LADERA_PEND, type FotoFondo } from './engine/project';
 import type { RecResult } from './engine/recommend';
 import type { DayResult, YearResult } from './engine/sim';
 
@@ -78,6 +78,16 @@ interface State {
   fillStrings: () => void;
   /** Cambia medidas/techo de un volumen (los campos montados sobre él se reubican solos al recalcular). */
   setVol: (id: string, v: Partial<Volume>) => void;
+  /** Nueva planta de una figura (contorno en planta, X Este / Y Norte) y, si cambió el número de lados, su techo por lados. */
+  setVolPoly: (id: string, mundo: [number, number][], lados?: LadoTecho[]) => void;
+  /** Gira el techo de una figura (azimut hacia donde mira su frente) sin moverla. */
+  orientarTecho: (id: string, az: number) => void;
+  /** Pasa un cuerpo rectangular a figura (mismas esquinas) para editar sus lados y vértices. */
+  aFigura: (id: string) => void;
+  /** Agrega un cuerpo apilado sobre el volumen. */
+  addVolSobre: (id: string) => void;
+  /** Volumen cuyas medidas se editan en el plano (doble clic), o null. */
+  editVol: string | null;
   addVol: (t: VolTipo) => void;
   /** Volumen dibujado en el plano: rectángulo con centro, giro (azimut del frente) y medidas. */
   addVolRect: (t: VolTipo, r: { x: number; y: number; rot: number; ancho: number; fondo: number }) => void;
@@ -274,6 +284,11 @@ export const useStore = create<State>((set, get) => {
     setVol: (id, v) => {
       const p = get().project, old = p.volumes.find(x => x.id === id); if (!old) return;
       const nv = { ...old, ...v };
+      // una figura que deja de tener techo plano: el frente queda perpendicular a su lado más largo, mirando al ecuador
+      if (nv.poly && v.techo && old.techo === 'plano' && v.techo !== 'plano' && v.rot === undefined) {
+        Object.assign(nv, figuraDesde(figuraMundo(nv), frenteSugerido(nv, p.site.lat)));
+        if (nv.pendiente <= 5) nv.pendiente = 20;
+      }
       // si cambia la forma del techo, los campos montados se vuelven a centrar en el mejor faldón
       const reroof = v.techo !== undefined && v.techo !== old.techo;
       touch(editado({
@@ -281,6 +296,28 @@ export const useStore = create<State>((set, get) => {
         fields: reroof ? p.fields.map(f => (f.vol === id ? { ...f, ...clean(spotFor(nv, p.site.lat, p.modulo, f.orient)) } : f)) : p.fields,
       }, Object.keys(v).map(k => `${id}.${k}`)));
     },
+    setVolPoly: (id, mundo, lados) => {
+      const v = get().project.volumes.find(x => x.id === id); if (!v || mundo.length < 3) return;
+      get().setVol(id, { ...figuraDesde(mundo, v.rot), ...(lados ? { lados } : {}) });
+    },
+    orientarTecho: (id, az) => {
+      const v = get().project.volumes.find(x => x.id === id); if (!v?.poly) return;
+      get().setVol(id, figuraDesde(figuraMundo(v), az));
+    },
+    aFigura: id => {
+      const v = get().project.volumes.find(x => x.id === id); if (!v || v.poly) return;
+      const W = v.ancho / 2, D = v.fondo / 2, mundo = ([[-W, -D], [W, -D], [W, D], [-W, D]] as const).map(([lx, lz]) => { const w = toWorld(v, lx, 0, lz); return [w[0], -w[2]] as [number, number]; });
+      // una figura no tiene alero ni pisos: se conserva la altura de los muros
+      get().setVol(id, { ...figuraDesde(mundo, v.rot), pisos: 1, altoPiso: r2(v.pisos * v.altoPiso), alero: 0 });
+    },
+    addVolSobre: id => {
+      const p = get().project, b = p.volumes.find(x => x.id === id); if (!b) return;
+      const t = VOL_TEMPLATES.casa, n = p.volumes.filter(v => v.tipo === 'casa').length;
+      const c = insideBlock(b, b.x, b.y) ? { x: b.x, y: b.y } : (() => { const m = figuraMundo(b); return { x: r2(m.reduce((s, q) => s + q[0], 0) / m.length), y: r2(m.reduce((s, q) => s + q[1], 0) / m.length) }; })();
+      const v: Volume = { ...t, id: uid(), nombre: n ? `${t.nombre} ${n + 1}` : t.nombre, ...c, rot: b.rot, pisos: 1, ancho: r2(Math.max(2, b.ancho * 0.6)), fondo: r2(Math.max(2, b.fondo * 0.6)), sobre: b.id };
+      touch({ ...p, volumes: restack([...p.volumes, v]) }); set({ sel: { kind: 'vol', id: v.id } });
+    },
+    editVol: null,
     casaView: 'plano', planTool: 'sel', planTipo: 'casa',
     loadExample: () => { const st = get(); st.setProject(exampleProject()); goStep('casa'); },
     addVolRect: (t, r) => {

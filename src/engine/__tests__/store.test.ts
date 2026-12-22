@@ -1,7 +1,7 @@
 // Acciones del store para el diseño: mover y apilar volúmenes, figuras, módulos quitados y cables.
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useStore } from '../../store';
-import { blockRoofHeight, buildLayout, defaultProject, insideBlock, VOL_TEMPLATES, type Project } from '../project';
+import { blockRoofHeight, buildLayout, defaultProject, figuraMundo, insideBlock, VOL_TEMPLATES, type Project } from '../project';
 
 const S = () => useStore.getState();
 const proyecto = (): Project => ({
@@ -195,5 +195,38 @@ describe('store · diseño', () => {
     expect(S().project.cables.length).toBe(1);
     S().removeObs('p2');
     expect(S().project.cables.length).toBe(0);
+  });
+});
+
+describe('store · figuras con techo', () => {
+  beforeEach(() => S().setProject({ ...proyecto(), volumes: [], fields: [] }));
+  const F = () => S().project.volumes[0];
+  /** Contorno en el mundo de la figura, redondeado a mm. */
+  const contorno = () => figuraMundo(F()).map(p => p.map(x => Math.round(x * 1000) / 1000 + 0));
+
+  it('al ponerle techo inclinado, el frente queda perpendicular al lado más largo, hacia el norte, y la figura no se mueve', () => {
+    S().addVolPoly([[0, 0], [3, 4], [-5, 10], [-8, 6]]); const antes = contorno();
+    S().setVol(F().id, { techo: 'una_agua' });
+    expect(contorno()).toEqual(antes);
+    expect(F().pendiente).toBe(20);
+    expect(Math.abs(((F().rot - (Math.atan2(-8, 6) * 180 / Math.PI + 90) + 540) % 360) - 180)).toBeLessThan(1); // lado largo (3, 4) → (−5, 10)
+    S().orientarTecho(F().id, 135); expect(F().rot).toBe(135); expect(contorno()).toEqual(antes);
+  });
+  it('agregar y quitar vértices mantiene el techo de cada lado', () => {
+    S().addVolPoly([[0, 0], [8, 0], [8, 5], [0, 5]]);
+    S().setVol(F().id, { techo: 'cuatro_aguas', lados: [{}, { hastial: true }, { pendiente: 35 }, {}] });
+    const m = figuraMundo(F()), mid: [number, number] = [(m[1][0] + m[2][0]) / 2, (m[1][1] + m[2][1]) / 2];
+    S().setVolPoly(F().id, [m[0], m[1], mid, m[2], m[3]], [{}, { hastial: true }, { hastial: true }, { pendiente: 35 }, {}]);
+    expect(F().poly).toHaveLength(5); expect(F().lados![3].pendiente).toBe(35);
+  });
+  it('un cuerpo pasa a figura con las mismas esquinas y la misma altura de muros', () => {
+    S().setProject(proyecto()); const A = S().project.volumes.find(v => v.id === 'A')!, alto = A.pisos * A.altoPiso;
+    S().aFigura('A'); const f = S().project.volumes.find(v => v.id === 'A')!;
+    expect(f.poly).toHaveLength(4); expect(f.ancho).toBeCloseTo(A.ancho, 6); expect(f.pisos * f.altoPiso).toBeCloseTo(alto, 6);
+    expect(insideBlock(f, A.x + A.ancho / 2 - 0.1, A.y)).toBe(true);
+  });
+  it('un cuerpo encima queda apilado sobre el elegido', () => {
+    S().setProject(proyecto()); S().addVolSobre('C'); const vs = S().project.volumes, v = vs[vs.length - 1];
+    expect(v.sobre).toBe('C'); expect(v.z0).toBeCloseTo(2, 6);
   });
 });

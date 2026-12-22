@@ -211,7 +211,7 @@ function Volumes() {
       {vs.map(v => <VolumeMesh key={v.id} v={v} others={vs.filter(o => o.id !== v.id)} />)}
       {/* nombres de los volúmenes en el paso de diseño, si hay más de uno */}
       {showLabels && tab === 'casa' && vs.length > 1 && vs.map(v => (
-        <Html key={v.id} position={[v.x, wallTop(v) + (v.techo === 'plano' || v.poly ? 0.8 : 2.2), -v.y]} center style={{ pointerEvents: 'none' }} zIndexRange={[8, 0]}>
+        <Html key={v.id} position={[v.x, wallTop(v) + (v.techo === 'plano' ? 0.8 : 2.2), -v.y]} center style={{ pointerEvents: 'none' }} zIndexRange={[8, 0]}>
           <div className="lab vol">{v.nombre}</div>
         </Html>
       ))}

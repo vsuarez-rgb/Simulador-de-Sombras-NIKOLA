@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { distanceToHouse, filasDelPlano, laderaA, laderaFondo, LADERA_PEND, isSimple, stackedOn, wallTop, TILT_MIN, TILT_MAX, rangoDe, newString, optimizerOf, stringsOf, ucDefault, ucOf, UC_MONTAJE, umbralKwh, validCeldas, type StringCfg, type ElecTool, type ModuleSpec, type Obstacle, type ObsType, type RoofType, type VolTipo, type Field } from '../engine/project';
+import { figuraConvexa, distanceToHouse, filasDelPlano, laderaA, laderaFondo, LADERA_PEND, isSimple, stackedOn, wallTop, TILT_MIN, TILT_MAX, rangoDe, newString, optimizerOf, stringsOf, ucDefault, ucOf, UC_MONTAJE, umbralKwh, validCeldas, type StringCfg, type ElecTool, type ModuleSpec, type Obstacle, type ObsType, type RoofType, type VolTipo, type Field } from '../engine/project';
 import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from '../engine/electrical';
 import { etaDeFicha, INVERSORES, invById, invSpec, OPTIMIZADORES, PANELES, panelById, panelSpec } from '../engine/catalog';
 import { describirPaso, parseWeather, weatherSummary } from '../engine/weather';
@@ -162,7 +162,7 @@ const VOL_ADD: [VolTipo | 'dibujar', string, string, ReactNode][] = [
 // ---------- 1. Diseño de la casa ----------
 export function Casa() {
   const vs = useStore(s => s.project.volumes), sel = useStore(s => s.sel), fields = useStore(s => s.project.fields);
-  const { setVol, addVol, removeVol, dupVol, set } = useStore.getState();
+  const { setVol, addVol, removeVol, dupVol, set, orientarTecho } = useStore.getState();
   const v = sel?.kind === 'vol' ? vs.find(x => x.id === sel.id) : undefined;
   const mounted = v ? fields.filter(f => f.vol === v.id).length : 0;
   const simple = v ? isSimple(v.tipo) || !!v.poly : false;
@@ -195,10 +195,18 @@ export function Casa() {
             <Num label="Fondo" unit="m" value={v.fondo} min={1} onChange={fondo => setVol(v.id, { fondo })} />
             <Num label="Pisos" value={v.pisos} step={1} min={1} max={30} onChange={pisos => setVol(v.id, { pisos: Math.round(pisos) })} />
           </Row>}
-        {v.poly && <p className="note">Planta dibujada en el plano ({v.poly.length} vértices, {v.ancho} × {v.fondo} m). Para cambiar la forma, dibújala de nuevo y elimina esta.</p>}
-        {!simple && <>
+        <button className="btn sec sm" onClick={() => set({ editVol: v.id, casaView: 'plano', planTool: 'sel' })} title="También con doble clic en el plano">✎ Editar medidas{v.poly ? ', lados y vértices' : ''}</button>
+        {v.poly && <p className="note">Figura de {v.poly.length} lados ({v.ancho} × {v.fondo} m). Doble clic en ella en el plano para cambiar sus lados.</p>}
+        {(!simple || v.poly) && <>
           <label className="lblsm">Techo</label>
-          <Seg value={v.techo} options={ROOF} onChange={techo => setVol(v.id, { techo })} />
+          <Seg value={v.techo} options={v.poly ? ROOF.filter(([k]) => k !== 'cuatro_aguas' || figuraConvexa(v)).map(([k, n]) => [k, k === 'cuatro_aguas' ? 'Por lados' : n] as [RoofType, string]) : ROOF} onChange={techo => setVol(v.id, { techo })} />
+          {v.poly && !figuraConvexa(v) && <p className="note">Con planta en L, U u otra no convexa no hay techo por lados: divídela en figuras convexas (cada una con su techo) o usa 1 o 2 aguas.</p>}
+          {v.poly && v.techo === 'cuatro_aguas' && <p className="note">Cada lado es alero (con su faldón y su pendiente) o hastial: elígelo en <b>Editar medidas</b>. Así se arman limatesas, faldones triangulares o un hastial en un extremo.</p>}
+          {v.poly && (v.techo === 'una_agua' || v.techo === 'dos_aguas') && <div className="quick"><span>{v.techo === 'una_agua' ? 'Baja hacia el:' : 'Faldones al:'}</span>
+            {([['N', 0], ['E', 90], ['S', 180], ['O', 270]] as [string, number][]).map(([n, a]) => (
+              <button key={n} className={Math.round(v.rot) === a ? 'on' : ''} onClick={() => orientarTecho(v.id, a)}>{n}</button>))}
+            <button onClick={() => orientarTecho(v.id, v.rot - 15)} title="Girar el techo 15° antihorario (la figura no se mueve)">⟲ 15°</button>
+            <button onClick={() => orientarTecho(v.id, v.rot + 15)} title="Girar el techo 15° horario (la figura no se mueve)">⟳ 15°</button></div>}
           {v.techo !== 'plano' && <label>Pendiente: <b className="am">{v.pendiente}°</b>
             <input type="range" min={5} max={60} step={1} value={v.pendiente} onChange={e => setVol(v.id, { pendiente: +e.target.value })} /></label>}
         </>}
