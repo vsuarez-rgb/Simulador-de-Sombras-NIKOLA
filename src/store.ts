@@ -24,7 +24,13 @@ function loadSize(k: PanelKind): number {
   const { min, max, def } = PANEL_SIZE[k];
   try { const v = Number(localStorage.getItem(sizeKey(k))); return v >= min && v <= max ? v : def; } catch { return def; }
 }
-function load(): Project {
+/** UUID al azar. `crypto.randomUUID` no existe al abrir la app por http desde otro equipo de la red. */
+export function nuevoId(): string {
+  const b = crypto.getRandomValues(new Uint8Array(16)); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+  return [...b].map(x => x.toString(16).padStart(2, '0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-');
+}
+function load(): Project { const p = leerLocal(); return p.id ? p : { ...p, id: nuevoId() }; }
+function leerLocal(): Project {
   try { const s = localStorage.getItem(KEY); if (s) { const p = JSON.parse(s); if (p.version === 2) return migrate(p); } } catch { /* sin almacenamiento */ }
   return defaultProject();
 }
@@ -61,7 +67,8 @@ interface State {
   /** Da vuelta 180° hacia dónde baja un techo de un agua o hacia dónde mira un campo, sin mover los módulos ni cambiarlos de string. */
   invertir: (sel: { kind: 'vol' | 'field'; id: string }) => void;
   setFoto: (f: Partial<FotoFondo>) => void;
-  setProject: (p: Project) => void;
+  /** Reemplaza el proyecto. Sin `id` queda como uno nuevo, sin relación con ninguno de la nube. */
+  setProject: (p: Project, id?: string) => void;
   setNombre: (nombre: string) => void;
   setSite: (s: Partial<Site>) => void;
   setModulo: (m: Partial<ModuleSpec>) => void;
@@ -252,7 +259,7 @@ export const useStore = create<State>((set, get) => {
     hideSide: false, hideRes: false, intro: (() => { try { return !localStorage.getItem('nikola-sombras-intro'); } catch { return false; } })(), colorBy: 'celda', stale: false, rec: null, recStale: false,
     day: null, yearRes: null, busy: null, error: null, pvgisCache: null,
     resetStorage: () => { clearTimeout(saveT); saveT = undefined; try { localStorage.removeItem(KEY); } catch { /* */ } },
-    setProject: p => { touch(migrate(p), true); set({ sel: null, selModule: -1, activeString: null }); },
+    setProject: (p, id = nuevoId()) => { touch({ ...migrate(p), id }, true); set({ sel: null, selModule: -1, activeString: null }); },
     setNombre: nombre => { clearTimeout(saveT); saveT = setTimeout(save, 400); set({ project: { ...get().project, nombre } }); },
     setSite: s => touch(editado({ ...get().project, site: { ...get().project.site, ...s } }, ['site'])),
     setModulo: m => touch(editado({ ...get().project, modulo: { ...get().project.modulo, ...m } }, ['modulo'])),

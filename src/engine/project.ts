@@ -169,6 +169,8 @@ export interface Site {
 /** Horizonte lejano con su origen y el punto para el que se calculó. */
 export interface PerfilHorizonte extends Horizonte { fuente: string; lat: number; lon: number }
 export interface Project {
+  /** identifica al proyecto en la nube; lo pone el estado de la app, no viene en los archivos exportados */
+  id?: string;
   version: 2; nombre: string; site: Site; modulo: ModuleSpec;
   volumes: Volume[];
   /** @deprecated formato anterior, se convierte a `volumes` al cargar. */

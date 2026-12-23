@@ -35,6 +35,13 @@ npx vercel dev       # incluye la función /api/pvgis
    (Build: `npm run build`, Output: `dist`). La carpeta `api/` se publica como función serverless.
 3. Cada `git push` a `main` vuelve a publicar.
 
+## Instalar en Windows
+Abre el sitio en Chrome o Edge y usa el ícono **Instalar** de la barra de direcciones. Queda en el menú Inicio, con ventana propia, y abre sin internet.
+Cada `git push` a `main` actualiza también la app instalada: avisa cuando hay una versión nueva. Cargar clima u horizonte de PVGIS sí necesita internet.
+
+## Nube
+Los proyectos se pueden compartir con Supabase. Los pasos están en `supabase/README.md`.
+
 ## Estructura
 - `src/engine/engine.ts`  — sol (NOAA), cielo despejado, intersecciones, sombra por celda, modelo bypass.
 - `src/engine/project.ts` — modelo del proyecto, geometría de la casa y techos, campos, obstáculos, distancias.
