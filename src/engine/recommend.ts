@@ -1,6 +1,6 @@
 // Recomendación de optimizadores: algoritmo voraz sobre el año reducido y confirmación con el año completo.
 import { computeStep, type Difusa, type Layout, type ModStep } from './engine';
-import { electricalStep, stepThermal, type ElecSetup } from './electrical';
+import { electricalStep, nuevaMemo, stepThermal, type ElecSetup } from './electrical';
 import { umbralKwh, type Umbral, type Weather } from './project';
 import { reducedYearSteps, stepOpts, weatherSteps, type SimParams, type Step } from './sim';
 
@@ -40,13 +40,14 @@ function prepare(lay: Layout, fdiff: Difusa, sp: SimParams, es: ElecSetup, steps
 export function buscarOptimizadores(lay: Layout, fdiff: Difusa, sp: SimParams, es: ElecSetup, y: number, umbral: Umbral, onProgress: (f: number) => void = () => {}): Pick<RecResult, 'pasos' | 'siguiente' | 'umbral' | 'refMod'> {
   const strung = es.strings.flatMap(s => s.mods), N = lay.modules.length;
   const red = prepare(lay, fdiff, sp, es, reducedYearSteps(sp, y), f => onProgress(0.25 * f));
-  const opt = new Set<number>(), pasos: RecPaso[] = [];
+  // las curvas de cada instante no cambian entre iteraciones: solo cambian los optimizadores
+  const opt = new Set<number>(), pasos: RecPaso[] = [], memos = red.R.map(nuevaMemo);
   let refMod = 0, u = Infinity, siguiente: RecPaso | null = null;
   for (let it = 0; it < strung.length; it++) {
     const gains = new Float64Array(N);
     let refTot = 0;
     red.R.forEach((res, t) => {
-      const el = electricalStep(lay, res, es, 'opt', opt, red.KV[t]), w = red.W[t];
+      const el = electricalStep(lay, res, es, 'opt', opt, red.KV[t], { memo: memos[t], soloActual: true }), w = red.W[t];
       for (const mi of strung) { gains[mi] += el.optGain[mi] * w; if (it === 0) refTot += el.modRef[mi] * w; }
     });
     if (it === 0) { refMod = refTot / Math.max(1, strung.length); u = umbralKwh(umbral, refMod); }
@@ -68,7 +69,7 @@ export function recommend(lay: Layout, fdiff: Difusa, sp: SimParams, es: ElecSet
   full.forEach((st, k) => {
     const res = computeStep(lay, st.sv, st.irr, fdiff, stepOpts(sp, st));
     const th = stepThermal(es, st.ta, res), w = (st.w * th.tf) / 1000, kV = th.kV;
-    const a = electricalStep(lay, res, es, false, undefined, kV), b = electricalStep(lay, res, es, false, opt, kV);
+    const memo = nuevaMemo(), a = electricalStep(lay, res, es, false, undefined, kV, { memo }), b = electricalStep(lay, res, es, false, opt, kV, { memo, soloActual: true });
     esc.ref += a.ref * w; esc.noOpt += a.noOpt * w; esc.actual += a.actual * w; esc.allOpt += a.allOpt * w; esc.rec += b.actual * w;
     if (k % every === 0) onProgress(0.8 + (0.2 * k) / full.length);
   });

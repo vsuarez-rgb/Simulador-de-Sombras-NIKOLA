@@ -2,7 +2,7 @@
 // panel más sombreado; de ahí sale si conviene sacarlo. Después, los optimizadores (solo donde hay sombra o en todos) sobre la
 // configuración que dejó el primer paso. Todos usan los mismos pasos del año y el mismo trazado de rayos.
 import { computeStep, type Difusa, type Layout } from './engine';
-import { electricalStep, stepThermal, uniformMpp, type ElecSetup } from './electrical';
+import { electricalStep, nuevaMemo, stepThermal, uniformMpp, type ElecSetup } from './electrical';
 import type { Umbral, Weather } from './project';
 import { buscarOptimizadores } from './recommend';
 import { cadenaAC, quedaBajoMppt, reducedYearSteps, stepOpts, weatherSteps, type SimParams, type Step } from './sim';
@@ -88,9 +88,11 @@ function anio(lay: Layout, fdiff: Difusa, sp: SimParams, es: ElecSetup, steps: S
   let refAc = 0;
   steps.forEach((st, k) => {
     const res = computeStep(lay, st.sv, st.irr, fdiff, stepOpts(sp, st)), th = stepThermal(es, st.ta, res), w = st.w / 1000;
+    // las filas del instante comparten las curvas de los strings que no cambian
+    const memo = nuevaMemo();
     for (const f of filas) {
       if (f.dc == null || f.ac == null) continue;
-      const el = electricalStep(lay, res, f.es, false, undefined, th.kV), p = el.actual * th.tf;
+      const el = electricalStep(lay, res, f.es, false, undefined, th.kV, { memo, soloActual: true }), p = el.actual * th.tf;
       f.dc += p * w; f.ac += cadenaAC(p, f.es.sis).ac * w;
       if (f === actual) refAc += cadenaAC(el.ref * th.tf, es.sis).ac * w;
     }

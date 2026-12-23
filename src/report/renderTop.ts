@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import type { Layout, V3 } from '../engine/engine';
 import { colorPerdida, type Vista } from './charts/planta';
 
-const ESCALA = 3; // píxeles por punto del PDF (~216 ppp)
+const ESCALA = 2; // píxeles por punto del PDF (~144 ppp: nítido en pantalla e impreso, y liviano)
 
 /** Una imagen JPEG por vista; null si el navegador no tiene WebGL. */
 export function capturasPlanta(lay: Layout, vistas: Vista[], perd: number[], max: number): string[] | null {
@@ -43,7 +43,7 @@ export function capturasPlanta(lay: Layout, vistas: Vista[], perd: number[], max
     const cam = new THREE.OrthographicCamera(v.E0, v.E0 + v.w / v.k, v.N1, v.N1 - v.h / v.k, 0.1, 1000);
     cam.position.set(0, 500, 0); cam.up.set(0, 0, -1); cam.lookAt(0, 0, 0);
     gl.render(esc, cam);
-    return gl.domElement.toDataURL('image/jpeg', 0.93);
+    return gl.domElement.toDataURL('image/jpeg', 0.85);
   });
   basura.forEach(b => b.dispose()); gl.dispose(); gl.forceContextLoss();
   return out;

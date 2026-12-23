@@ -26,6 +26,9 @@ const SUP = '#FDF5DF', NOM = '#ECEFF2';
 /** Fondo y borde del recuadro de la conclusión. */
 const COLOR: Record<Nivel, [string, string]> = { bien: ['#E6F3EA', '#2E8B57'], optimizador: ['#FDF5DF', '#FAB704'], evaluar: ['#FDEBDD', '#E07B2A'], sacar: ['#FBE4E1', '#C8402F'] };
 
+// Fuentes recortadas a los caracteres latinos (ASCII, Latin-1, Latin Extended-A, griego, puntuación, flechas y ≈ ≤ ≥ −),
+// sin variantes tipográficas: 166 KB en vez de 1,2 MB que se descargaban y procesaban en cada informe. Para recortar
+// otra fuente: subset-font (npm) con noLayoutClosure: true. Un carácter fuera de esos rangos sale en blanco en el PDF.
 const FUENTES: [string, string, 'normal' | 'bold'][] = [[montserratSemi, 'Montserrat', 'normal'], [montserratBold, 'Montserrat', 'bold'], [poppins, 'Poppins', 'normal'], [poppinsSemi, 'Poppins', 'bold']];
 async function base64(url: string): Promise<string> {
   const r = await fetch(url); if (!r.ok) throw new Error(`No se pudo cargar una fuente del informe (${r.status}).`);
@@ -100,10 +103,10 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
   const NM = (t = 'No modelado', extra: Partial<CellDef> = {}): CellDef => ({ content: t, styles: { fillColor: NOM, textColor: C.gris, halign: extra.colSpan ? 'left' : undefined }, ...extra });
   const destacada = (xs: string[]): CellDef[] => xs.map(content => ({ content, styles: { fontStyle: 'bold', fillColor: C.fondo } }));
   /** Tabla con los 12 meses y el año: [símbolo, leyenda, serie, decimales, factor]. Una serie no modelada ocupa su columna sin números. */
-  const mensual = (cols: [string, string, Dato<Serie>, number, number?][]) => {
+  const mensual = (cols: [string, string, Dato<Serie>, number, number?][], leyenda?: string) => {
     const fila = (i: number): CellDef[] => cols.map(([, , s, dec, k = 1]) => (s.tipo === 'no_modelado' ? NM() : { content: num(k * (i < 12 ? s.valor.mes[i] : s.valor.anual), dec), styles: i === 12 ? { fontStyle: 'bold', fillColor: C.fondo } : {} }));
-    tabla(['Mes', ...cols.map(c => c[0])], [...MESES, 'Año'].map((m, i) => [i === 12 ? destacada([m])[0] : m, ...fila(i)]));
-    parrafo(cols.map(([s, l, x]) => `${s}: ${l}${x.tipo === 'no_modelado' ? `. No modelado: ${x.motivo}` : ''}`).join('.  ') + '.', 7);
+    tabla(['Mes', ...cols.map(c => c[0])], [...MESES, 'Año'].map((m, i) => [i === 12 ? destacada([m])[0] : m, ...fila(i)]), { size: cols.length > 8 ? 6.6 : 8 });
+    parrafo(leyenda ?? cols.map(([s, l, x]) => `${s}: ${l}${x.tipo === 'no_modelado' ? `. No modelado: ${x.motivo}` : ''}`).join('.  ') + '.', 7);
   };
   const paso = async (f: number) => { o.onProgress?.(f); await new Promise(r => setTimeout(r)); };
   await paso(0.1);
@@ -229,12 +232,15 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
   await paso(0.3);
 
   // ---------- carta solar ----------
+  // una sola carta: la del campo (o string) con más pérdida por sombra cercana; las de los demás cambian poco y alargaban el anexo
   seccion('Horizonte y trayectoria solar', 230);
-  for (const h of d.horizontes) {
+  const hi = d.horizontes.length > 1 ? masSombreado(d) : 0, h = d.horizontes[hi];
+  if (h) {
     sub(h.mask ? `${h.campo} · visto desde el módulo ${h.modulo} (centro del ${porString ? 'string' : 'campo'})` : `${h.campo} · sin perfil de obstáculos`, 200);
     await grafico(cartaSolarSvg(d.site, d.anio, h.mask)); await paso(0.35);
+    if (h.mask) parrafo(d.notaHorizonte, 7);
+    if (d.horizontes.length > 1) parrafo(`Se muestra el ${porString ? 'string' : 'campo'} con más pérdida por sombra cercana. La trayectoria del sol es la misma para todos; cambian los obstáculos que ve cada uno.`, 7);
   }
-  if (d.horizontes.some(h => h.mask)) parrafo(d.notaHorizonte, 7);
   await paso(0.42);
 
   // ---------- clima ----------
@@ -247,13 +253,21 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
 
   // ---------- plano inclinado ----------
   seccion('Irradiación en el plano de los módulos', 300);
-  for (const t of d.inclinado) {
+  const txtSh = d.marcaAgua ? 'pérdida por sombra topográfica (%)' : 'pérdida de irradiación por sombra cercana: casa, objetos y otros campos; no es topográfica (%)';
+  if (d.inclinado.length === 1) {
+    const t = d.inclinado[0];
     sub(`${t.campo} · inclinación ${num(t.tilt, 1)}°, azimut ${rumbo(t.azim)}`, 280);
     mensual([
       ['Gim', 'irradiación global mensual en el plano, ya descontada la sombra (kWh/m²)', t.Gim, 0], ['Gid', 'global diaria media (kWh/m²)', t.Gid, 2],
       ['Did', 'difusa diaria media, incluye circunsolar (kWh/m²)', t.Did, 2], ['Rid', 'reflejada por el suelo, diaria media (kWh/m²)', t.Rid, 2],
-      ['Shloss', d.marcaAgua ? 'pérdida por sombra topográfica (%)' : 'pérdida de irradiación por sombra cercana: casa, objetos y otros campos; no es topográfica (%)', t.Shloss, 1, 100],
+      ['Shloss', txtSh, t.Shloss, 1, 100],
     ]);
+  } else {
+    // varios campos o strings: una sola tabla con lo esencial de cada uno (Gim y Shloss), en vez de una tabla por cada uno
+    parrafo(d.inclinado.map((t, i) => `${i + 1}: ${t.campo}, inclinación ${num(t.tilt, 1)}°, azimut ${rumbo(t.azim)}`).join(' · ') + '.', 7.5, C.azul);
+    const nm = d.inclinado.filter(t => t.Gim.tipo === 'no_modelado' || t.Shloss.tipo === 'no_modelado').map(t => t.campo);
+    mensual(d.inclinado.flatMap((t, i): [string, string, Dato<Serie>, number, number?][] => [[`Gim ${i + 1}`, '', t.Gim, 0], [`Shloss ${i + 1}`, '', t.Shloss, 1, 100]]),
+      `Gim: irradiación global mensual en el plano, ya descontada la sombra (kWh/m²). Shloss: ${txtSh}. El número indica el ${porString ? 'string' : 'campo'}.${nm.length ? ` No modelado en ${nm.join(', ')}.` : ''}`);
   }
   await paso(0.55);
 
@@ -287,9 +301,10 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
   seccion('Resultados por módulo', 120);
   if (d.modulos) {
     // agrupado por string, la columna «Campo» repetiría la del string
-    const conCampo = !porString;
+    const conCampo = !porString, vistos = d.modulos.length > MAX_MODULOS ? d.modulos.slice(0, MAX_MODULOS) : d.modulos, resto = d.modulos.slice(vistos.length);
     tabla(['Módulo', ...(conCampo ? ['Campo'] : []), 'String', 'MPPT', 'Optim.', 'kWh/año', 'Sombra directa', 'Pérd. irrad.', 'Pérd. eléctrica'],
-      d.modulos.map(m => [m.id, ...(conCampo ? [m.campo] : []), m.string ?? 'sin string', m.mppt ? num(m.mppt) : '—', m.opt ? 'Sí' : 'No', m.kwh == null ? '—' : num(m.kwh), pct(m.sombra), pct(m.irr), { content: pct(m.elec), styles: { fontStyle: 'bold' } }]), { izq: conCampo ? [0, 1, 2] : [0, 1], size: 7.3 });
+      vistos.map(m => [m.id, ...(conCampo ? [m.campo] : []), m.string ?? 'sin string', m.mppt ? num(m.mppt) : '—', m.opt ? 'Sí' : 'No', m.kwh == null ? '—' : num(m.kwh), pct(m.sombra), pct(m.irr), { content: pct(m.elec), styles: { fontStyle: 'bold' } }]), { izq: conCampo ? [0, 1, 2] : [0, 1], size: 7.3 });
+    if (resto.length) parrafo(`Se listan los ${vistos.length} módulos con más pérdida. Los otros ${resto.length} pierden ${pct(resto[0].elec)} o menos (el mapa de pérdida los muestra todos).`, 7.5, C.azul, 3);
     parrafo('Ordenados de mayor a menor pérdida eléctrica. kWh/año: energía DC del módulo en su propio punto de máxima potencia, antes del mismatch del string y de las pérdidas del sistema; por eso la suma es mayor que la producción. Sombra directa: parte de la luz directa anual tapada. Pérdida eléctrica: total del módulo, incluye la de irradiancia.', 7);
   } else vacio(SIN_MODULOS);
   await paso(0.86);
@@ -343,3 +358,11 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
 
 /** Nombre por índice de grupo: `planta.modulos[].campo` es el índice en `campos` (campo o string, según `agrupado`). */
 const nombresCampos = (d: ReportData): string[] => d.campos.map(c => c.nombre);
+/** Filas de la tabla por módulo: con más módulos se listan los de mayor pérdida (el mapa los muestra todos). */
+export const MAX_MODULOS = 24;
+/** Índice del grupo (campo o string) con más pérdida anual de irradiación por sombra cercana. */
+export function masSombreado(d: ReportData): number {
+  let best = 0, max = -1;
+  d.inclinado.forEach((t, i) => { const v = t.Shloss.tipo === 'no_modelado' ? -1 : t.Shloss.valor.anual; if (v > max) { max = v; best = i; } });
+  return best;
+}

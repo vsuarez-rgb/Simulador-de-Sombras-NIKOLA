@@ -293,13 +293,27 @@ export interface StepElec {
   unshadeGain: Float64Array;
 }
 type Mpp = { p: number; i: number };
+/**
+ * Curvas V(I) de los módulos de cada string en un instante, para reutilizarlas entre escenarios del mismo instante (con o
+ * sin optimizadores, otro MPPT, sin un módulo en otro string): solo dependen de la sombra, del modelo de celda y de qué
+ * módulos forman el string. Una memoria sirve para un solo instante (un mismo `res`).
+ */
+export interface ElecMemo { c?: CellModel; m: Map<string, { grid: number[]; Vm: Float64Array[]; mpp: Mpp[] }> }
+export const nuevaMemo = (): ElecMemo => ({ m: new Map() });
+export interface ElecExtra {
+  memo?: ElecMemo;
+  /** solo la potencia real (actual), la de referencia (ref) y lo marginal pedido: sin noOpt, allOpt, free ni irr */
+  soloActual?: boolean;
+}
 
 /**
  * Calcula todos los escenarios eléctricos de un instante (potencias en W).
  * `optSet` reemplaza a es.optimized (lo usa la búsqueda de la recomendación).
  */
-export function electricalStep(lay: Layout, res: ModStep[], es: ElecSetup, withMarginal: boolean | 'opt', optSet?: Set<number>, kV = 1): StepElec {
+export function electricalStep(lay: Layout, res: ModStep[], es: ElecSetup, withMarginal: boolean | 'opt', optSet?: Set<number>, kV = 1, extra: ElecExtra = {}): StepElec {
   const c = es.cell, N = lay.modules.length, opt = optSet ?? new Set(es.optimized), eta = es.optEff, optPmax = es.optPmax ?? Infinity;
+  const { memo, soloActual = false } = extra;
+  if (memo && memo.c !== c) { memo.c = c; memo.m.clear(); }
   const modMppEach = new Float64Array(N), modRef = new Float64Array(N), removeGain = new Float64Array(N), optGain = new Float64Array(N), unshadeGain = new Float64Array(N);
   const refMpp: { p: number; i: number; v: number }[] = res.map(r => uniformMpp(r.Gref, c));
   for (let i = 0; i < N; i++) modRef[i] = refMpp[i].p;
@@ -315,9 +329,9 @@ export function electricalStep(lay: Layout, res: ModStep[], es: ElecSetup, withM
   // optimizador tipo buck: entrega su MPP (limitado a optPmax) × η si la corriente del string ≥ su Impp
   const optV = (I: number, m: Mpp, v: number) => (I >= m.i && I > 0 ? (Math.min(m.p, optPmax) * eta) / I : v * eta);
 
-  es.strings.forEach((st, si) => {
-    const ms = st.mods.map(mi => moduleSubstrings(lay, mi, res[mi], c)), subs = ms.map(x => x.subs);
-    const imaxRef = Math.max(...st.mods.map(mi => (c.isc * res[mi].Gref) / 1000 * c.nPar));
+  const curvas = (mods: number[]) => {
+    const ms = mods.map(mi => moduleSubstrings(lay, mi, res[mi], c)), subs = ms.map(x => x.subs);
+    const imaxRef = Math.max(...mods.map(mi => (c.isc * res[mi].Gref) / 1000 * c.nPar));
     const imax = Math.max(0.01, imaxRef, ...subs.flat().map(s => s.imax));
     const grid = currentGrid(subs, imax);
     // módulos sin sombra con la misma fotocorriente comparten la curva
@@ -329,25 +343,34 @@ export function electricalStep(lay: Layout, res: ModStep[], es: ElecSetup, withM
       return v;
     });
     const mpp = Vm.map(v => { let best = 0, bi = 0; grid.forEach((I, k) => { if (I * v[k] > best) { best = I * v[k]; bi = I; } }); return { p: best, i: bi }; });
+    return { grid, Vm, mpp };
+  };
+  es.strings.forEach((st, si) => {
+    const key = st.mods.join(',');
+    let sc = memo?.m.get(key);
+    if (!sc) { sc = curvas(st.mods); memo?.m.set(key, sc); }
+    const { grid, Vm, mpp } = sc;
     st.mods.forEach((mi, j) => { modMppEach[mi] = mpp[j].p; });
     const curV = grid.map((I, k) => st.mods.reduce((s, mi, j) => s + (opt.has(mi) ? optV(I, mpp[j], Vm[j][k]) : Vm[j][k]), 0));
-    const nooV = grid.map((_, k) => Vm.reduce((s, v) => s + v[k], 0));
-    const allV = withMarginal === 'opt' ? nooV : grid.map((I, k) => Vm.reduce((s, v, j) => s + optV(I, mpp[j], v[k]), 0));
+    const nooV = soloActual ? curV : grid.map((_, k) => Vm.reduce((s, v) => s + v[k], 0));
+    const allV = soloActual || withMarginal === 'opt' ? nooV : grid.map((I, k) => Vm.reduce((s, v, j) => s + optV(I, mpp[j], v[k]), 0));
     const entry = { cur: { I: grid, V: curV }, noopt: { I: grid, V: nooV }, all: { I: grid, V: allV }, s: si };
     if (!byMppt.has(st.mppt)) byMppt.set(st.mppt, []);
     byMppt.get(st.mppt)!.push(entry);
     sInfo.push({ grid, Vm, mpp, mods: st.mods, vref: st.mods.reduce((s, mi) => s + refMpp[mi].v, 0) });
-    out.strings.push({ actual: 0, modMpp: mpp.reduce((s, x) => s + x.p, 0), irr: st.mods.reduce((s, mi) => s + irrMod(mi), 0), ref: st.mods.reduce((s, mi) => s + modRef[mi], 0), v: 0 });
+    out.strings.push({ actual: 0, modMpp: mpp.reduce((s, x) => s + x.p, 0), irr: soloActual ? 0 : st.mods.reduce((s, mi) => s + irrMod(mi), 0), ref: st.mods.reduce((s, mi) => s + modRef[mi], 0), v: 0 });
   });
 
   for (const [, list] of byMppt) {
     // la ventana del inversor está en voltios reales y las curvas a 25 °C: se escala la ventana por 1/kV
     const o: MpptOpts = { vmin: es.mpptMin / kV, vmax: es.mpptMax / kV, global: es.mpptGlobal ?? true, v0: list.reduce((s, e) => s + sInfo[e.s].vref, 0) / list.length };
     const a = mpptPower(list.map(e => e.cur), o);
-    const b = mpptPower(list.map(e => e.noopt), o);
-    out.actual += a.p; out.noOpt += b.p;
-    out.free += mpptPower(list.map(e => e.cur), { vmin: 0, vmax: Infinity, global: true, v0: o.v0 }).p;
-    if (withMarginal !== 'opt') out.allOpt += mpptPower(list.map(e => e.all), o).p;
+    out.actual += a.p;
+    if (!soloActual) {
+      out.noOpt += mpptPower(list.map(e => e.noopt), o).p;
+      out.free += mpptPower(list.map(e => e.cur), { vmin: 0, vmax: Infinity, global: true, v0: o.v0 }).p;
+      if (withMarginal !== 'opt') out.allOpt += mpptPower(list.map(e => e.all), o).p;
+    }
     list.forEach((e, j) => { out.strings[e.s].actual = a.parts[j] ?? 0; out.strings[e.s].v = a.v * kV; });
     if (!withMarginal) continue;
     // análisis marginal por módulo: sacarlo, ponerle optimizador o quitarle la sombra (con los demás strings del MPPT en paralelo)
