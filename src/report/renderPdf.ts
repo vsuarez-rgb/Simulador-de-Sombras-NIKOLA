@@ -37,6 +37,12 @@ async function base64(url: string): Promise<string> {
   return btoa(s);
 }
 
+/** Registra Montserrat y Poppins en el documento. */
+export async function cargarFuentes(doc: jsPDF) {
+  const b64 = await Promise.all(FUENTES.map(f => base64(f[0])));
+  FUENTES.forEach(([, fam, st], k) => { const n = `${fam}-${st}.ttf`; doc.addFileToVFS(n, b64[k]); doc.addFont(n, fam, st); });
+}
+
 export interface RenderOpts {
   onProgress?: (f: number) => void;
   /** captura en planta del 3D para el mapa de pérdida (una imagen por vista); sin ella se dibuja en vectores */
@@ -45,8 +51,7 @@ export interface RenderOpts {
 
 export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPDF> {
   const doc = new jsPDF({ unit: 'pt', format: 'a4', compress: true });
-  const b64 = await Promise.all(FUENTES.map(f => base64(f[0])));
-  FUENTES.forEach(([, fam, st], k) => { const n = `${fam}-${st}.ttf`; doc.addFileToVFS(n, b64[k]); doc.addFont(n, fam, st); });
+  await cargarFuentes(doc);
   doc.setProperties({ title: `${TITULO} · ${d.proyecto}`, author: 'Nikola Chile', subject: d.numero, creator: `Simulador Nikola v${d.version}` });
 
   // ---------- piezas de la maqueta ----------

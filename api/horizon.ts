@@ -11,6 +11,7 @@ export async function GET(request: Request): Promise<Response> {
   const api = `https://re.jrc.ec.europa.eu/api/v5_3/printhorizon?lat=${lat}&lon=${lon}&outputformat=json`;
   const r = await fetch(api);
   if (!r.ok) return Response.json({ error: `PVGIS respondió ${r.status}`, detalle: await r.text() }, { status: 502 });
+  if (!r.headers.get('content-type')?.includes('json')) return Response.json({ error: 'PVGIS está fuera de servicio' }, { status: 503 }); // ver api/pvgis.ts
   const data = await r.json();
   const rows: { A: number; H_hor: number }[] = data?.outputs?.horizon_profile ?? [];
   const pts = rows

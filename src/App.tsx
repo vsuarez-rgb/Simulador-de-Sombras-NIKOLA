@@ -5,6 +5,7 @@ import PlanEditor from './components/PlanEditor';
 import Results, { rowsToCsv, useRows } from './components/Results';
 import ReportButton from './components/ReportButton';
 import Resizer from './components/Resizer';
+import SimRapida from './components/SimRapida';
 import Sidebar from './components/Sidebar';
 import { Seg } from './components/ui';
 import Viewer, { camBus } from './components/Viewer';
@@ -128,6 +129,7 @@ function Welcome() {
           <button className="btn pri" onClick={() => close(true)}>Comenzar</button>
           <button className="btn sec" onClick={() => { close(false); useStore.getState().loadExample(); }}>Explorar el ejemplo</button>
           <button className="btn sec" onClick={() => { close(false); set({ importar: true }); }}>Importar un plano</button>
+          <button className="btn sec" onClick={() => { close(false); set({ rapida: true }); }}>Simulación rápida</button>
         </div>
       </div>
     </div>
@@ -146,7 +148,7 @@ function Header() {
   const nPast = useStore(s => s.past.length), nFuture = useStore(s => s.future.length), { undo, redo } = useStore.getState();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || (e.target as HTMLElement | null)?.closest('input:not([type=range]):not([type=checkbox]),textarea') || useStore.getState().importar) return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || (e.target as HTMLElement | null)?.closest('input:not([type=range]):not([type=checkbox]),textarea') || useStore.getState().importar || useStore.getState().rapida) return;
       const k = e.key.toLowerCase();
       if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); } else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); redo(); }
     };
@@ -170,6 +172,7 @@ function Header() {
       <button className="btn sec sm ic" disabled={!nPast} onClick={undo} title="Deshacer (Ctrl+Z)" aria-label="Deshacer">↶</button>
       <button className="btn sec sm ic" disabled={!nFuture} onClick={redo} title="Rehacer (Ctrl+Y)" aria-label="Rehacer">↷</button>
       <button className="btn pri sm" onClick={() => useStore.getState().set({ importar: true })} title="Crea la distribución de paneles a partir del PDF del plano">Importar plano</button>
+      <button className="btn sec sm" onClick={() => useStore.getState().set({ rapida: true })} title="Producción e inclinación óptima con los datos básicos del proyecto, sin dibujar la casa">Simulación rápida</button>
       <button className="btn sec sm" onClick={() => file.current?.click()}>Abrir</button>
       <button className="btn sec sm" onClick={() => void guardar()}>Guardar</button>
       <button className="btn sec sm" onClick={() => download(`${safe}-${mode}.csv`, rowsToCsv(mode, rows), 'text/csv')} title="Exportar la tabla de resultados por panel">CSV</button>
@@ -196,6 +199,7 @@ export default function App() {
       <Header />
       <Welcome />
       <ImportarPlano />
+      <SimRapida />
       <div className={'app' + (hideSide ? ' noside' : '')} style={{ '--side-px': `${sideW}px`, '--res-px': `${resH}px` } as CSSProperties}>
         <Sidebar />
         {!hideSide && <Resizer kind="side" />}

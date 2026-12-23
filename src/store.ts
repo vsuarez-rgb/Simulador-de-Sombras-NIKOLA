@@ -54,6 +54,8 @@ interface State {
   resetStorage: () => void;
   /** Ventana «Importar plano» abierta. */
   importar: boolean;
+  /** Ventana «Simulación rápida» abierta. */
+  rapida: boolean;
   /** Deshacer / rehacer: hasta 100 cambios; una edición continua (arrastre, escribir) cuenta como uno. */
   past: Project[]; future: Project[]; undo: () => void; redo: () => void;
   /** Da por bueno un supuesto del plano importado. */
@@ -228,7 +230,7 @@ export const useStore = create<State>((set, get) => {
   const anotarPlano = (project: Project) => { anotar(true); clearTimeout(saveT); saveT = setTimeout(save, 400); set({ project }); };
 
   return {
-    project: load(), past: [], future: [], importar: false,
+    project: load(), past: [], future: [], importar: false, rapida: false,
     undo: () => { const { past, future, project } = get(); if (past.length) volverA(past[past.length - 1], past.slice(0, -1), [project, ...future]); },
     redo: () => { const { past, future, project } = get(); if (future.length) volverA(future[0], [...past, project], future.slice(1)); },
     confirmar: id => { const p = get().project, x = p.plano?.pendientes.find(q => q.id === id); if (x) anotarPlano({ ...p, plano: { ...editado(p, x.claves).plano!, pendientes: p.plano!.pendientes.filter(q => q.id !== id) } }); },

@@ -21,17 +21,28 @@ function runWorker<T = DayResult | YearResult>(msg: unknown, onProgress: (f: num
   });
 }
 
+/** Mensaje para el usuario cuando falla una consulta a PVGIS (503 = PVGIS en mantención). */
+const errorPvgis = (que: string, status: number) => new Error(status === 503 ? `PVGIS está fuera de servicio y no entregó ${que}. Mientras tanto, usa un archivo del Explorador Solar.` : `No se pudo obtener ${que} de PVGIS (${status}). En desarrollo local usa "vercel dev".`);
+
 async function fetchPvgis(lat: number, lon: number, tz: number): Promise<Weather> {
   const r = await fetch(`/api/pvgis?lat=${lat.toFixed(3)}&lon=${lon.toFixed(3)}`);
-  if (!r.ok) throw new Error(`No se pudo obtener PVGIS (${r.status}). En desarrollo local usa "vercel dev".`);
+  if (!r.ok) throw errorPvgis('el clima', r.status);
   const w = parseWeather(await r.text(), 'PVGIS', { lat, lon, tz });
   return { ...w, nombre: `PVGIS ${lat.toFixed(2)}, ${lon.toFixed(2)}`, fuente: 'PVGIS TMY' };
+}
+
+/** Año típico de PVGIS 5.3 sin horizonte, para la simulación rápida (el horizonte se descuenta aparte). */
+export async function fetchPvgisRapida(lat: number, lon: number): Promise<Weather> {
+  const r = await fetch(`/api/pvgis?lat=${lat.toFixed(3)}&lon=${lon.toFixed(3)}&rapida=1`);
+  if (!r.ok) throw errorPvgis('el clima', r.status);
+  const t = await r.text(), base = (JSON.parse(t) as { base?: string }).base, w = parseWeather(t, 'PVGIS', { lat, lon, tz: 0 });
+  return { ...w, fuente: `PVGIS 5.3, año típico${base ? ` (${base})` : ''}` };
 }
 
 /** Perfil de horizonte lejano de PVGIS para las coordenadas (azimut 0 = norte, horario). */
 export async function fetchHorizonte(lat: number, lon: number): Promise<PerfilHorizonte> {
   const r = await fetch(`/api/horizon?lat=${lat.toFixed(3)}&lon=${lon.toFixed(3)}`);
-  if (!r.ok) throw new Error(`No se pudo obtener el horizonte de PVGIS (${r.status}). En desarrollo local usa "vercel dev".`);
+  if (!r.ok) throw errorPvgis('el horizonte', r.status);
   const j = await r.json();
   if (!Array.isArray(j.az) || !Array.isArray(j.el) || j.az.length !== j.el.length || j.az.length < 4) throw new Error('Respuesta de horizonte inválida.');
   return { fuente: String(j.fuente ?? 'PVGIS'), lat, lon, az: j.az.map(Number), el: j.el.map(Number) };
