@@ -4,7 +4,7 @@
 import { GState, jsPDF } from 'jspdf';
 import autoTable, { type CellDef, type RowInput } from 'jspdf-autotable';
 import 'svg2pdf.js';
-import { escalaSvg, mapaPerdidaSvg, plantaSvg, topeEscala, vistaCampo, vistaGeneral, type Vista } from './charts/planta';
+import { escalaSvg, mapaPerdidaSvg, plantaSvg, topeEscala, vistaGeneral, vistaModulos, type Vista } from './charts/planta';
 import { perdidaMensualSvg, produccionSvg } from './charts/mensual';
 import { cartaSolarSvg } from './charts/solar';
 import { C } from './charts/svg';
@@ -165,18 +165,16 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
   if (D) pagina();
   // ---------- mapa de pérdida ----------
   const SIN_MODULOS = 'Estos datos no incluyen resultados por módulo: la sección se completa con una simulación del proyecto.';
-  const ids = d.perdidaModulo ? [...new Set(d.planta?.modulos.map(m => m.campo))].sort((a, b) => a - b) : [], vs = ids.map(i => vistaCampo(d.planta!, i));
-  seccion('Pérdida por sombra de cada panel', vs.length ? vs[0].h + 90 : 60); // la escala queda junto al primer mapa
-  if (d.planta && d.perdidaModulo) {
-    const max = topeEscala(d.perdidaModulo), nombres = nombresCampos(d);
+  // un solo mapa con todos los paneles (antes uno por campo o string, que alargaba el informe)
+  const v = d.perdidaModulo && d.planta?.modulos.length ? vistaModulos(d.planta) : null;
+  seccion('Pérdida por sombra de cada panel', v ? v.h + 90 : 60); // la escala queda junto al mapa
+  if (d.planta && d.perdidaModulo && v) {
+    const max = topeEscala(d.perdidaModulo);
     parrafo('Parte de su energía anual que pierde cada panel por la sombra. Más oscuro es más pérdida.', 8.5, C.azul);
     const esc = escalaSvg(max); await dibuja(esc); y += alto(esc) + 8;
-    const imgs = o.capturas?.(vs, d.perdidaModulo, max) ?? null;
-    for (const [k, i] of ids.entries()) {
-      const v = vs[k]; sub(nombres[i], v.h);
-      if (imgs) doc.addImage(imgs[k], 'JPEG', MX, y, v.w, v.h);
-      await grafico(mapaPerdidaSvg(d.planta, v, d.perdidaModulo, max, i, !!imgs)); await paso(0.72);
-    }
+    const img = o.capturas?.([v], d.perdidaModulo, max)?.[0] ?? null;
+    cabe(v.h); if (img) doc.addImage(img, 'JPEG', MX, y, v.w, v.h);
+    await grafico(mapaPerdidaSvg(d.planta, v, d.perdidaModulo, max, null, !!img)); await paso(0.72);
   } else vacio(SIN_MODULOS);
   await paso(0.8);
 
@@ -309,18 +307,6 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
   parrafo('Cada porcentaje se calcula sobre el paso anterior. Una irradiación de 1 kWh/m² equivale a 1 kWh/kWp en condiciones estándar.', 7);
   await paso(0.7);
 
-  // ---------- tabla por módulo ----------
-  seccion('Resultados por módulo', 120);
-  if (d.modulos) {
-    // agrupado por string, la columna «Campo» repetiría la del string
-    const conCampo = !porString, vistos = d.modulos.length > MAX_MODULOS ? d.modulos.slice(0, MAX_MODULOS) : d.modulos, resto = d.modulos.slice(vistos.length);
-    tabla(['Módulo', ...(conCampo ? ['Campo'] : []), 'String', 'MPPT', 'Optim.', 'kWh/año', 'Sombra directa', 'Pérd. irrad.', 'Pérd. eléctrica'],
-      vistos.map(m => [m.id, ...(conCampo ? [m.campo] : []), m.string ?? 'sin string', m.mppt ? num(m.mppt) : '—', m.opt ? 'Sí' : 'No', m.kwh == null ? '—' : num(m.kwh), pct(m.sombra), pct(m.irr), { content: pct(m.elec), styles: { fontStyle: 'bold' } }]), { izq: conCampo ? [0, 1, 2] : [0, 1], size: 7.3 });
-    if (resto.length) parrafo(`Se listan los ${vistos.length} módulos con más pérdida. Los otros ${resto.length} pierden ${pct(resto[0].elec)} o menos (el mapa de pérdida los muestra todos).`, 7.5, C.azul, 3);
-    parrafo('Ordenados de mayor a menor pérdida eléctrica. kWh/año: energía DC del módulo en su propio punto de máxima potencia, antes del mismatch del string y de las pérdidas del sistema; por eso la suma es mayor que la producción. Sombra directa: parte de la luz directa anual tapada. Pérdida eléctrica: total del módulo, incluye la de irradiancia.', 7);
-  } else vacio(SIN_MODULOS);
-  await paso(0.86);
-
   // ---------- comparación ----------
   if (d.comparacion) {
     seccion('Comparación con referencia externa', 300); parrafo(`Referencia: ${d.comparacion.nombre}.`, 8.5, C.azul);
@@ -370,8 +356,6 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
 
 /** Nombre por índice de grupo: `planta.modulos[].campo` es el índice en `campos` (campo o string, según `agrupado`). */
 const nombresCampos = (d: ReportData): string[] => d.campos.map(c => c.nombre);
-/** Filas de la tabla por módulo: con más módulos se listan los de mayor pérdida (el mapa los muestra todos). */
-export const MAX_MODULOS = 24;
 /** Índice del grupo (campo o string) con más pérdida anual de irradiación por sombra cercana. */
 export function masSombreado(d: ReportData): number {
   let best = 0, max = -1;

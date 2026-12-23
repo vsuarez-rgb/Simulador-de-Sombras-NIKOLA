@@ -12,6 +12,8 @@ export function encuadre(pts: P2[], w: number, hMax: number, margen: number, hMi
 }
 export const vistaGeneral = (p: Planta, w = 510, h = 330) => encuadre([...p.modulos.flatMap(m => m.pts), ...p.volumenes.flatMap(v => v.alero), ...p.objetos.flatMap(o => o.pts)], w, h, 1.5);
 export const vistaCampo = (p: Planta, campo: number, w = 510, h = 300) => encuadre(p.modulos.filter(m => m.campo === campo).flatMap(m => m.pts), w, h, 0.8);
+/** Todos los módulos de la planta en una sola vista. */
+export const vistaModulos = (p: Planta, w = 510, h = 420) => encuadre(p.modulos.flatMap(m => m.pts), w, h, 0.8);
 const proj = (v: Vista) => (p: P2): [number, number] => [(p[0] - v.E0) * v.k, (v.N1 - p[1]) * v.k];
 const centro = (pts: [number, number][]): [number, number] => [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length];
 
@@ -59,11 +61,11 @@ export function colorPerdida(f: number, max: number): string {
 export const topeEscala = (v: number[]) => { const m = Math.max(0, ...v); return [0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 1].find(x => x >= m) ?? 1; };
 
 /** Con `sobreImagen` dibuja solo contornos y etiquetas, para ponerlos encima de la captura 3D. */
-export function mapaPerdidaSvg(p: Planta, v: Vista, perd: number[], max: number, campo: number, sobreImagen: boolean): string {
+export function mapaPerdidaSvg(p: Planta, v: Vista, perd: number[], max: number, campo: number | null, sobreImagen: boolean): string {
   const P = proj(v), out = sobreImagen ? [] : [rect(0, 0, v.w, v.h, C.fondo)];
   p.modulos.forEach((m, i) => {
     const q = m.pts.map(P); if (!sobreImagen) out.push(path(q, { fill: colorPerdida(perd[i], max), stroke: C.blanco, w: 0.6, close: true }));
-    if (m.campo !== campo) return;
+    if (campo != null && m.campo !== campo) return; // null: rotula todos
     const c = centro(q), tinta = perd[i] / max > 0.32 ? C.blanco : C.oscuro;
     // texto a lo largo del lado más horizontal del módulo si cabe con buen tamaño; si no, del más largo. Siempre de izquierda a derecha
     const lado = (a: number, b: number) => [q[b][0] - q[a][0], q[b][1] - q[a][1]] as const, A = lado(0, 1), B = lado(1, 2), tam = (g: readonly [number, number], o: readonly [number, number]) => Math.min(8, Math.hypot(...o) * 0.36, Math.hypot(...g) / (m.id.length * 0.62));
