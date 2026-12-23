@@ -219,6 +219,11 @@ describe('store · figuras con techo', () => {
     S().setVolPoly(F().id, [m[0], m[1], mid, m[2], m[3]], [{}, { hastial: true }, { hastial: true }, { pendiente: 35 }, {}]);
     expect(F().poly).toHaveLength(5); expect(F().lados![3].pendiente).toBe(35);
   });
+  it('al girar la figura con un lado, el frente del techo gira lo mismo', () => {
+    S().setProject(proyecto()); S().aFigura('A'); const f0 = S().project.volumes.find(v => v.id === 'A')!, m = figuraMundo(f0);
+    S().setVolPoly('A', m, undefined, 30); const f = S().project.volumes.find(v => v.id === 'A')!;
+    expect(f.rot).toBeCloseTo((f0.rot + 30) % 360, 6); figuraMundo(f).forEach((p, k) => { expect(p[0]).toBeCloseTo(m[k][0], 4); expect(p[1]).toBeCloseTo(m[k][1], 4); });
+  });
   it('un cuerpo pasa a figura con las mismas esquinas y la misma altura de muros', () => {
     S().setProject(proyecto()); const A = S().project.volumes.find(v => v.id === 'A')!, alto = A.pisos * A.altoPiso;
     S().aFigura('A'); const f = S().project.volumes.find(v => v.id === 'A')!;

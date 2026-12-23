@@ -413,3 +413,16 @@ header .btn{white-space:nowrap}
 .planed .palero{stroke:#FAB704;stroke-width:3.5;pointer-events:none}
 .planed .phastial{stroke:#fff;stroke-width:2;stroke-dasharray:5 4;pointer-events:none}
 .planed .pridge{stroke:#fff;stroke-width:1.5;stroke-dasharray:6 4;opacity:.8;pointer-events:none}
+/* modo al cambiar un lado y medida escrita sobre el lado (Tab: largo ↔ ángulo) */
+.pedit .pedrow{align-items:center}
+.pedit .pedrow>span{font-family:var(--tit);font-weight:600;font-size:10px;color:var(--txt2)}
+.pedit .seg{margin:0;flex:1}
+.pedit .seg button{border:0;background:transparent;color:var(--txt2);font-weight:500}
+.pedit .seg button.on{background:var(--am);color:var(--azul)}
+.planed .dimtxt.clic{text-decoration:underline dotted rgba(250,183,4,.55)}
+.plado{position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;gap:5px;background:rgba(8,37,55,.97);border:1px solid var(--am);border-radius:8px;padding:3px 6px;color:#fff;font-family:var(--tit);font-size:10px;font-weight:600;z-index:5;box-shadow:0 4px 14px rgba(0,0,0,.4)}
+.plado label{display:flex;flex-direction:row;align-items:center;gap:3px;margin:0;opacity:.6}
+.plado label.on{opacity:1}
+.plado input{width:56px;text-align:right;padding:2px 5px;font-size:11px}
+.plado label.on input{outline:2px solid var(--am)}
+.plado span{color:var(--txt3);font-weight:500;white-space:nowrap}

@@ -78,8 +78,8 @@ interface State {
   fillStrings: () => void;
   /** Cambia medidas/techo de un volumen (los campos montados sobre él se reubican solos al recalcular). */
   setVol: (id: string, v: Partial<Volume>) => void;
-  /** Nueva planta de una figura (contorno en planta, X Este / Y Norte) y, si cambió el número de lados, su techo por lados. */
-  setVolPoly: (id: string, mundo: [number, number][], lados?: LadoTecho[]) => void;
+  /** Nueva planta de una figura (contorno en planta, X Este / Y Norte) y, si cambió el número de lados, su techo por lados. Con giro (grados, horario) el frente del techo gira con la figura. */
+  setVolPoly: (id: string, mundo: [number, number][], lados?: LadoTecho[], giro?: number) => void;
   /** Gira el techo de una figura (azimut hacia donde mira su frente) sin moverla. */
   orientarTecho: (id: string, az: number) => void;
   /** Pasa un cuerpo rectangular a figura (mismas esquinas) para editar sus lados y vértices. */
@@ -296,9 +296,9 @@ export const useStore = create<State>((set, get) => {
         fields: reroof ? p.fields.map(f => (f.vol === id ? { ...f, ...clean(spotFor(nv, p.site.lat, p.modulo, f.orient)) } : f)) : p.fields,
       }, Object.keys(v).map(k => `${id}.${k}`)));
     },
-    setVolPoly: (id, mundo, lados) => {
+    setVolPoly: (id, mundo, lados, giro = 0) => {
       const v = get().project.volumes.find(x => x.id === id); if (!v || mundo.length < 3) return;
-      get().setVol(id, { ...figuraDesde(mundo, v.rot), ...(lados ? { lados } : {}) });
+      get().setVol(id, { ...figuraDesde(mundo, v.rot + giro), ...(lados ? { lados } : {}) });
     },
     orientarTecho: (id, az) => {
       const v = get().project.volumes.find(x => x.id === id); if (!v?.poly) return;
