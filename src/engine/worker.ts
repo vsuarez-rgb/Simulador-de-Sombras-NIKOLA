@@ -10,7 +10,7 @@ type Msg =
   | { job: 'dia'; lay: Layout; fdiff: Difusa; sp: SimParams; es: ElecSetup | null; y: number; m: number; d: number }
   | { job: 'anio'; lay: Layout; fdiff: Difusa; sp: SimParams; es: ElecSetup | null; y: number; clima: Weather | null }
   | { job: 'recomendar'; lay: Layout; fdiff: Difusa; sp: SimParams; es: ElecSetup; y: number; clima: Weather | null; umbral: Umbral }
-  | { job: 'escenarios'; lay: Layout; fdiff: Difusa; sp: SimParams; es: ElecSetup; y: number; clima: Weather | null; umbral: Umbral; perd: number[]; bloqueado: boolean };
+  | { job: 'escenarios'; lay: Layout; fdiff: Difusa; sp: SimParams; es: ElecSetup; y: number; clima: Weather | null; umbral: Umbral; perd: number[]; bloqueado: boolean; conOpt: boolean };
 
 self.onmessage = (e: MessageEvent<Msg>) => {
   const q = e.data;
@@ -19,7 +19,7 @@ self.onmessage = (e: MessageEvent<Msg>) => {
     const result = q.job === 'dia'
       ? simulateDay(q.lay, q.fdiff, q.sp, q.es, q.y, q.m, q.d)
       : q.job === 'recomendar' ? recommend(q.lay, q.fdiff, q.sp, q.es, q.y, q.umbral, q.clima, progress)
-      : q.job === 'escenarios' ? escenariosInforme(q.lay, q.fdiff, q.sp, q.es, q.y, q.umbral, q.clima, q.perd, q.bloqueado, progress)
+      : q.job === 'escenarios' ? escenariosInforme(q.lay, q.fdiff, q.sp, q.es, q.y, q.umbral, q.clima, q.perd, q.bloqueado, progress, q.conOpt)
       : q.clima ? simulateYearWeather(q.lay, q.fdiff, q.sp, q.es, q.clima, progress) : simulateYearClear(q.lay, q.fdiff, q.sp, q.es, q.y, progress);
     self.postMessage({ type: 'done', result });
   } catch (err) {

@@ -190,6 +190,18 @@ export async function renderPdf(d: ReportData, o: RenderOpts = {}): Promise<jsPD
       return f.tipo === 'actual' ? destacada(c) : f.tipo === 'mejor' ? c.map(content => ({ content, styles: { fontStyle: 'bold' as const, fillColor: SUP } })) : c;
     }), { anchos: { 0: 310 } });
     parrafo(`Energía AC anual de todo el sistema, con el recorte del inversor y las pérdidas del sistema. Sacar un panel deja los demás en sus mismos strings.${D.nivel === 'sacar' ? ' Primero se decide si sacar el panel, sin optimizadores; las filas con optimizador ya parten sin él.' : ''}${D.nivel === 'sacar' || D.nivel === 'optimizador' ? ' En amarillo, el cambio recomendado.' : ''}`, 7);
+    if (!D.optimizadores) parrafo('No se evaluaron optimizadores: se eligió no considerarlos en este informe.', 7.5, C.azul);
+    else if (D.porPanel.length) {
+      // cuántos optimizadores y en qué paneles: los que valen la pena, en orden, y los que no
+      const conPago = D.porPanel.some(p => p.anios != null);
+      sub('Optimizador panel por panel', 40 + 16 * D.porPanel.length);
+      tabla(['Panel', 'Pérdida por sombra', 'Recupera [kWh/año]', 'Acumulado [kWh/año]', ...(conPago ? ['Se paga en'] : []), '¿Vale la pena?'],
+        D.porPanel.map((p): RowInput => {
+          const c = [p.panel, pct(p.perdida), num(p.gain), num(p.acum), ...(conPago ? [p.anios == null ? '—' : `${num(p.anios, 1)} años`] : []), p.vale ? (D.hipotetico ? 'Sí, con uno compatible' : 'Sí') : 'No'];
+          return p.vale ? c.map(content => ({ content, styles: { fillColor: SUP } })) : c;
+        }), { izq: [0], size: 7.6 });
+      parrafo(`${D.porPanel.some(p => p.vale) ? 'Primero, los paneles donde el optimizador vale la pena, en el orden en que conviene agregarlos: cada uno recupera lo indicado además de los anteriores. Después, l' : 'L'}os que no llegan al mínimo de ${num(D.umbral)} kWh/año por equipo, con lo que recuperaría cada uno si se agregara${D.porPanel.some(p => p.vale) ? ' a los recomendados' : ''}. Valores estimados con la búsqueda de optimizadores; el total recomendado se confirma en la tabla de escenarios.${conPago ? ' Se paga en: precio del equipo, sin instalación, dividido por lo que recupera al año a la tarifa indicada.' : ''}`, 7);
+    }
   }
 
   // ---------- pérdida mensual ----------

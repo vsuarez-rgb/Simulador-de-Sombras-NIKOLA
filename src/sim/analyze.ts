@@ -96,9 +96,9 @@ export async function analyzeYear({ lay, fdiff, es }: Ctx) {
   } catch (e) { set({ error: String((e as Error).message) }); } finally { set({ busy: null }); }
 }
 
-/** Escenarios AC del informe, con el mismo clima de la simulación vigente (año de `perd`, pérdida por módulo). */
-export async function analyzeEscenarios({ lay, fdiff, es }: Ctx, perd: number[], bloqueado: boolean, real: boolean, onProgress: (f: number) => void): Promise<EscenariosInforme> {
+/** Escenarios AC del informe, con el mismo clima de la simulación vigente (año de `perd`, pérdida por módulo). conOpt: evaluar optimizadores. */
+export async function analyzeEscenarios({ lay, fdiff, es }: Ctx, perd: number[], bloqueado: boolean, real: boolean, conOpt: boolean, onProgress: (f: number) => void): Promise<EscenariosInforme> {
   const { sp, y } = params(), clima = real ? await climaAnual() : null;
   if (real && !clima) throw new Error('El clima elegido cambió desde la simulación: vuelve a simular el año.');
-  return runWorker<EscenariosInforme>({ job: 'escenarios', lay, fdiff, sp, es, y, clima, umbral: useStore.getState().project.elec.umbral, perd, bloqueado }, onProgress);
+  return runWorker<EscenariosInforme>({ job: 'escenarios', lay, fdiff, sp, es, y, clima, umbral: useStore.getState().project.elec.umbral, perd, bloqueado, conOpt }, onProgress);
 }

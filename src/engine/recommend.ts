@@ -36,13 +36,16 @@ function prepare(lay: Layout, fdiff: Difusa, sp: SimParams, es: ElecSetup, steps
  * (las ganancias interactúan dentro del string). Se detiene cuando la mejor ganancia queda bajo el umbral.
  * La búsqueda usa el año reducido (3 días por mes, 15 min); el resultado se confirma con el año completo
  * (clima horario si hay, si no el año despejado).
+ * resto: los módulos que quedaron sin optimizador, con la ganancia que tendría cada uno sobre los ya elegidos (mayor primero).
+ * refReal: energía anual de un módulo sin sombra en el año completo (kWh). Con ella el umbral se entiende en kWh del año
+ * completo y se lleva al año reducido con la misma proporción que la energía de un módulo; se devuelve en kWh del año completo.
  */
-export function buscarOptimizadores(lay: Layout, fdiff: Difusa, sp: SimParams, es: ElecSetup, y: number, umbral: Umbral, onProgress: (f: number) => void = () => {}): Pick<RecResult, 'pasos' | 'siguiente' | 'umbral' | 'refMod'> {
+export function buscarOptimizadores(lay: Layout, fdiff: Difusa, sp: SimParams, es: ElecSetup, y: number, umbral: Umbral, onProgress: (f: number) => void = () => {}, refReal?: number): Pick<RecResult, 'pasos' | 'siguiente' | 'umbral' | 'refMod'> & { resto: RecPaso[] } {
   const strung = es.strings.flatMap(s => s.mods), N = lay.modules.length;
   const red = prepare(lay, fdiff, sp, es, reducedYearSteps(sp, y), f => onProgress(0.25 * f));
   // las curvas de cada instante no cambian entre iteraciones: solo cambian los optimizadores
   const opt = new Set<number>(), pasos: RecPaso[] = [], memos = red.R.map(nuevaMemo);
-  let refMod = 0, u = Infinity, siguiente: RecPaso | null = null;
+  let refMod = 0, u = Infinity, uOut = Infinity, siguiente: RecPaso | null = null, resto: RecPaso[] = [];
   for (let it = 0; it < strung.length; it++) {
     const gains = new Float64Array(N);
     let refTot = 0;
@@ -50,14 +53,21 @@ export function buscarOptimizadores(lay: Layout, fdiff: Difusa, sp: SimParams, e
       const el = electricalStep(lay, res, es, 'opt', opt, red.KV[t], { memo: memos[t], soloActual: true }), w = red.W[t];
       for (const mi of strung) { gains[mi] += el.optGain[mi] * w; if (it === 0) refTot += el.modRef[mi] * w; }
     });
-    if (it === 0) { refMod = refTot / Math.max(1, strung.length); u = umbralKwh(umbral, refMod); }
+    if (it === 0) {
+      refMod = refTot / Math.max(1, strung.length);
+      if (refReal && refReal > 0) { uOut = umbralKwh(umbral, refReal); u = (uOut * refMod) / refReal; } else u = uOut = umbralKwh(umbral, refMod);
+    }
     let best: RecPaso | null = null;
     for (const mi of strung) if (!opt.has(mi) && (!best || gains[mi] > best.gain)) best = { mi, gain: gains[mi] };
     onProgress(0.25 + 0.75 * Math.min(1, (it + 1) / Math.max(1, strung.length)));
-    if (!best || best.gain < u) { siguiente = best; break; }
+    if (!best || best.gain < u) {
+      siguiente = best;
+      resto = strung.filter(mi => !opt.has(mi)).map(mi => ({ mi, gain: gains[mi] })).sort((a, b) => b.gain - a.gain);
+      break;
+    }
     pasos.push(best); opt.add(best.mi);
   }
-  return { pasos, siguiente, umbral: u, refMod };
+  return { pasos, siguiente, umbral: uOut, refMod, resto };
 }
 /** Búsqueda de optimizadores y sus escenarios con el año completo. */
 export function recommend(lay: Layout, fdiff: Difusa, sp: SimParams, es: ElecSetup, y: number, umbral: Umbral, clima: Weather | null, onProgress: (f: number) => void = () => {}): RecResult {

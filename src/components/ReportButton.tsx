@@ -20,6 +20,8 @@ export default function ReportButton() {
   const [ref, setRef] = useState({ nombre: 'Solargis', campo: 0, gim: '', esm: '' });
   // null = precio del catálogo del optimizador elegido; la tarifa no tiene valor por defecto
   const [precio, setPrecio] = useState<string | null>(null), [tarifa, setTarifa] = useState('');
+  // a veces se decide de antemano no poner optimizadores (por costo): entonces el informe solo evalúa sacar paneles
+  const [conOpt, setConOpt] = useState(true);
   const opt = optimizerOf(project.elec), precioTxt = precio ?? (opt.precio ? String(opt.precio) : '');
   useEffect(() => { setPrecio(null); }, [opt.id]);
   useEffect(() => {
@@ -44,8 +46,8 @@ export default function ReportButton() {
     const referencia: Referencia | null = Gim || Esm ? { nombre: ref.nombre.trim() || 'Referencia externa', campo: ref.campo, ...(Gim ? { Gim } : {}), ...(Esm ? { Esm } : {}) } : null;
     const anual = yearRes!, conE = !!anual.elec && anual.elec.actual > 0;
     // los escenarios ocupan la primera mitad de la barra
-    const escenarios = conE ? await analyzeEscenarios(sim, anual.mods.map(m => m.perdElec), rs.compat.nivel === 'bloqueado', anual.entradas.real, f => setProg(f * 0.7)) : null;
-    return buildReportData({ escenarios, precioOpt: positivo(precioTxt), tarifa: positivo(tarifa), project, lay, fieldInfo, rs, year: anual, fecha: new Date(), version: __APP_VERSION__, commit: __APP_COMMIT__, anio: parseFecha(fecha).y, referencia });
+    const escenarios = conE ? await analyzeEscenarios(sim, anual.mods.map(m => m.perdElec), rs.compat.nivel === 'bloqueado', anual.entradas.real, conOpt, f => setProg(f * 0.7)) : null;
+    return buildReportData({ escenarios, precioOpt: conOpt ? positivo(precioTxt) : null, tarifa: positivo(tarifa), project, lay, fieldInfo, rs, year: anual, fecha: new Date(), version: __APP_VERSION__, commit: __APP_COMMIT__, anio: parseFecha(fecha).y, referencia });
   });
   const ocupado = prog != null || busy != null;
 
@@ -65,9 +67,12 @@ export default function ReportButton() {
           {error && <div className="warn">⚠ {error}</div>}
 
           {listo && <>
-            <label>Precio del optimizador {opt.nombre} (CLP, equipo sin instalación)<input type="text" inputMode="decimal" value={precioTxt} placeholder="sin precio" onChange={e => setPrecio(e.target.value)} /></label>
-            <label>Tarifa eléctrica (CLP/kWh)<input type="text" inputMode="decimal" value={tarifa} placeholder="opcional" onChange={e => setTarifa(e.target.value)} /></label>
-            <p className="note">Con los dos datos, la conclusión dice en cuántos años se paga el optimizador. Sin ellos, compara solo la energía.</p>
+            <label className="check"><input type="checkbox" checked={conOpt} onChange={e => setConOpt(e.target.checked)} /> Evaluar optimizadores</label>
+            {conOpt ? <>
+              <label>Precio del optimizador {opt.nombre} (CLP, equipo sin instalación)<input type="text" inputMode="decimal" value={precioTxt} placeholder="sin precio" onChange={e => setPrecio(e.target.value)} /></label>
+              <label>Tarifa eléctrica (CLP/kWh)<input type="text" inputMode="decimal" value={tarifa} placeholder="opcional" onChange={e => setTarifa(e.target.value)} /></label>
+              <p className="note">El informe dice cuántos optimizadores conviene poner y en qué paneles, y en cuáles no vale la pena. Con precio y tarifa, también en cuántos años se paga cada uno.</p>
+            </> : <p className="note">Solo se evalúa si conviene sacar algún panel. Sirve cuando ya se decidió no poner optimizadores (por ejemplo, por costo), y el informe se genera más rápido.</p>}
           </>}
 
           <details>

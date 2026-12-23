@@ -1,5 +1,6 @@
 // Conclusión del informe, en dos pasos: primero, sin agregar optimizadores, ¿conviene sacar el panel más sombreado? Después,
-// sobre la configuración que queda, ¿conviene algún optimizador? Solo compara escenarios ya calculados; no hay números propios
+// sobre la configuración que queda, ¿conviene algún optimizador, cuántos y en qué paneles? (Si al generar el informe se elige
+// no considerar optimizadores, solo el primer paso.) Solo compara escenarios ya calculados; no hay números propios
 // salvo los umbrales.
 import type { EscenariosInforme } from '../engine/escenarios';
 import { num, pct } from './fmt';
@@ -18,7 +19,14 @@ export interface Decision {
   filas: FilaDecision[];
   /** explicación paso a paso y qué hacer */
   puntos: string[];
+  /** se evaluaron optimizadores, y ganancia mínima exigida a cada uno (kWh/año) */
+  optimizadores: boolean; umbral: number;
+  /** el optimizador elegido no es compatible: lo que valdría la pena es con uno que sí lo fuera */
+  hipotetico: boolean;
+  /** optimizador panel por panel: los que valen la pena (en el orden de la búsqueda) y los que no; acum: suma desde el primero */
+  porPanel: PanelOpt[];
 }
+export interface PanelOpt { panel: string; perdida: number; gain: number; acum: number; vale: boolean; anios: number | null }
 export interface Economia { /** nombre del optimizador */ optimizador: string; /** CLP por equipo, sin instalación */ precio: number | null; /** CLP/kWh */ tarifa: number | null; /** por qué no es compatible con el panel, si no lo es */ motivos: string[]; /** compatible pero al límite */ limite: string[] }
 
 /** Un panel que aporta menos que esta parte de lo que daría sin sombra casi no aporta (igual que «Con / sin un panel»). */
@@ -29,7 +37,7 @@ const lista = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} 
 export function decidir(q: EscenariosInforme, id: (i: number) => string, perd: number[], global: boolean, eco: Economia): Decision | null {
   const act = q.filas.find(f => f.tipo === 'actual'); if (!act || !(act.ac! > 0)) return null;
   const base = act.ac!, dif = (f?: { ac: number | null }) => (f?.ac == null ? null : f.ac - base);
-  const sin = q.filas.filter(f => f.tipo === 'sin'), igual = (a: number[], b: number[]) => a.join() === b.join();
+  const sin = q.filas.filter(f => f.tipo === 'sin'), igual = (a: number[], b: number[]) => a.join() === b.join(), evalOpt = q.optimizadores !== false;
 
   // ---------- paso 1: sin agregar optimizadores ----------
   // panel que menos aporta: el que, al sacarlo, menos energía quita
@@ -50,7 +58,7 @@ export function decidir(q: EscenariosInforme, id: (i: number) => string, perd: n
   const titulo = nivel === 'sacar' ? (sirveOpt ? `Conviene sacar el panel ${nQuitar} y, después, poner un optimizador en ${enRec}.` : `Conviene sacar el panel ${nQuitar}.`)
     : nivel === 'optimizador' ? `Conviene dejar todos los paneles y poner un optimizador en ${enRec}.`
     : nivel === 'evaluar' ? `El panel ${nSin} casi no aporta: evalúa moverlo o sacarlo.`
-    : convieneOpt ? 'Mantén todos los paneles, pero elige otro optimizador: el actual no es compatible.' : 'El sistema está bien así: no hace falta sacar paneles ni agregar optimizadores.';
+    : convieneOpt ? 'Mantén todos los paneles, pero elige otro optimizador: el actual no es compatible.' : evalOpt ? 'El sistema está bien así: no hace falta sacar paneles ni agregar optimizadores.' : 'El sistema está bien así: no conviene sacar paneles.';
   const motivo = nivel === 'sacar' ? `Sin él, el sistema genera ${kwh(dif(quitar)!)} más.${sirveOpt ? ` Ya sin ese panel, el optimizador recupera ${kwh(gRec!)} más.` : ''}`
     : nivel === 'optimizador' ? `${gSin != null ? `Sacar el ${nSin} ${gSin < 0 ? `quitaría ${kwh(-gSin)}` : `sumaría solo ${kwh(gSin)}`}; con todos los paneles, el` : 'El'} optimizador recupera ${kwh(gRec!)} (${pct(gRec! / base)} de la producción).`
     : nivel === 'evaluar' ? `Entrega ${pct(frac, 0)} de lo que daría un panel sin sombra: ${kwh(-gSin!)}.`
@@ -76,11 +84,13 @@ export function decidir(q: EscenariosInforme, id: (i: number) => string, perd: n
 
   // ---------- explicación ----------
   const puntos: string[] = [`La sombra quita ${pct(perdida)} de la energía del año: el sistema entrega ${kwh(base)} y sin sombra daría ${kwh(q.refAc)}.`];
-  if (sin.length) puntos.push('Primero se evalúa sacar paneles, sin agregar optimizadores; después, los optimizadores sobre la configuración que queda.');
+  if (!evalOpt) puntos.push('Se evalúa solo sacar paneles: en este informe se eligió no considerar optimizadores.');
+  else if (sin.length) puntos.push('Primero se evalúa sacar paneles, sin agregar optimizadores; después, los optimizadores sobre la configuración que queda.');
   for (const f of sin) puntos.push(f.ac == null ? `Panel ${id(f.mods[0])}: no se puede evaluar sacarlo, porque su string quedaría bajo el voltaje mínimo del inversor.`
     : `Panel ${id(f.mods[0])} (pierde ${pct(perd[f.mods[0]])} por sombra): ${f.ac < base ? `aun así aporta ${kwh(base - f.ac)} al sistema. Sacarlo baja la producción.` : `el sistema genera ${kwh(f.ac - base)} más sin él.`}`);
   const ya = quitar ? `Ya sin el panel ${nQuitar}, u` : 'U';
-  if (rec && gRec != null) {
+  if (!evalOpt) { /* sin optimizadores: nada que explicar de ellos */ }
+  else if (rec && gRec != null) {
     if (q.hipotetico) puntos.push(`${ya}n optimizador compatible en ${nRec} recuperaría unos ${kwh(gRec)}, pero el ${eco.optimizador} no sirve con este panel: ${eco.motivos.join('; ')}.`);
     else if (!convieneOpt) puntos.push(`${quitar ? `Ya sin el panel ${nQuitar}, ningún` : 'Ningún'} optimizador recupera lo mínimo exigido (${kwh(q.umbral)} por equipo).`);
     else {
@@ -90,12 +100,26 @@ export function decidir(q: EscenariosInforme, id: (i: number) => string, perd: n
       puntos.push('Antes de comprar, confirma en el manual del inversor que admite optimizadores solo en algunos paneles.' + (todos && todos !== rec && eco.optimizador.startsWith('Huawei') ? ' Con Huawei, el apagado rápido solo funciona si todos los paneles llevan optimizador.' : ''));
     }
   } else puntos.push(`${quitar ? `Ya sin el panel ${nQuitar}, ningún` : 'Ningún'} optimizador recupera lo mínimo exigido (${kwh(q.umbral)} por equipo).`);
+  const porPanel = evalOpt ? panelPorPanel(q, id, perd, eco) : [], noVale = porPanel.filter(p => !p.vale);
+  if (noVale.length && porPanel.some(p => p.vale)) puntos.push(`En los demás paneles no vale la pena: el que más recuperaría (${noVale[0].panel}) suma unos ${kwh(noVale[0].gain)}, bajo el mínimo de ${kwh(q.umbral)} por equipo. El detalle panel por panel está en la tabla.`);
   if (!q.hipotetico && eco.limite.length && rec) puntos.push(`${eco.optimizador}: ${eco.limite.join('; ')}.`);
   const b = dif(q.filas.find(f => f.tipo === 'busqueda'));
   if (b != null && Math.abs(b) >= 1) puntos.push(global
     ? `Revisa que el inversor tenga activada la búsqueda global del MPPT: el cálculo la supone activa y, sin ella, la producción cambiaría en unos ${signo(b)} kWh/año.`
     : `Activa la búsqueda global del MPPT en el inversor: no necesita equipos y cambia la producción en unos ${signo(b)} kWh/año.`);
-  return { nivel, conOptimizador: sirveOpt, titulo, motivo, mejora, mejoraNombre: elegido ? nombre(elegido) : 'Ningún cambio evaluado la mejora', acActual: base, perdida, filas, puntos };
+  return { nivel, conOptimizador: sirveOpt, titulo, motivo, mejora, mejoraNombre: elegido ? nombre(elegido) : 'Ningún cambio evaluado la mejora', acActual: base, perdida, filas, puntos, optimizadores: evalOpt, umbral: q.umbral, hipotetico: q.hipotetico, porPanel };
+}
+/** Paneles que se listan sin optimizador recomendado: los de mayor ganancia, si recuperan algo. */
+export const MAX_NO_VALE = 8;
+/** Optimizador panel por panel: los recomendados y hasta MAX_NO_VALE de los que no valen la pena (que recuperen al menos 1 kWh/año). */
+function panelPorPanel(q: EscenariosInforme, id: (i: number) => string, perd: number[], e: Economia): PanelOpt[] {
+  const ps = q.porPanel ?? [], si = ps.filter(p => p.vale), no = ps.filter(p => !p.vale && p.gain >= 1).slice(0, MAX_NO_VALE);
+  let acum = 0;
+  return [...si, ...no].map(p => {
+    if (p.vale) acum += p.gain;
+    const anios = e.precio && e.precio > 0 && e.tarifa && e.tarifa > 0 && p.gain > 0 ? e.precio / (p.gain * e.tarifa) : null;
+    return { panel: id(p.mi), perdida: perd[p.mi] ?? 0, gain: p.gain, acum: p.vale ? acum : acum + p.gain, vale: p.vale, anios };
+  });
 }
 /** Años para recuperar el costo del equipo; solo si hay precio y tarifa. */
 function pago(gan: number, n: number, e: Economia): string {
