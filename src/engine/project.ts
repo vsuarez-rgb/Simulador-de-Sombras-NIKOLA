@@ -185,7 +185,9 @@ export type Origen = 'plano' | 'calculado' | 'supuesto' | 'usuario';
 export interface Pendiente { id: string; texto: string; claves: string[]; sel?: { kind: 'vol' | 'field'; id: string }; paso: 'casa' | 'paneles' | 'sitio' | 'electrico' | 'objetos' }
 /** Foto de fondo en metros (centro, ancho, alto y giro horario). La imagen se guarda aparte, en IndexedDB. */
 export interface FotoFondo { key: string; x: number; y: number; w: number; h: number; rot: number; opacidad: number; visible: boolean; /** solo al exportar con la foto */ data?: string }
-export interface PlanoInfo { origen: Record<string, Origen>; pendientes: Pendiente[]; notas: string[]; foto?: FotoFondo; /** campos del mismo grupo de módulos del plano: comparten inclinación y azimut */ grupos?: string[][] }
+/** Hoja del PDF guardada como imagen (en IndexedDB, como la foto): hoja (1 = primera) y tamaño de la imagen en píxeles. */
+export interface HojaGuardada { key: string; hoja: number; w: number; h: number; /** solo al exportar con la imagen */ data?: string }
+export interface PlanoInfo { origen: Record<string, Origen>; pendientes: Pendiente[]; notas: string[]; foto?: FotoFondo; /** campos del mismo grupo de módulos del plano: comparten inclinación y azimut */ grupos?: string[][]; /** hoja del unilineal */ unilineal?: HojaGuardada }
 /** Campos que salieron de un plano importado (uno por fila continua de módulos): la interfaz no los separa por fila. */
 export const filasDelPlano = (p: Pick<Project, 'plano'>): Set<string> => new Set(p.plano?.grupos?.flat() ?? []);
 /** Punto cardinal abreviado de un azimut (O = Oeste). */

@@ -153,8 +153,9 @@ function Header() {
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
   }, [undo, redo]);
   const guardar = async () => {
-    // la foto del plano puede mostrar la casa del cliente: solo va en el archivo si el usuario lo decide
-    const foto = !!project.plano?.foto && confirm('¿Incluir la foto aérea del plano en el archivo?\n\nAceptar: con foto (pesa más). Cancelar: sin foto.');
+    // la foto del plano puede mostrar la casa del cliente: solo va en el archivo si el usuario lo decide (con el unilineal)
+    const que = [project.plano?.foto && 'la foto aérea', project.plano?.unilineal && 'la hoja del unilineal'].filter(Boolean).join(' y ');
+    const foto = !!que && confirm(`¿Incluir ${que} del plano en el archivo?\n\nAceptar: sí (pesa más). Cancelar: no.`);
     download(`${safe}.sombras.json`, JSON.stringify(foto ? await conFoto(project) : project, null, 2), 'application/json');
   };
   const safe = project.nombre.replace(/[^\w\-áéíóúñ ]/gi, '').trim() || 'proyecto';

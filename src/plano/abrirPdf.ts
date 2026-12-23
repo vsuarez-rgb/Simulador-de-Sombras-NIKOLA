@@ -4,7 +4,9 @@ import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { leerDatos, type DatosPlano } from './datosPlano';
 import { leerHojas, type Caja, type Lectura } from './leerPlano';
 
-export interface PlanoAbierto { doc: PDFDocumentProxy; lectura: Lectura; datos: DatosPlano; /** cómo se leyó el texto */ fuente: 'texto' | 'ocr' | 'nada'; textos: string[]; hojas: (capa?: string) => Promise<Lectura> }
+export interface PlanoAbierto { doc: PDFDocumentProxy; lectura: Lectura; datos: DatosPlano; /** cómo se leyó el texto */ fuente: 'texto' | 'ocr' | 'nada'; textos: string[]; hojas: (capa?: string) => Promise<Lectura>;
+  /** texto de cada hoja (índice 0 = hoja 1) y hoja del unilineal, si alguna lo dice (null si no se encontró) */
+  textoHoja: string[]; unilineal: number | null }
 type Avance = (texto: string, frac: number) => void;
 
 export async function abrirPlano(file: File, avance: Avance, senal: AbortSignal): Promise<PlanoAbierto> {
@@ -20,7 +22,9 @@ export async function abrirPlano(file: File, avance: Avance, senal: AbortSignal)
   const lectura = await hojas(); parar();
 
   const textos = lectura.textos.map(t => t.texto);
-  for (let n = 1; n <= doc.numPages; n++) textos.push((await (await doc.getPage(n)).getTextContent()).items.map(i => ('str' in i ? i.str : '')).join(' '));
+  const textoHoja: string[] = [];
+  for (let n = 1; n <= doc.numPages; n++) textoHoja.push((await (await doc.getPage(n)).getTextContent()).items.map(i => ('str' in i ? i.str : '')).join(' '));
+  textos.push(...textoHoja);
   let datos = leerDatos(textos), fuente: PlanoAbierto['fuente'] = datos.panel && datos.cantidad != null ? 'texto' : 'nada';
   if (fuente === 'nada' && lectura.hojas.length) {
     // texto dibujado con trazos: se lee como imagen, primero la hoja 1 completa y, si falta algo, su esquina inferior izquierda ampliada
@@ -39,7 +43,7 @@ export async function abrirPlano(file: File, avance: Avance, senal: AbortSignal)
     } catch (e) { if ((e as Error).name === 'AbortError') throw e; console.warn('OCR no disponible', e); }
   }
   parar(); avance('Listo', 1);
-  return { doc, lectura, datos, fuente, textos, hojas };
+  return { doc, lectura, datos, fuente, textos, hojas, textoHoja, unilineal: hojaUnilineal(textoHoja) };
 }
 
 async function crearOcr() {
@@ -56,6 +60,18 @@ async function crearOcr() {
   return { texto: async (cv: HTMLCanvasElement) => (await w.recognize(cv)).data.text, cerrar: () => w.terminate() };
 }
 
+/** Hoja (1 = primera) cuyo texto dice «unilineal» o «unifilar»; si varias, la que más lo repite. null si ninguna. */
+export function hojaUnilineal(textoHoja: string[]): number | null {
+  let best: number | null = null, max = 0;
+  textoHoja.forEach((t, i) => { const n = (t.match(/unilineal|unifilar/gi) ?? []).length; if (n > max) { max = n; best = i + 1; } });
+  return best;
+}
+/** Hoja completa como imagen JPEG, con su lado mayor de `lado` píxeles (nítida al acercarse en el visor). */
+export async function hojaImagen(doc: PDFDocumentProxy, hoja: number, lado = 4096): Promise<{ data: string; w: number; h: number }> {
+  const page = await doc.getPage(hoja), { width, height } = page.getViewport({ scale: 1 });
+  const cv = await dibujar(doc, hoja, { x0: 0, y0: 0, x1: width, y1: height }, lado / Math.max(width, height));
+  return { data: cv.toDataURL('image/jpeg', 0.9), w: cv.width, h: cv.height };
+}
 /** Dibuja un recorte de una hoja (en puntos) a la escala dada. */
 export async function dibujar(doc: PDFDocumentProxy, hoja: number, c: Caja, escala: number): Promise<HTMLCanvasElement> {
   const page = await doc.getPage(hoja), cv = document.createElement('canvas');

@@ -435,3 +435,13 @@ header .btn{white-space:nowrap}
 .plado select{padding:2px 3px;font-size:11px}
 .plado button{background:rgba(8,37,55,.92);color:#fff;border:1px solid var(--linea);border-radius:10px;padding:1px 7px;font-size:10px;cursor:pointer}
 .plado button:hover{border-color:var(--am)}
+/* visor de una hoja del plano (unilineal): ocupa casi toda la pantalla */
+.modal.visor{z-index:200}
+.modalbox.visorbox{width:min(1400px,96vw);max-width:none;height:92vh;max-height:none;display:flex;flex-direction:column;gap:6px;padding:10px 12px}
+.visorbox .modalhead{display:flex;align-items:center;gap:6px}
+.visorbox .modalhead .sp{flex:1}
+.visorpct{min-width:46px;text-align:center;font-size:11px;color:var(--txt2)}
+.visorarea{flex:1;position:relative;overflow:hidden;background:#fff;border-radius:8px;touch-action:none;user-select:none}
+.visorarea img{position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;pointer-events:none}
+.visorarea>.note{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#555}
+.visorbox>.note{margin:0}

@@ -3,12 +3,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CIUDADES } from '../ciudades';
 import { INVERSORES, PANELES, invById, panelById } from '../engine/catalog';
 import { rumboCorto, TILT_MAX, type FotoFondo, type Origen, type Site } from '../engine/project';
-import { abrirPlano, dibujar, type PlanoAbierto } from '../plano/abrirPdf';
+import { abrirPlano, dibujar, hojaImagen, type PlanoAbierto } from '../plano/abrirPdf';
 import { azimutsPosibles, controles, crearProyecto, orientDe, proponer, TILT_SUPUESTO, type Ajuste } from '../plano/aProyecto';
 import { guardarFoto, nuevaClave } from '../plano/fondo';
 import { aMetros, elegirVista, interpretar, recorteFoto, type Caja, type P2 } from '../plano/leerPlano';
 import { goStep, useStore } from '../store';
 import { Num, OrigenTag, Seg } from './ui';
+import VisorHoja from './VisorHoja';
 
 const COLORES = ['#FAB704', '#7ec8ff', '#7fd39a', '#ff9d8f', '#d2a8ff', '#ffd9a0'];
 const PX = 2048;
@@ -80,6 +81,11 @@ function Revisar({ plano, nombre, setNombre, cerrar }: { plano: PlanoAbierto; no
   const [site, setSite] = useState<{ s: Site; o: Origen }>({ s: actual, o: 'supuesto' });
   const [cambios, setCambios] = useState<Record<number, Partial<Ajuste>>>({}), [err, setErr] = useState(''), [creando, setCreando] = useState(false);
   const panel = panelById(panelId) ?? null, inversor = invById(invId) ?? null;
+  // hoja del unilineal: la que lo dice en su texto (se puede cambiar o quitar); se guarda con el proyecto para verla después
+  const [uni, setUni] = useState<number | null>(plano.unilineal), [verUni, setVerUni] = useState<string | null | false>(false);
+  const imgUni = useRef<{ hoja: number; p: Promise<{ data: string; w: number; h: number }> } | null>(null);
+  const hojaUni = (n: number) => { if (imgUni.current?.hoja !== n) imgUni.current = { hoja: n, p: hojaImagen(plano.doc, n) }; return imgUni.current.p; };
+  const abrirUni = () => { if (!uni) return; setVerUni(null); hojaUni(uni).then(r => setVerUni(v => (v === false ? v : r.data)), () => { setVerUni(false); setErr('No pude dibujar la hoja del unilineal.'); }); };
 
   // la medida real del panel da la escala; sin panel elegido se muestra con una medida provisional, pero no se puede crear
   const medida = panel ?? PANELES.find(p => p.id === 'jinko-585-bdv')!;
@@ -106,6 +112,10 @@ function Revisar({ plano, nombre, setNombre, cerrar }: { plano: PlanoAbierto; no
         fondo = { key, x, y, w: (caja.x1 - caja.x0) / pl.pxm, h: (caja.y1 - caja.y0) / pl.pxm, rot: -norte, opacidad: 0.9, visible: true };
       }
       const r = crearProyecto(pl, d, { panel, inversor, ajustes, pisos: altura.pisos, altoPiso: altura.altoPiso, oAltura: altura.o, oPanel: panel.id === d.panel?.id ? 'plano' : 'usuario', oInversor: inversor && inversor.id === d.inversor?.id ? 'plano' : 'usuario', site: site.s, oSite: site.o, nombre: nombre.trim() || 'Proyecto desde plano', foto: fondo, norteSupuesto: !h.norte });
+      if (uni) {
+        try { const u = await hojaUni(uni), key = nuevaClave(); await guardarFoto(key, u.data); r.project.plano!.unilineal = { key, hoja: uni, w: u.w, h: u.h }; }
+        catch { r.project.plano!.notas.push('No se pudo guardar la hoja del unilineal.'); }
+      }
       if (r.bloqueados) r.project.plano!.notas.push(`${r.bloqueados} módulo(s) no caben en el techo provisional y se ven en gris: agranda el techo.`);
       const st = useStore.getState(); st.setProject(r.project); st.set({ intro: false, casaView: 'plano', planTool: 'sel' });
       try { localStorage.setItem('nikola-sombras-intro', '1'); } catch { /* */ }
@@ -139,6 +149,13 @@ function Revisar({ plano, nombre, setNombre, cerrar }: { plano: PlanoAbierto; no
       <div className="datos">
         <div className="total"><b>{n}</b> módulos{panel && <> · <b>{coma(n * panel.pmax / 1000, 2)}</b> kWp</>}{(() => { const s = new Map<string, number>(); pl.conjuntos.forEach(c => c.modulos.forEach(m => { if (m.str) s.set(m.str, (s.get(m.str) ?? 0) + 1); })); return [...s].sort().map(([k, v]) => ` · STR ${k}: ${v}`).join(''); })()}</div>
         {avisos.map(a => <div key={a} className="warn">⚠ {a}</div>)}
+        <div className="fila"><span>Unilineal</span>
+          <select value={uni ?? ''} onChange={e => setUni(e.target.value ? +e.target.value : null)} aria-label="Hoja del unilineal">
+            <option value="">— ninguna —</option>
+            {plano.textoHoja.map((_, i) => <option key={i} value={i + 1}>Hoja {i + 1}{i + 1 === plano.unilineal ? ' (dice «unilineal»)' : ''}</option>)}
+          </select>
+          <button className="btn ter sm" disabled={!uni} onClick={abrirUni}>Ver</button></div>
+        {!plano.unilineal && plano.textoHoja.length > 1 && <p className="note">No encontré una hoja que diga «unilineal»: si el PDF la trae, elígela. Se guarda con el proyecto para verla en el paso Eléctrico.</p>}
         <h3>Confirma o corrige</h3>
         {pl.conjuntos.map((c, i) => {
           const a = ajustes[i], ops = azimutsPosibles(c).map(x => Math.round(x * 10) / 10), rg = orientDe(c.modulos[0], a.azim) === 'V' ? d.rangoVertical : d.rangoHorizontal;
@@ -174,6 +191,7 @@ function Revisar({ plano, nombre, setNombre, cerrar }: { plano: PlanoAbierto; no
         <button className="btn pri big" disabled={!panel || creando || (!img && !err)} onClick={() => void crear()}>{creando ? 'Creando…' : 'Crear distribución'}</button>
         {hayDatos && <p className="note">Reemplaza el proyecto abierto. Puedes volver atrás con Deshacer.</p>}
       </div>
+      {verUni !== false && <VisorHoja src={verUni} titulo={`Unilineal · hoja ${uni ?? ''}`} cerrar={() => setVerUni(false)} />}
     </div>
   );
 }

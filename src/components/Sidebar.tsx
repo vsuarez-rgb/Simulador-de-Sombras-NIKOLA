@@ -11,6 +11,8 @@ import { goStep, NUDGE, panelTargetOf, STEPS, useStore, type Clima, type Sel, ty
 import { parseFecha, useSim } from '../sim/useSim';
 import { CIUDADES } from '../ciudades';
 import CopaLuz from './CopaLuz';
+import VisorHoja from './VisorHoja';
+import { useFoto } from '../plano/fondo';
 import { H3, Num, Row, Seg } from './ui';
 
 const OBS_LBL: Record<ObsType, string> = { arbol: 'Árbol', poste: 'Poste', edificio: 'Edificio vecino', muro: 'Muro', chimenea: 'Chimenea / ducto', ladera: 'Ladera' };
@@ -683,6 +685,15 @@ function InversorCfg({ kwp }: { kwp: number }) {
   );
 }
 
+/** Hoja del unilineal del plano importado, con zoom (si el plano la traía). */
+function Unilineal() {
+  const u = useStore(s => s.project.plano?.unilineal), [ver, setVer] = useState(false), data = useFoto(ver ? u?.key : undefined);
+  if (!u) return null;
+  return <>
+    <button className="btn sec sm" onClick={() => setVer(true)} title="La hoja del unilineal del plano importado, para acercarla y alejarla">Ver unilineal del plano (hoja {u.hoja})</button>
+    {ver && <VisorHoja src={data} titulo={`Unilineal · hoja ${u.hoja}`} cerrar={() => setVer(false)} />}
+  </>;
+}
 export function Electrico() {
   const p = useStore(s => s.project), tool = useStore(s => s.tool), active = useStore(s => s.activeString);
   const { setElec, set } = useStore.getState(), { rs, lay } = useSim();
@@ -698,6 +709,7 @@ export function Electrico() {
     <>
       <div className="total"><b>{rs.strings.length}</b> string(s) · <b>{rs.optimized.length}</b> optimizador(es) · <b>{rs.excluded.length}</b> excluido(s)</div>
       {rs.avisos.map(a => <div key={a} className="warn">⚠ {a}</div>)}
+      <Unilineal />
       <H3>Strings</H3>
       <Seg value={e.modo} options={[['auto', 'Automático'], ['manual', 'Manual']]} onChange={v => (v === 'manual' ? e.modo === 'auto' && editStrings(ss => ss) : toAuto())} />
       {e.modo === 'auto' && <Row><Num label="Módulos por string" value={e.modsPorString} step={1} min={1} max={40} onChange={v => setElec({ modsPorString: Math.round(v) })} /></Row>}

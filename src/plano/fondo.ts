@@ -27,15 +27,20 @@ export function useFoto(key: string | undefined): string | null {
   return key && r?.key === key ? r.data : null;
 }
 
-/** Proyecto para exportar, con la imagen incluida. */
+/** Proyecto para exportar, con la imagen incluida (foto aérea y hoja del unilineal). */
 export async function conFoto(p: Project): Promise<Project> {
-  const f = p.plano?.foto, data = f ? await leerFoto(f.key) : null;
-  return f && data ? { ...p, plano: { ...p.plano!, foto: { ...f, data } } } : p;
+  const f = p.plano?.foto, u = p.plano?.unilineal, data = f ? await leerFoto(f.key) : null, du = u ? await leerFoto(u.key) : null;
+  if (!(f && data) && !(u && du)) return p;
+  return { ...p, plano: { ...p.plano!, ...(f && data ? { foto: { ...f, data } } : {}), ...(u && du ? { unilineal: { ...u, data: du } } : {}) } };
 }
-/** Al abrir un archivo con la foto incluida, la pasa a IndexedDB. Solo acepta imágenes. */
+/** Al abrir un archivo con la foto (o el unilineal) incluido, lo pasa a IndexedDB. Solo acepta imágenes. */
 export async function sacarFoto(p: Project): Promise<Project> {
-  const f = p.plano?.foto; if (!f?.data) return p;
-  const { data, ...resto } = f, key = nuevaClave(), ok = /^data:image\/(jpeg|png|webp);base64,/.test(data);
-  if (ok) await guardarFoto(key, data);
-  return { ...p, plano: { ...p.plano!, foto: ok ? { ...resto, key } : undefined } };
+  const sacar = async <T extends { key: string; data?: string }>(x: T | undefined): Promise<T | undefined> => {
+    if (!x?.data) return x;
+    const { data, ...resto } = x, key = nuevaClave(), ok = /^data:image\/(jpeg|png|webp);base64,/.test(data);
+    if (ok) await guardarFoto(key, data);
+    return ok ? ({ ...resto, key } as T) : undefined;
+  };
+  if (!p.plano?.foto?.data && !p.plano?.unilineal?.data) return p;
+  return { ...p, plano: { ...p.plano, foto: await sacar(p.plano.foto), unilineal: await sacar(p.plano.unilineal) } };
 }
