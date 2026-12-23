@@ -4,7 +4,7 @@ import { difusaMes } from '../engine/engine';
 import { analyzeDay, analyzeRec, analyzeYear } from '../sim/analyze';
 import { parseFecha, useSim } from '../sim/useSim';
 import { heat, pct } from '../sim/viz';
-import { DESIGN_STEPS, useStore, type Mode } from '../store';
+import { useStore, type Mode } from '../store';
 import CompararPanel from './CompararPanel';
 import SunChart from './SunChart';
 import { Num, Seg } from './ui';
@@ -143,7 +143,10 @@ export default function Results() {
   const { lay, fdiff, es } = useSim();
   const mode = useStore(s => s.mode), set = useStore(s => s.set), busy = useStore(s => s.busy), error = useStore(s => s.error), stale = useStore(s => s.stale);
   const selModule = useStore(s => s.selModule), tab = useStore(s => s.tab), yearRes = useStore(s => s.yearRes), day = useStore(s => s.day);
-  const { rows, have } = useRows(), resH = useStore(s => s.resH), pend = useStore(s => s.project.plano?.pendientes);
+  const { rows, have: hay } = useRows(), resH = useStore(s => s.resH), pend = useStore(s => s.project.plano?.pendientes), instanteVisto = useStore(s => s.instanteVisto);
+  // los resultados se ven solo en Simulación y después de simular (el instante también se simula con un botón)
+  const have = hay && (mode !== 'instante' || instanteVisto);
+  useEffect(() => { if (tab !== 'simular' && instanteVisto) set({ instanteVisto: false }); }, [tab, instanteVisto, set]);
   const [sort, setSort] = useState<{ k: keyof RowT; d: number } | null>(null);
   const list = useMemo(() => {
     if (!sort) return rows;
@@ -171,8 +174,8 @@ export default function Results() {
     }
   }
   const colorKey = mode === 'instante' ? 'a' : 'c';
-  // En los pasos de diseño (1–4) solo se muestra el diagrama solar; los resultados aparecen al simular.
-  if (DESIGN_STEPS.includes(tab)) return (
+  // Fuera de Simulación solo se muestra el diagrama solar; los resultados aparecen ahí, al simular.
+  if (tab !== 'simular') return (
     <section className="res solo">
       <div className="col"><div className="tabs"><span className="lbl">Diagrama solar · trayectorias del sol y lo que lo tapa</span><BigSunChart /></div><SunChart height={Math.max(168, resH - 62)} /></div>
     </section>
@@ -183,11 +186,12 @@ export default function Results() {
       <div className="col">
         <div className="tabs">
           <Seg value={mode} options={[['instante', 'Instante'], ['dia', 'Día'], ['anio', 'Año']]} onChange={m => set({ mode: m })} />
-          {mode !== 'instante' && <button className="btn pri sm" onClick={run} disabled={busy != null}>{have ? 'Volver a simular' : 'Simular'} {mode === 'dia' ? 'día' : 'año'}</button>}
+          {mode !== 'instante' ? <button className="btn pri sm" onClick={run} disabled={busy != null}>{have ? 'Volver a simular' : 'Simular'} {mode === 'dia' ? 'día' : 'año'}</button>
+            : !have && <button className="btn pri sm" onClick={() => set({ instanteVisto: true })}>Simular instante</button>}
         </div>
         {busy != null && <div className="prog"><div style={{ width: `${Math.round(busy * 100)}%` }} /></div>}
         {error && <div className="warn">⚠ {error}</div>}
-        {!have && <div className="stale">Aún no hay resultados del {mode === 'dia' ? 'día' : 'año'}: presiona “Simular”.</div>}
+        {!have && <div className="stale">Aún no hay resultados {mode === 'instante' ? 'del instante' : mode === 'dia' ? 'del día' : 'del año'}: presiona “Simular”.{mode === 'instante' ? ' Después se actualizan solos al mover la hora.' : ''}</div>}
         {have && stale && mode !== 'instante' && <div className="warn">⚠ Resultados desactualizados: la geometría o la configuración cambió desde la última simulación. Vuelve a simular el {mode === 'dia' ? 'día' : 'año'}.</div>}
         {have && mode !== 'instante' && !!pend?.length && <div className="warn"><b>Preliminar.</b> Quedan {pend.length} supuesto(s) por confirmar: {pend.map(p => p.texto.split(':')[0].toLowerCase()).filter((t, i, a) => a.indexOf(t) === i).join(', ')}.</div>}
         <div className="kpis">{kpis.map(([k, v, s]) => <div className="kpi" key={k}><div className="k">{k}</div><div className="v">{v}</div><div className="s">{s}</div></div>)}</div>
@@ -206,7 +210,8 @@ export default function Results() {
             </tr>))}</tbody>
         </table>}
       </div>
-      <div className="col"><RightPanel elec={(mode === 'dia' ? day?.elec : mode === 'anio' ? yearRes?.elec : null) ?? null} periodo={mode === 'dia' ? 'día' : 'año'} /></div>
+      <div className="col">{have ? <RightPanel elec={(mode === 'dia' ? day?.elec : mode === 'anio' ? yearRes?.elec : null) ?? null} periodo={mode === 'dia' ? 'día' : 'año'} />
+        : <><div className="tabs"><span className="lbl">Diagrama solar · trayectorias del sol y lo que lo tapa</span><BigSunChart /></div><SunChart height={Math.max(168, resH - 62)} /></>}</div>
     </section>
   );
 }

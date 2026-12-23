@@ -426,3 +426,12 @@ header .btn{white-space:nowrap}
 .plado input{width:56px;text-align:right;padding:2px 5px;font-size:11px}
 .plado label.on input{outline:2px solid var(--am)}
 .plado span{color:var(--txt3);font-weight:500;white-space:nowrap}
+/* editando un volumen (doble clic): barra chica en vez de ventana */
+.pselbar.pedbar .seg{margin:0}
+.pselbar.pedbar .seg button{border:0;background:transparent;color:var(--txt2);font-weight:500}
+.pselbar.pedbar .seg button.on{background:var(--am);color:var(--azul)}
+.pselbar.pedbar>span{color:var(--txt3);font-size:10px}
+.pselbar.pedbar button.pri{background:var(--am);color:var(--azul);border-color:var(--am)}
+.plado select{padding:2px 3px;font-size:11px}
+.plado button{background:rgba(8,37,55,.92);color:#fff;border:1px solid var(--linea);border-radius:10px;padding:1px 7px;font-size:10px;cursor:pointer}
+.plado button:hover{border-color:var(--am)}

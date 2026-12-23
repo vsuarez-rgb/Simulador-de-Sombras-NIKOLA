@@ -33,6 +33,8 @@ const year = new Date().getFullYear();
 interface State {
   project: Project;
   sel: Sel; tab: Tab; mode: Mode;
+  /** el modo Instante muestra resultados solo después de «Simular instante» (se vuelve a pedir al salir de Simulación) */
+  instanteVisto: boolean;
   fecha: string; hora: number; sub: number; clima: Clima; tool: ElecTool; activeString: string | null;
   showLabels: boolean; showDims: boolean; showSunPath: boolean; selModule: number;
   hideSide: boolean; hideRes: boolean;
@@ -242,7 +244,7 @@ export const useStore = create<State>((set, get) => {
       }, [`${id}.${kind === 'vol' ? 'rot' : 'azim'}`]));
     },
     setFoto: f => { const p = get().project; if (p.plano?.foto) { set({ project: { ...p, plano: { ...p.plano, foto: { ...p.plano.foto, ...f } } } }); clearTimeout(saveT); saveT = setTimeout(save, 400); } },
-    sel: null, tab: 'casa', mode: 'instante',
+    sel: null, tab: 'casa', mode: 'instante', instanteVisto: false,
     fecha: `${year}-06-21`, hora: 15, sub: 2, clima: 'despejado', tool: 'string', activeString: null,
     showLabels: true, showDims: true, showSunPath: (() => { try { return localStorage.getItem('nikola-sombras-sol') === '1'; } catch { return false; } })(), selModule: -1,
     sideW: loadSize('side'), resH: loadSize('res'),

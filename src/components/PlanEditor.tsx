@@ -48,14 +48,6 @@ const distSeg = (p: P, a: P, b: P) => {
 const difAng = (x: number, y: number) => { const d = (((x - y) % 360) + 360) % 360; return Math.min(d, 360 - d); };
 type ModoLado = 'estirar' | 'siguientes';
 const MODO_KEY = 'planModoLado';
-/** Número que se aplica al salir del campo o con Enter (Esc lo descarta), para no aplicar valores a medio escribir. */
-function Medida({ v, onSet, dec = 2, min = 0.05, ancho = 58, titulo }: { v: number; onSet: (x: number) => void; dec?: number; min?: number; ancho?: number; titulo?: string }) {
-  const [t, setT] = useState<string | null>(null), cancelar = useRef(false);
-  return <input inputMode="decimal" title={titulo} style={{ width: ancho }} value={t ?? v.toFixed(dec)}
-    onFocus={e => { setT(v.toFixed(dec)); e.currentTarget.select(); }} onChange={e => setT(e.target.value)}
-    onBlur={() => { const x = t == null || cancelar.current ? null : leer(t); cancelar.current = false; setT(null); if (x != null && x >= min && Math.abs(x - v) > 10 ** -dec / 2) onSet(x); }}
-    onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); else if (e.key === 'Escape') { cancelar.current = true; e.currentTarget.blur(); } }} />;
-}
 
 export default function PlanEditor() {
   const vs = useStore(s => s.project.volumes), obstacles = useStore(s => s.project.obstacles), sel = useStore(s => s.sel);
@@ -76,9 +68,10 @@ export default function PlanEditor() {
   // al cambiar un lado: estirar la figura (sigue con su forma) o mover los vértices siguientes
   const [modoLado, setModoLadoS] = useState<ModoLado>(() => (localStorage.getItem(MODO_KEY) === 'siguientes' ? 'siguientes' : 'estirar'));
   const setModoLado = (m: ModoLado) => { setModoLadoS(m); try { localStorage.setItem(MODO_KEY, m); } catch { /* sin almacenamiento */ } };
-  // medida escrita sobre el plano, en el lado mismo (como la entrada dinámica de AutoCAD): Tab pasa del largo al ángulo
-  const [enLado, setEnLado] = useState<{ id: string; i: number; l: string; a: string; campo: 'l' | 'a' } | null>(null);
-  const ladoLRef = useRef<HTMLInputElement>(null), ladoARef = useRef<HTMLInputElement>(null), sinAplicar = useRef(false);
+  // medida escrita sobre el plano, en el lado mismo (como la entrada dinámica de AutoCAD): Tab pasa del largo al ángulo y,
+  // con techo por lados y el lado en alero, a la pendiente de su faldón
+  const [enLado, setEnLado] = useState<{ id: string; i: number; l: string; a: string; p: string; campo: 'l' | 'a' | 'p' } | null>(null);
+  const ladoLRef = useRef<HTMLInputElement>(null), ladoARef = useRef<HTMLInputElement>(null), ladoPRef = useRef<HTMLInputElement>(null), sinAplicar = useRef(false);
 
   useEffect(() => {
     const ro = new ResizeObserver(e => setSize({ w: e[0].contentRect.width, h: e[0].contentRect.height }));
@@ -117,18 +110,19 @@ export default function PlanEditor() {
     const cs = volOutline(v), d = sub(cs[(i + 1) % cs.length], cs[i]);
     set({ sel: { kind: 'vol', id: v.id }, editVol: v.id });
     sinAplicar.current = false;
-    setEnLado({ id: v.id, i, l: len(d).toFixed(2), a: rumbo(d).toFixed(1), campo: 'l' });
+    setEnLado({ id: v.id, i, l: len(d).toFixed(2), a: rumbo(d).toFixed(1), p: String(v.lados?.[i]?.pendiente ?? v.pendiente), campo: 'l' });
   };
   /** Valores escritos en el lado que difieren de los actuales (null si no hay o no son válidos). */
   const escritoLado = () => {
     const v = enLado && vs.find(x => x.id === enLado.id); if (!v || !enLado) return null;
     const cs = volOutline(v), d = sub(cs[(enLado.i + 1) % cs.length], cs[enLado.i]), L = leer(enLado.l), A = leer(enLado.a);
     const Lok = L != null && L >= 0.05 && Math.abs(L - len(d)) > 0.004 ? L : undefined, Aok = A != null && difAng(A, rumbo(d)) > 0.04 ? A : undefined;
-    return { v, i: enLado.i, L: Lok, A: Aok };
+    const P = leer(enLado.p), P0 = v.lados?.[enLado.i]?.pendiente ?? v.pendiente, Pok = porLados(v) && !v.lados?.[enLado.i]?.hastial && P != null && P >= 1 && Math.round(P) !== Math.round(P0) ? Math.min(75, Math.round(P)) : undefined;
+    return { v, i: enLado.i, L: Lok, A: Aok, P: Pok };
   };
-  const confirmarLado = () => { const e = escritoLado(); sinAplicar.current = true; setEnLado(null); if (e) aplicarLado(e.v, e.i, e.L, e.A); };
+  const confirmarLado = () => { const e = escritoLado(); sinAplicar.current = true; setEnLado(null); if (e) { aplicarLado(e.v, e.i, e.L, e.A); if (e.P != null) setLado(e.i, { pendiente: e.P }); } };
   useEffect(() => { if (enLado && enLado.id !== editId) setEnLado(null); }, [editId]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { const r = enLado?.campo === 'a' ? ladoARef.current : ladoLRef.current; r?.focus(); r?.select(); }, [enLado?.id, enLado?.i, enLado?.campo]);
+  useEffect(() => { const r = { l: ladoLRef, a: ladoARef, p: ladoPRef }[enLado?.campo ?? 'l'].current; r?.focus(); r?.select(); }, [enLado?.id, enLado?.i, enLado?.campo]);
   // al agregar o quitar un vértice, el techo de cada lado sigue con su lado
   const insertar = (i: number) => { const ls = lados(edPts.length); fijar([...edPts.slice(0, i + 1), mids[i], ...edPts.slice(i + 1)], edFig?.lados ? [...ls.slice(0, i + 1), { ...ls[i] }, ...ls.slice(i + 1)] : undefined); };
   const quitar = (i: number) => { if (edPts.length <= 3) return; const k = (i + 1) % edPts.length; fijar(edPts.filter((_, j) => j !== k), edFig?.lados ? lados(edPts.length).filter((_, j) => j !== k) : undefined); };
@@ -427,9 +421,10 @@ export default function PlanEditor() {
       {enLado && (() => {
         const v = vs.find(x => x.id === enLado.id); if (!v) return null;
         const l = ladosDe(v)[enLado.i]; if (!l) return null;
-        const q = dimPos(l.a, l.b, l.c);
+        const q = dimPos(l.a, l.b, l.c), pl = porLados(v) && v.id === edFig?.id, lt = pl ? lados(edPts.length)[enLado.i] : null, conPend = !!lt && !lt.hastial;
+        const orden: ('l' | 'a' | 'p')[] = conPend ? ['l', 'a', 'p'] : ['l', 'a'];
         const tecla = (e: React.KeyboardEvent) => {
-          if (e.key === 'Tab') { e.preventDefault(); setEnLado(s => s && { ...s, campo: s.campo === 'l' ? 'a' : 'l' }); }
+          if (e.key === 'Tab') { e.preventDefault(); setEnLado(s => s && { ...s, campo: orden[(orden.indexOf(s.campo) + (e.shiftKey ? orden.length - 1 : 1)) % orden.length] }); }
           else if (e.key === 'Enter') { e.preventDefault(); confirmarLado(); }
           else if (e.key === 'Escape') { e.preventDefault(); sinAplicar.current = true; setEnLado(null); }
         };
@@ -441,7 +436,13 @@ export default function PlanEditor() {
           <label className={enLado.campo === 'a' ? 'on' : ''}><input ref={ladoARef} inputMode="decimal" aria-label="Ángulo del lado en grados, 0 = Norte, 90 = Este" value={enLado.a}
             onFocus={e => { if (enLado.campo !== 'a') setEnLado(s => s && { ...s, campo: 'a' }); e.currentTarget.select(); }}
             onChange={e => setEnLado(s => s && { ...s, a: e.target.value })} onKeyDown={tecla} />°</label>
-          <span>Tab: {enLado.campo === 'l' ? 'ángulo' : 'largo'} · Enter aplica · Esc cancela</span>
+          {lt && <select value={lt.hastial ? 'h' : 'a'} aria-label="Techo de este lado" title="Alero: el faldón baja hacia este lado, con su pendiente. Hastial: sin faldón, el muro sube hasta el techo."
+            onChange={e => setLado(enLado.i, { hastial: e.target.value === 'h' })} onKeyDown={tecla}><option value="a">Alero</option><option value="h">Hastial</option></select>}
+          {conPend && <label className={enLado.campo === 'p' ? 'on' : ''}><input ref={ladoPRef} inputMode="decimal" aria-label="Pendiente del faldón de este lado, en grados" style={{ width: 40 }} value={enLado.p}
+            onFocus={e => { if (enLado.campo !== 'p') setEnLado(s => s && { ...s, campo: 'p' }); e.currentTarget.select(); }}
+            onChange={e => setEnLado(s => s && { ...s, p: e.target.value })} onKeyDown={tecla} />° pend.</label>}
+          {v.poly && v.id === edFig?.id && edPts.length > 3 && <button title="Quitar este lado (une sus vértices)" onClick={() => { sinAplicar.current = true; setEnLado(null); quitar(enLado.i); }}>✕</button>}
+          <span>Tab: {{ l: 'ángulo', a: conPend ? 'pendiente' : 'largo', p: 'largo' }[enLado.campo]} · Enter aplica · Esc cancela</span>
         </div>;
       })()}
       <div className="ptools">
@@ -468,38 +469,15 @@ export default function PlanEditor() {
         {tool === 'poly' && pts.length >= 3 && <button onClick={closePoly} title="Cierra la figura con un lado hasta el primer punto">Cerrar figura</button>}
         {!fondoRect && <span>0° = Norte · 90° = Este · 180° = Sur · 270° = Oeste</span>}
       </div>}
-      {edV ? <div className="pedit" onPointerDown={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
-        <div className="pedtit"><b>Medidas · {edV.nombre}</b><button className="pri" onClick={() => set({ editVol: null })} title="Terminar (Esc)">Listo</button></div>
-        {edFig ? <>
-          <div className="pedrow"><span>Al cambiar un lado</span><div className="seg">
-            <button className={modoLado === 'estirar' ? 'on' : ''} onClick={() => setModoLado('estirar')} title="La figura se estira en la dirección del lado y conserva su forma (un rectángulo sigue siendo rectángulo); cambiar el ángulo gira la figura entera">Estirar figura</button>
-            <button className={modoLado === 'siguientes' ? 'on' : ''} onClick={() => setModoLado('siguientes')} title="Se mueven el vértice final del lado y los siguientes; el último lado cierra la figura">Mover siguientes</button>
-          </div></div>
-          <table><thead><tr><th>Lado</th><th>Largo (m)</th><th>Ángulo (°)</th>{porLados(edFig) && <><th>Techo</th><th>Pend. (°)</th></>}<th /></tr></thead><tbody>
-            {edPts.map((p, i) => {
-              const q = edPts[(i + 1) % edPts.length], d = sub(q, p), ult = i === edPts.length - 1 && modoLado === 'siguientes', l = lados(edPts.length)[i];
-              return <tr key={i}><td>{i + 1}</td>
-                <td>{ult ? <span title="El último lado cierra la figura">{len(d).toFixed(2)}</span> : <Medida v={len(d)} onSet={x => aplicarLado(edFig, i, x)} />}</td>
-                <td>{ult ? `${rumbo(d).toFixed(0)} ${rumboCorto(rumbo(d))}` : <Medida v={rumbo(d)} dec={1} min={-360} titulo="Rumbo: 0 = Norte, 90 = Este" onSet={x => aplicarLado(edFig, i, undefined, x)} />}</td>
-                {porLados(edFig) && <><td><select value={l.hastial ? 'h' : 'a'} onChange={e => setLado(i, { hastial: e.target.value === 'h' })}><option value="a">Alero</option><option value="h">Hastial</option></select></td>
-                  <td>{l.hastial ? '—' : <Medida v={l.pendiente ?? edFig.pendiente} dec={0} min={1} ancho={42} onSet={x => setLado(i, { pendiente: Math.min(75, Math.round(x)) })} />}</td></>}
-                <td className="acc"><button title="Agregar un vértice en la mitad de este lado" onClick={() => insertar(i)}>+</button>{edPts.length > 3 && <button title="Quitar este lado (une sus vértices)" onClick={() => quitar(i)}>✕</button>}</td></tr>;
-            })}
-          </tbody></table>
-          <div className="pedrow"><label>Alto de muros<Medida v={edFig.pisos * edFig.altoPiso} min={0.1} onSet={x => setVol(edFig.id, { pisos: 1, altoPiso: x })} />m</label></div>
-          <p>{modoLado === 'estirar' ? 'Estirar: la figura se alarga en la dirección del lado y conserva su forma; cambiar el ángulo la gira entera.' : 'Mover siguientes: cambiar un lado mueve los que vienen después; el último cierra la figura.'}
-            {' '}En el plano, haz clic en la medida de un lado (o en el lado) para escribirla ahí: Tab pasa al ángulo, Enter aplica. Arrastra los vértices o usa el + de un lado para agregar uno.
-            {porLados(edFig) ? ' Alero: el faldón baja hacia ese lado, con su pendiente. Hastial: ese lado no tiene faldón y el muro sube hasta el techo.' : ''}</p>
-        </> : <>
-          <div className="pedrow">
-            <label>Ancho<Medida v={edV.ancho} onSet={x => setVol(edV.id, { ancho: x })} />m</label>
-            <label>Fondo<Medida v={edV.fondo} onSet={x => setVol(edV.id, { fondo: x })} />m</label>
-            <label>Alto de muros<Medida v={edV.pisos * edV.altoPiso} min={0.1} onSet={x => setVol(edV.id, isSimple(edV.tipo) ? { pisos: 1, altoPiso: x } : { altoPiso: x / edV.pisos })} />m</label>
-          </div>
-          <p>También puedes hacer clic en la medida del frente o del fondo en el plano y escribirla ahí (Tab pasa al ángulo).</p>
-          <button onClick={() => useStore.getState().aFigura(edV.id)}>Editar lados y vértices</button>
-          <p>Pasa el volumen a figura: puedes mover sus esquinas, agregar vértices y elegir el techo de cada lado (se pierde el alero).</p>
-        </>}
+      {/* editando (doble clic): sin ventana; todo se hace en el plano y esta barra solo dice cómo y el modo */}
+      {edV ? <div className="pselbar pedbar" onPointerDown={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
+        <b>{edV.nombre}</b>
+        {edFig ? <div className="seg" title="Qué pasa al cambiar el largo o el ángulo de un lado">
+          <button className={modoLado === 'estirar' ? 'on' : ''} onClick={() => setModoLado('estirar')} title="La figura se estira en la dirección del lado y conserva su forma (un rectángulo sigue siendo rectángulo); cambiar el ángulo gira la figura entera">Estirar figura</button>
+          <button className={modoLado === 'siguientes' ? 'on' : ''} onClick={() => setModoLado('siguientes')} title="Se mueven el vértice final del lado y los siguientes; el último lado cierra la figura">Mover siguientes</button>
+        </div> : <button onClick={() => useStore.getState().aFigura(edV.id)} title="Pasa el volumen a figura: se pueden mover sus esquinas, agregar vértices y elegir el techo de cada lado (se pierde el alero)">Mover esquinas</button>}
+        <span>Clic en una medida para escribirla (Tab: ángulo){edFig ? ' · arrastra un vértice · + agrega uno' : ''}</span>
+        <button className="pri" onClick={() => set({ editVol: null })} title="Terminar (Esc)">Listo</button>
       </div>
         : selV && tool === 'sel' ? <div className="pselbar" onPointerDown={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
           <b>{selV.nombre}</b>

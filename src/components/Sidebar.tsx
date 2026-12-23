@@ -201,7 +201,7 @@ export function Casa() {
           <label className="lblsm">Techo</label>
           <Seg value={v.techo} options={v.poly ? ROOF.filter(([k]) => k !== 'cuatro_aguas' || figuraConvexa(v)).map(([k, n]) => [k, k === 'cuatro_aguas' ? 'Por lados' : n] as [RoofType, string]) : ROOF} onChange={techo => setVol(v.id, { techo })} />
           {v.poly && !figuraConvexa(v) && <p className="note">Con planta en L, U u otra no convexa no hay techo por lados: divídela en figuras convexas (cada una con su techo) o usa 1 o 2 aguas.</p>}
-          {v.poly && v.techo === 'cuatro_aguas' && <p className="note">Cada lado es alero (con su faldón y su pendiente) o hastial: elígelo en <b>Editar medidas</b>. Así se arman limatesas, faldones triangulares o un hastial en un extremo.</p>}
+          {v.poly && v.techo === 'cuatro_aguas' && <p className="note">Cada lado es alero (con su faldón y su pendiente) o hastial: doble clic en la figura en el plano y clic en la medida de ese lado. Así se arman limatesas, faldones triangulares o un hastial en un extremo.</p>}
           {v.poly && (v.techo === 'una_agua' || v.techo === 'dos_aguas') && <div className="quick"><span>{v.techo === 'una_agua' ? 'Baja hacia el:' : 'Faldones al:'}</span>
             {([['N', 0], ['E', 90], ['S', 180], ['O', 270]] as [string, number][]).map(([n, a]) => (
               <button key={n} className={Math.round(v.rot) === a ? 'on' : ''} onClick={() => orientarTecho(v.id, a)}>{n}</button>))}
