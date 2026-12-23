@@ -35,6 +35,9 @@ npx vercel dev       # incluye la función /api/pvgis
    (Build: `npm run build`, Output: `dist`). La carpeta `api/` se publica como función serverless.
 3. Cada `git push` a `main` vuelve a publicar.
 
+## Nube
+Los proyectos se pueden compartir con Supabase. Los pasos están en `supabase/README.md`.
+
 ## Estructura
 - `src/engine/engine.ts`  — sol (NOAA), cielo despejado, intersecciones, sombra por celda, modelo bypass.
 - `src/engine/project.ts` — modelo del proyecto, geometría de la casa y techos, campos, obstáculos, distancias.

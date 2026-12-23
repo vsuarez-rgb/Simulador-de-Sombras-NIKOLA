@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import ImportarPlano from './components/ImportarPlano';
 import Logo from './components/Logo';
+import Nube from './nube/Nube';
 import PlanEditor from './components/PlanEditor';
 import Results, { rowsToCsv, useRows } from './components/Results';
 import ReportButton from './components/ReportButton';
@@ -156,7 +157,7 @@ function Header() {
     // la foto del plano puede mostrar la casa del cliente: solo va en el archivo si el usuario lo decide (con el unilineal)
     const que = [project.plano?.foto && 'la foto aérea', project.plano?.unilineal && 'la hoja del unilineal'].filter(Boolean).join(' y ');
     const foto = !!que && confirm(`¿Incluir ${que} del plano en el archivo?\n\nAceptar: sí (pesa más). Cancelar: no.`);
-    download(`${safe}.sombras.json`, JSON.stringify(foto ? await conFoto(project) : project, null, 2), 'application/json');
+    download(`${safe}.sombras.json`, JSON.stringify({ ...(foto ? await conFoto(project) : project), id: undefined }, null, 2), 'application/json');
   };
   const safe = project.nombre.replace(/[^\w\-áéíóúñ ]/gi, '').trim() || 'proyecto';
   return (
@@ -170,6 +171,7 @@ function Header() {
       <button className="btn sec sm ic" disabled={!nPast} onClick={undo} title="Deshacer (Ctrl+Z)" aria-label="Deshacer">↶</button>
       <button className="btn sec sm ic" disabled={!nFuture} onClick={redo} title="Rehacer (Ctrl+Y)" aria-label="Rehacer">↷</button>
       <button className="btn pri sm" onClick={() => useStore.getState().set({ importar: true })} title="Crea la distribución de paneles a partir del PDF del plano">Importar plano</button>
+      <Nube />
       <button className="btn sec sm" onClick={() => file.current?.click()}>Abrir</button>
       <button className="btn sec sm" onClick={() => void guardar()}>Guardar</button>
       <button className="btn sec sm" onClick={() => download(`${safe}-${mode}.csv`, rowsToCsv(mode, rows), 'text/csv')} title="Exportar la tabla de resultados por panel">CSV</button>
