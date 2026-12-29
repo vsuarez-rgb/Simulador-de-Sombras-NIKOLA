@@ -3,7 +3,7 @@
 // pérdidas e inclinación óptima) con el mismo sol, transposición, IAM, celda y temperatura que la simulación completa.
 import { computeStep, D2R, diffuseShading, type Horizonte, type Layout, type V3 } from './engine';
 import { cellTempPvsyst, fitCell, uniformMpp, type ModuleElec } from './electrical';
-import type { Weather } from './project';
+import type { PerfilHorizonte, UC_MONTAJE, Weather } from './project';
 import { climaMensual, stepOpts, weatherSteps, type ClimaMes, type SimParams, type Step } from './sim';
 
 export interface EntradaRapida {
@@ -37,6 +37,8 @@ export interface ResultadoRapido {
 export interface Optimo {
   /** inclinación con más irradiación anual para el azimut elegido, y con cualquier azimut */
   tilt: number; gti: number; mejorAz: number; mejorTilt: number; mejorGti: number; horizontal: number;
+  /** inclinaciones [mín, máx] que pierden menos de 1 % frente a la óptima */
+  rango: [number, number];
   /** irradiación anual (kWh/m²) para cada grado de inclinación, de 0 a TILT_BUSCA, con el azimut elegido */
   curva: number[];
 }
@@ -67,7 +69,7 @@ export function orientacionOptima(sp: SimParams, steps: Step[], az: number): Opt
       const g2 = irradiacion(sp, steps, a + da, t2); if (g2 > g + 1e-6) { g = g2; a += da; t = t2; sigue = true; }
     }
   }
-  return { tilt, gti, mejorAz: ((a % 360) + 360) % 360, mejorTilt: t, mejorGti: g, horizontal: curva[0], curva };
+  return { tilt, gti, mejorAz: ((a % 360) + 360) % 360, mejorTilt: t, mejorGti: g, horizontal: curva[0], rango: [curva.findIndex(x => x >= 0.99 * gti), curva.length - 1 - [...curva].reverse().findIndex(x => x >= 0.99 * gti)], curva };
 }
 
 export function simularRapido(e: EntradaRapida, w: Weather, horizonte: Horizonte | null): ResultadoRapido {
@@ -91,4 +93,14 @@ export function simularRapido(e: EntradaRapida, w: Weather, horizonte: Horizonte
     entrada, cadena: vs.map(([k, v], i) => { const a = i ? vs[i - 1][1] : entrada; return { k, v, perd: a > 0 ? 1 - v / a : 0 }; }),
     optimo: orientacionOptima(sp, steps, e.az),
   };
+}
+
+/** Datos escritos en la simulación de generación (porcentajes, no fracciones). */
+export interface FormGeneracion { coord: string; kwp: number; panel: string; montaje: keyof typeof UC_MONTAJE; az: number; tilt: number; optima: boolean; dc: number; inv: number; ac: number; disp: number }
+/** Simulación de generación guardada en el proyecto: lo escrito y el último resultado. */
+export interface Generacion {
+  v: 1; f: FormGeneracion; origen: 'pvgis' | 'archivo';
+  out: { f: FormGeneracion; e: EntradaRapida; r: ResultadoRapido; clima: string; horizonte: PerfilHorizonte | null } | null;
+  /** el simulador de sombras ya recibió estos datos */
+  pasado?: boolean;
 }

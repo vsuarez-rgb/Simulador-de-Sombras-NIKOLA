@@ -30,6 +30,13 @@ describe('simulación rápida', () => {
     expect(r.optimo.mejorGti).toBeGreaterThanOrEqual(r.optimo.gti - 1e-6);
     expect(r.optimo.horizontal).toBeCloseTo(simularRapido({ ...base, tilt: 0 }, w, hz).anual.gti, 0);
   });
+  it('el rango recomendado pierde menos de 1 % y un grado más allá pierde más', () => {
+    const { curva, gti, rango: [a, b], tilt } = r.optimo;
+    expect(a).toBeLessThan(tilt); expect(b).toBeGreaterThan(tilt);
+    for (const t of [a, b]) expect(curva[t]).toBeGreaterThanOrEqual(0.99 * gti);
+    for (const t of [a - 1, b + 1]) expect(curva[t]).toBeLessThan(0.99 * gti);
+  });
+  it('los kWh/kWp no dependen de la potencia pedida', () => { expect(simularRapido({ ...base, kwp: 100 }, w, hz).anual.esp).toBeCloseTo(r.anual.esp, 6); });
   it('mirando al este conviene menos inclinación, y al sur el óptimo es casi horizontal', () => {
     expect(simularRapido({ ...base, az: 90 }, w, hz).optimo.tilt).toBeLessThan(r.optimo.tilt);
     expect(simularRapido({ ...base, az: 180 }, w, hz).optimo.tilt).toBe(0);

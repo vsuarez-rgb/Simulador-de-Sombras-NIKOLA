@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import Generacion from './components/Generacion';
 import ImportarPlano from './components/ImportarPlano';
+import { Elegir, Proyectos } from './components/Inicio';
 import Logo from './components/Logo';
 import PlanEditor from './components/PlanEditor';
 import Results, { rowsToCsv, useRows } from './components/Results';
 import ReportButton from './components/ReportButton';
 import Resizer from './components/Resizer';
-import SimRapida from './components/SimRapida';
 import Sidebar from './components/Sidebar';
 import { Seg } from './components/ui';
 import Viewer, { camBus } from './components/Viewer';
 import type { Project } from './engine/project';
+import { irASombras } from './generacion';
 import { conFoto, sacarFoto } from './plano/fondo';
 import { daySummary, hhmm, MESES } from './sim/sunpath';
 import { parseFecha, SimContext, useSim, useSimState } from './sim/useSim';
@@ -129,15 +131,29 @@ function Welcome() {
           <button className="btn pri" onClick={() => close(true)}>Comenzar</button>
           <button className="btn sec" onClick={() => { close(false); useStore.getState().loadExample(); }}>Explorar el ejemplo</button>
           <button className="btn sec" onClick={() => { close(false); set({ importar: true }); }}>Importar un plano</button>
-          <button className="btn sec" onClick={() => { close(false); set({ rapida: true }); }}>Simulación rápida</button>
         </div>
       </div>
     </div>
   );
 }
 
+/** Parte izquierda de la barra, común a todas las pantallas. */
+function Marca() {
+  const vista = useStore(s => s.vista), nombre = useStore(s => s.project.nombre), { set, setNombre } = useStore.getState();
+  return <>
+    <Logo />
+    {vista === 'inicio' ? <div className="ttl"><div className="lbl">SIMULADOR FV · v0.3</div></div> : <>
+      <button className="btn ter sm" onClick={() => set({ vista: 'inicio' })}>‹ Proyectos</button>
+      <input className="pname" value={nombre} onChange={e => setNombre(e.target.value)} aria-label="Nombre del proyecto" /></>}
+    {(vista === 'estimar' || vista === 'sombras') && <nav className="vistas" aria-label="Simulaciones">
+      <button className={vista === 'estimar' ? 'on' : ''} aria-current={vista === 'estimar' ? 'page' : undefined} onClick={() => set({ vista: 'estimar' })}>Generación</button>
+      <button className={vista === 'sombras' ? 'on' : ''} aria-current={vista === 'sombras' ? 'page' : undefined} onClick={() => { if (vista !== 'sombras') irASombras(); }}>Sombras</button>
+    </nav>}
+  </>;
+}
+
 function Header() {
-  const project = useStore(s => s.project), { setProject, setNombre } = useStore.getState(), mode = useStore(s => s.mode);
+  const project = useStore(s => s.project), { setProject } = useStore.getState(), mode = useStore(s => s.mode);
   const { rows } = useRows();
   const file = useRef<HTMLInputElement>(null);
   const [msg, setMsg] = useState('');
@@ -148,7 +164,7 @@ function Header() {
   const nPast = useStore(s => s.past.length), nFuture = useStore(s => s.future.length), { undo, redo } = useStore.getState();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || (e.target as HTMLElement | null)?.closest('input:not([type=range]):not([type=checkbox]),textarea') || useStore.getState().importar || useStore.getState().rapida) return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || (e.target as HTMLElement | null)?.closest('input:not([type=range]):not([type=checkbox]),textarea') || useStore.getState().importar) return;
       const k = e.key.toLowerCase();
       if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); } else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); redo(); }
     };
@@ -158,26 +174,22 @@ function Header() {
     // la foto del plano puede mostrar la casa del cliente: solo va en el archivo si el usuario lo decide (con el unilineal)
     const que = [project.plano?.foto && 'la foto aérea', project.plano?.unilineal && 'la hoja del unilineal'].filter(Boolean).join(' y ');
     const foto = !!que && confirm(`¿Incluir ${que} del plano en el archivo?\n\nAceptar: sí (pesa más). Cancelar: no.`);
-    download(`${safe}.sombras.json`, JSON.stringify(foto ? await conFoto(project) : project, null, 2), 'application/json');
+    download(`${safe}.sombras.json`, JSON.stringify({ ...(foto ? await conFoto(project) : project), id: undefined }, null, 2), 'application/json');
   };
   const safe = project.nombre.replace(/[^\w\-áéíóúñ ]/gi, '').trim() || 'proyecto';
   return (
     <header>
-      <Logo />
-      <div className="ttl"><div className="lbl">SIMULADOR DE SOMBRAS FV · v0.3</div>
-        <input className="pname" value={project.nombre} onChange={e => setNombre(e.target.value)} /></div>
+      <Marca />
       <div className="sp" />
       {msg && <span className="flash">{msg}</span>}
       <button className="btn ter sm" onClick={() => useStore.getState().set({ intro: true })} title="Ver cómo funciona el simulador">Ayuda</button>
       <button className="btn sec sm ic" disabled={!nPast} onClick={undo} title="Deshacer (Ctrl+Z)" aria-label="Deshacer">↶</button>
       <button className="btn sec sm ic" disabled={!nFuture} onClick={redo} title="Rehacer (Ctrl+Y)" aria-label="Rehacer">↷</button>
       <button className="btn pri sm" onClick={() => useStore.getState().set({ importar: true })} title="Crea la distribución de paneles a partir del PDF del plano">Importar plano</button>
-      <button className="btn sec sm" onClick={() => useStore.getState().set({ rapida: true })} title="Producción e inclinación óptima con los datos básicos del proyecto, sin dibujar la casa">Simulación rápida</button>
-      <button className="btn sec sm" onClick={() => file.current?.click()}>Abrir</button>
       <button className="btn sec sm" onClick={() => void guardar()}>Guardar</button>
       <button className="btn sec sm" onClick={() => download(`${safe}-${mode}.csv`, rowsToCsv(mode, rows), 'text/csv')} title="Exportar la tabla de resultados por panel">CSV</button>
       <ReportButton />
-      <button className="btn sec sm" onClick={() => { if (confirm('¿Crear un proyecto nuevo? Se perderán los cambios no guardados.')) { useStore.getState().resetStorage(); location.reload(); } }}>Nuevo</button>
+      <button className="btn sec sm" onClick={() => file.current?.click()}>Abrir</button>
       <input ref={file} type="file" accept=".json" hidden onChange={async e => {
         const f = e.target.files?.[0]; if (!f) return;
         try { const p = JSON.parse(await f.text()) as Project; if (p.version !== 2) throw new Error(); setProject(await sacarFoto(p)); flash('Proyecto cargado'); }
@@ -189,6 +201,12 @@ function Header() {
 }
 
 export default function App() {
+  const vista = useStore(s => s.vista), id = useStore(s => s.project.id);
+  if (vista === 'sombras') return <Sombras key={id} />;
+  return <><header><Marca /></header>{vista === 'inicio' ? <Proyectos /> : vista === 'proyecto' ? <Elegir /> : <Generacion key={id} />}</>;
+}
+
+function Sombras() {
   const sim = useSimState();
   const hideSide = useStore(s => s.hideSide), hideRes = useStore(s => s.hideRes);
   const sideW = useStore(s => s.sideW), resH = useStore(s => s.resH);
@@ -199,7 +217,6 @@ export default function App() {
       <Header />
       <Welcome />
       <ImportarPlano />
-      <SimRapida />
       <div className={'app' + (hideSide ? ' noside' : '')} style={{ '--side-px': `${sideW}px`, '--res-px': `${resH}px` } as CSSProperties}>
         <Sidebar />
         {!hideSide && <Resizer kind="side" />}

@@ -2,6 +2,7 @@
 import { compatibilidad, ETA_INV_SUPUESTA, INV_DEFAULT, invById, vocCold, OPT_DEFAULT, OPTIMIZADORES, PANEL_DEFAULT, panelById, panelSpec, type Compat, type OptimizerSpec } from './catalog';
 import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from './electrical';
 import { add, boxPrim, D2R, mul, sub, triPrim, type Horizonte, type Layout, type Module, type Prim, type Table, type V3 } from './engine';
+import type { Generacion } from './rapida';
 
 export type RoofType = 'plano' | 'una_agua' | 'dos_aguas' | 'cuatro_aguas';
 /** Geometría de un cuerpo rectangular con techo (casa, ampliación, quincho…). */
@@ -169,6 +170,8 @@ export interface Site {
 /** Horizonte lejano con su origen y el punto para el que se calculó. */
 export interface PerfilHorizonte extends Horizonte { fuente: string; lat: number; lon: number }
 export interface Project {
+  /** identifica al proyecto en la nube; lo pone el estado de la app, no viene en los archivos exportados */
+  id?: string;
   version: 2; nombre: string; site: Site; modulo: ModuleSpec;
   volumes: Volume[];
   /** @deprecated formato anterior, se convierte a `volumes` al cargar. */
@@ -178,6 +181,8 @@ export interface Project {
   cables: Cable[];
   /** proyecto creado desde un plano: origen de cada dato, supuestos por confirmar y foto de fondo */
   plano?: PlanoInfo;
+  /** simulación de generación: previa a la distribución de paneles y sin sombras */
+  generacion?: Generacion;
 }
 /** De dónde sale un dato: leído del plano, deducido del dibujo, estándar supuesto o puesto por el usuario. */
 export type Origen = 'plano' | 'calculado' | 'supuesto' | 'usuario';

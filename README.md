@@ -37,6 +37,8 @@ npx vercel dev       # incluye la función /api/pvgis
 
 ## Estructura
 - `src/engine/engine.ts`  — sol (NOAA), cielo despejado, intersecciones, sombra por celda, modelo bypass.
+- `src/proyectos.ts` — lista de proyectos del navegador (IndexedDB); pantallas en `src/components/Inicio.tsx`.
+- `src/engine/rapida.ts` — simulación de generación (sin sombras), previa a distribuir los paneles; pantalla en `src/components/Generacion.tsx`.
 - `src/engine/project.ts` — modelo del proyecto, geometría de la casa y techos, campos, obstáculos, distancias.
 - `src/engine/electrical.ts` — curvas IV, bypass, strings, MPPT, optimizadores, análisis marginal.
 - `src/engine/weather.ts` — lectura de archivos de clima y alineación horaria.

@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useStore } from '../../store';
 import { blockRoofHeight, buildLayout, defaultProject, figuraMundo, insideBlock, VOL_TEMPLATES, type Project } from '../project';
+import type { Generacion } from '../rapida';
 
 const S = () => useStore.getState();
 const proyecto = (): Project => ({
@@ -20,6 +21,28 @@ const proyecto = (): Project => ({
 
 describe('store · diseño', () => {
   beforeEach(() => S().setProject(proyecto()));
+
+  it('los campos nuevos con estructura parten con la inclinación de la simulación de generación', () => {
+    const f = { montaje: 'techoInclinada', az: 300, tilt: 27 };
+    S().setProject({ ...proyecto(), volumes: proyecto().volumes.filter(v => v.id !== 'B'), fields: [], generacion: { f, out: { f } } as unknown as Generacion });
+    S().addField('techo', 'A'); S().addField('suelo');
+    const [t, g] = S().project.fields;
+    expect([t.tilt, t.rango, t.azim]).toEqual([27, '15-30', 0]); expect([g.tilt, g.azim]).toEqual([27, -60]);
+    expect(buildLayout(S().project).fieldInfo.flatMap(x => x.avisos)).toEqual([]);
+  });
+  it('reemplazar un proyecto con diseño crea otro; uno sin nada dibujado se completa y conserva su generación', () => {
+    const id = S().project.id, g = { f: {}, out: null } as unknown as Generacion;
+    S().setProject(proyecto()); expect(S().project.id).not.toBe(id);
+    S().undo(); expect(S().project.id).toBe(id);
+    S().abrirProyecto({ ...defaultProject(), id: 'n', nombre: 'ON 1', generacion: g });
+    expect([S().vista, S().past.length]).toEqual(['proyecto', 0]);
+    S().setProject(proyecto()); expect([S().project.id, S().project.generacion]).toEqual(['n', g]);
+  });
+  it('deshacer no toca la simulación de generación', () => {
+    const g = { f: {}, out: null } as unknown as Generacion;
+    S().moveVol('A', 5, 0); S().setGeneracion(g); S().undo();
+    expect(S().project.volumes[0].x).toBe(0); expect(S().project.generacion).toBe(g);
+  });
 
   it('mover un volumen arrastra lo apilado encima y sus campos', () => {
     S().moveVol('A', 5, -3);

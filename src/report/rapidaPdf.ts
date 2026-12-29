@@ -10,7 +10,7 @@ import { DIAS, dms, isoDia, MESES, num, pct, rumbo } from './fmt';
 import { LOGO_AZUL } from './logo';
 import { cargarFuentes } from './renderPdf';
 
-export interface DatosRapida { nombre: string; montaje: string; panel: string; cantidad: number; e: EntradaRapida; r: ResultadoRapido; clima: string; horizonte: boolean; fecha: Date; version: string; commit: string }
+export interface DatosRapida { nombre: string; montaje: string; panel: string; e: EntradaRapida; r: ResultadoRapido; clima: string; horizonte: boolean; fecha: Date; version: string; commit: string }
 export const NOMBRE_ETAPA: Record<EtapaRapida, string> = {
   horizonte: 'Horizonte lejano (cerros)', reflexion: 'Reflexión en el vidrio', modulo: 'Conversión en los módulos (temperatura y luz baja)', dc: 'Otras pérdidas DC (suciedad, mismatch, cables)',
   inversor: 'Inversor', ac: 'Cables y transformador AC', disponibilidad: 'Disponibilidad',
@@ -22,7 +22,7 @@ const W = 595.28, H = 841.89, MX = 42.64, CW = 510;
 export async function rapidaPdf(d: DatosRapida): Promise<jsPDF> {
   const doc = new jsPDF({ unit: 'pt', format: 'a4', compress: true }), { e, r } = d, A = r.anual;
   await cargarFuentes(doc);
-  doc.setProperties({ title: `Simulación rápida · ${d.nombre}`, author: 'Nikola Chile', creator: `Simulador Nikola v${d.version}` });
+  doc.setProperties({ title: `Simulación de generación · ${d.nombre}`, author: 'Nikola Chile', creator: `Simulador Nikola v${d.version}` });
   let y = 74;
   const font = (fam: 'Montserrat' | 'Poppins', st: 'normal' | 'bold', size: number, color: string) => { doc.setFont(fam, st); doc.setFontSize(size); doc.setTextColor(color); };
   const dibuja = async (s: string, x: number, y0: number, w?: number) => {
@@ -42,7 +42,7 @@ export async function rapidaPdf(d: DatosRapida): Promise<jsPDF> {
     y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 10;
   };
 
-  font('Montserrat', 'bold', 18, C.oscuro); doc.text('Estimación de producción FV', MX, y + 14); y += 24;
+  font('Montserrat', 'bold', 18, C.oscuro); doc.text('Simulación de generación FV', MX, y + 14); y += 24;
   font('Montserrat', 'normal', 11, C.azul); for (const l of doc.splitTextToSize(d.nombre, CW) as string[]) { doc.text(l, MX, y + 10); y += 14; }
   y += 6;
   const kw = (CW - 24) / 4;
@@ -55,12 +55,12 @@ export async function rapidaPdf(d: DatosRapida): Promise<jsPDF> {
   y += 70;
   const y0 = y, m = (CW - 12) / 2, i2 = [0, 1];
   tabla(['Emplazamiento', ''], [['Latitud', dms(e.lat, 'N', 'S')], ['Longitud', dms(e.lon, 'E', 'O')], ['Temperatura media', A.ta == null ? 'Sin dato' : `${num(A.ta, 1)} °C`], ['Horizonte lejano', d.horizonte ? 'PVGIS (modelo de elevación)' : 'No se pudo cargar'], ['Radiación', d.clima]], MX, m, i2); const yA = y; y = y0;
-  tabla(['Sistema', ''], [['Potencia', `${num(e.kwp, 2)} kWp${d.cantidad ? ` (${d.cantidad} paneles)` : ''}`], ['Panel', d.panel], ['Montaje', d.montaje], ['Orientación', rumbo(e.az)], ['Inclinación', `${num(e.tilt, e.tilt % 1 ? 1 : 0)}°`]], MX + m + 12, m, i2); y = Math.max(y, yA);
+  tabla(['Sistema', ''], [['Potencia', `${num(e.kwp, 2)} kWp`], ['Panel', d.panel], ['Montaje', d.montaje], ['Orientación', rumbo(e.az)], ['Inclinación', `${num(e.tilt, e.tilt % 1 ? 1 : 0)}°`]], MX + m + 12, m, i2); y = Math.max(y, yA);
   titulo('Producción mes a mes');
   y += (await dibuja(produccionSvg({ mes: r.esp, anual: A.esp }, { mes: r.pr, anual: A.pr }), MX, y)) + 8;
   titulo('Inclinación óptima');
   y += (await dibuja(inclinacionSvg(r.optimo.curva, e.tilt, r.optimo.tilt), MX, y)) + 6;
-  parrafo(`Para paneles que miran a ${rumbo(e.az)}, la mayor irradiación anual se logra con ${r.optimo.tilt}°. Si se pudiera elegir también la orientación, lo mejor sería ${rumbo(r.optimo.mejorAz)} con ${r.optimo.mejorTilt}°: ${num(r.optimo.mejorGti)} kWh/m² al año, ${pct(r.optimo.mejorGti / A.gti - 1)} más que la opción elegida.`);
+  parrafo(`Para paneles que miran a ${rumbo(e.az)}, la mayor irradiación anual se logra con ${r.optimo.tilt}°. Entre ${r.optimo.rango[0]}° y ${r.optimo.rango[1]}° se pierde menos de 1 %. Si se pudiera elegir también la orientación, lo mejor sería ${rumbo(r.optimo.mejorAz)} con ${r.optimo.mejorTilt}°: ${num(r.optimo.mejorGti)} kWh/m² al año, ${pct(r.optimo.mejorGti / A.gti - 1)} más que la opción elegida.`);
 
   doc.addPage(); y = 74;
   titulo('Clima y energía por mes');
@@ -77,7 +77,7 @@ export async function rapidaPdf(d: DatosRapida): Promise<jsPDF> {
   parrafo('Es una estimación por simulación: la producción real varía con el clima de cada año, la instalación y la mantención. No constituye una garantía de generación.');
   const n = doc.getNumberOfPages();
   for (let i = 1; i <= n; i++) {
-    doc.setPage(i); await dibuja(LOGO_AZUL, MX - 2, 22, 84); font('Montserrat', 'normal', 8, C.gris); doc.text('Simulación rápida', W - MX, 39, { align: 'right' });
+    doc.setPage(i); await dibuja(LOGO_AZUL, MX - 2, 22, 84); font('Montserrat', 'normal', 8, C.gris); doc.text('Simulación de generación', W - MX, 39, { align: 'right' });
     doc.setDrawColor(C.am); doc.setLineWidth(1.2); doc.line(MX, 56, W - MX, 56);
     font('Poppins', 'normal', 7, C.gris); doc.text(`© Nikola Chile · ${isoDia(d.fecha)} · Simulador v${d.version} (${d.commit}) · página ${i} de ${n}`, W / 2, H - 25, { align: 'center' });
   }

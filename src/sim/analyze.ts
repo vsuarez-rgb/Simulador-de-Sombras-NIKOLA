@@ -1,5 +1,5 @@
 // Lanzar los análisis de Día / Año en el Web Worker (lo usan el paso "Simular" y el panel de resultados).
-import type { PerfilHorizonte, Weather } from '../engine/project';
+import type { PerfilHorizonte, Project, Weather } from '../engine/project';
 import type { DayResult, YearResult } from '../engine/sim';
 import type { EscenariosInforme } from '../engine/escenarios';
 import type { RecResult } from '../engine/recommend';
@@ -57,7 +57,8 @@ function params() {
 
 // Al terminar, el visor pasa solo al mapa de color del análisis. Si la geometría cambió mientras se
 // calculaba, el resultado nace desactualizado; el otro análisis, si estaba desactualizado, se descarta.
-function done(patch: { day: DayResult } | { yearRes: YearResult }, mode: Mode, p0: unknown) {
+function done(patch: { day: DayResult } | { yearRes: YearResult }, mode: Mode, p0: Project) {
+  if (useStore.getState().project.id !== p0.id) return; // se abrió otro proyecto mientras se calculaba
   const st = useStore.getState(), other = mode === 'dia' ? { yearRes: null } : { day: null };
   st.set({ ...patch, ...(st.stale ? other : {}), mode, stale: st.project !== p0 });
 }
@@ -93,7 +94,7 @@ export async function analyzeRec({ lay, fdiff, es }: Ctx) {
   try {
     const clima = await climaAnual();
     const res = await runWorker<RecResult>({ job: 'recomendar', lay, fdiff, sp, es, y, clima, umbral: p0.elec.umbral }, f => set({ busy: f }));
-    set({ rec: { ...res, keys: res.pasos.map(x => lay.modules[x.mi].key) }, recStale: useStore.getState().project !== p0 });
+    if (useStore.getState().project.id === p0.id) set({ rec: { ...res, keys: res.pasos.map(x => lay.modules[x.mi].key) }, recStale: useStore.getState().project !== p0 });
   } catch (e) { set({ error: String((e as Error).message) }); } finally { set({ busy: null }); }
 }
 

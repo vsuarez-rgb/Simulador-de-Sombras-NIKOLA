@@ -1,5 +1,7 @@
 import { create } from 'zustand';
-import { figuraDesde, figuraMundo, frenteSugerido, type LadoTecho, assignToString, buildLayout, defaultProject, fillStrings, stringsOf, type StringCfg, exampleProject, fieldVolume, insideBlock, rangoDe, keepOnRoof, pitchedFace, freePitch, tableSize, fieldOrientation, structureOnRoof, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, type ElecConfig, type ElecTool, type PerdidasSistema, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor, editado, LADERA_PEND, type FotoFondo } from './engine/project';
+import { figuraDesde, figuraMundo, frenteSugerido, type LadoTecho, assignToString, buildLayout, defaultProject, fillStrings, stringsOf, type StringCfg, exampleProject, fieldVolume, insideBlock, rangoDe, keepOnRoof, pitchedFace, freePitch, tableSize, fieldOrientation, structureOnRoof, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, TILT_MAX, type ElecConfig, type ElecTool, type PerdidasSistema, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor, editado, LADERA_PEND, type FotoFondo } from './engine/project';
+import type { Generacion } from './engine/rapida';
+import { guardarEnLista, listarProyectos } from './proyectos';
 import type { RecResult } from './engine/recommend';
 import type { DayResult, YearResult } from './engine/sim';
 
@@ -15,7 +17,7 @@ export type ColorBy = 'celda' | 'panel' | 'propia' | 'costo';
 /** Herramientas del plano: mover, rectángulo o figura. */
 export type PlanTool = 'sel' | 'rect' | 'poly';
 
-const KEY = 'nikola-sombras-v2', MAX_UNDO = 100;
+const KEY = 'nikola-sombras-v2', KEY_FECHA = 'nikola-sombras-v2-fecha', MAX_UNDO = 100;
 /** Tamaño (px) de la barra lateral y del panel de resultados: límites y valor original. */
 export const PANEL_SIZE = { side: { min: 240, max: 640, def: 280 }, res: { min: 110, max: 900, def: 230 } };
 type PanelKind = keyof typeof PANEL_SIZE;
@@ -24,10 +26,18 @@ function loadSize(k: PanelKind): number {
   const { min, max, def } = PANEL_SIZE[k];
   try { const v = Number(localStorage.getItem(sizeKey(k))); return v >= min && v <= max ? v : def; } catch { return def; }
 }
-function load(): Project {
+/** UUID al azar. `crypto.randomUUID` no existe al abrir la app por http desde otro equipo de la red. */
+export function nuevoId(): string {
+  const b = crypto.getRandomValues(new Uint8Array(16)); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+  return [...b].map(x => x.toString(16).padStart(2, '0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-');
+}
+function load(): Project { const p = leerLocal(); return p.id ? p : { ...p, id: nuevoId() }; }
+function leerLocal(): Project {
   try { const s = localStorage.getItem(KEY); if (s) { const p = JSON.parse(s); if (p.version === 2) return migrate(p); } } catch { /* sin almacenamiento */ }
   return defaultProject();
 }
+/** Un proyecto recién creado que nadie ha tocado: no se guarda en la lista. */
+export const sinNada = (p: Project) => p.nombre === 'Proyecto nuevo' && !p.generacion && !p.volumes.length && !p.fields.length && !p.obstacles.length;
 const year = new Date().getFullYear();
 
 interface State {
@@ -51,11 +61,10 @@ interface State {
   /** recomendación de optimizadores (con las claves de los módulos) y si quedó desactualizada */
   rec: (RecResult & { keys: string[] }) | null; recStale: boolean;
   pvgisCache: { key: string; w: Weather } | null;
-  resetStorage: () => void;
   /** Ventana «Importar plano» abierta. */
   importar: boolean;
-  /** Ventana «Simulación rápida» abierta. */
-  rapida: boolean;
+  /** Pantalla: lista de proyectos, elección dentro de un proyecto, simulación de generación o de sombras. */
+  vista: Vista;
   /** Deshacer / rehacer: hasta 100 cambios; una edición continua (arrastre, escribir) cuenta como uno. */
   past: Project[]; future: Project[]; undo: () => void; redo: () => void;
   /** Da por bueno un supuesto del plano importado. */
@@ -63,7 +72,15 @@ interface State {
   /** Da vuelta 180° hacia dónde baja un techo de un agua o hacia dónde mira un campo, sin mover los módulos ni cambiarlos de string. */
   invertir: (sel: { kind: 'vol' | 'field'; id: string }) => void;
   setFoto: (f: Partial<FotoFondo>) => void;
-  setProject: (p: Project) => void;
+  /** Reemplaza el proyecto. Sin `id` queda como uno nuevo, salvo que el actual no tenga nada dibujado: ahí se completa ese. */
+  setProject: (p: Project, id?: string) => void;
+  /** Abre un proyecto de la lista (o uno nuevo) desde cero: sin resultados ni historial del anterior. */
+  abrirProyecto: (p: Project) => void;
+  /** Descarta el proyecto en pantalla (se eliminó de la lista). */
+  olvidarProyecto: () => void;
+  /** Guarda sin esperar; false si el navegador no permite guardar en la lista. */
+  guardarAhora: () => Promise<boolean>;
+  setGeneracion: (g: Generacion) => void;
   setNombre: (nombre: string) => void;
   setSite: (s: Partial<Site>) => void;
   setModulo: (m: Partial<ModuleSpec>) => void;
@@ -196,8 +213,13 @@ export const useStore = create<State>((set, get) => {
   // Guardado diferido: al escribir en los campos el proyecto cambia muy seguido y serializarlo
   // (con el archivo de clima incluido) cada vez trabaría la interfaz.
   let saveT: ReturnType<typeof setTimeout> | undefined;
-  const save = () => { clearTimeout(saveT); saveT = undefined; try { localStorage.setItem(KEY, JSON.stringify(get().project)); } catch { /* */ } };
-  if (typeof window !== 'undefined') window.addEventListener('beforeunload', () => { if (saveT) save(); });
+  // El proyecto en pantalla va a localStorage (es inmediato, también al cerrar la pestaña) y a la lista de proyectos.
+  const save = async () => {
+    clearTimeout(saveT); saveT = undefined; const p = get().project, t = Date.now();
+    try { localStorage.setItem(KEY, JSON.stringify(p)); localStorage.setItem(KEY_FECHA, String(t)); } catch { /* */ }
+    return sinNada(p) || guardarEnLista(p, t);
+  };
+  if (typeof window !== 'undefined') window.addEventListener('beforeunload', () => { if (saveT) void save(); });
   // Los resultados de Día/Año se conservan (y el visor mantiene su mapa de color) hasta que se vuelva
   // a analizar; si la geometría o la configuración cambia quedan marcados como desactualizados.
   /** La recomendación depende de todo menos de qué optimizadores asignó el usuario. */
@@ -211,7 +233,9 @@ export const useStore = create<State>((set, get) => {
     if (!seguido) set({ past: [...st.past, st.project].slice(-MAX_UNDO), future: [] });
     else if (st.future.length) set({ future: [] });
   };
-  const volverA = (project: Project, past: Project[], future: Project[]) => {
+  const volverA = (project0: Project, past: Project[], future: Project[]) => {
+    // deshacer es del diseño: no toca la simulación de generación del mismo proyecto
+    const act = get().project, project = act.id === project0.id && act.generacion !== project0.generacion ? { ...project0, generacion: act.generacion } : project0;
     ultimo = 0; clearTimeout(saveT); saveT = setTimeout(save, 400);
     const st = get(), sel = st.sel, existe = !sel || (sel.kind === 'vol' ? project.volumes : sel.kind === 'field' ? project.fields : project.obstacles).some(x => x.id === sel.id);
     set({ project, past, future, sel: existe ? sel : null, selModule: -1, stale: st.stale || !!(st.day || st.yearRes), recStale: st.recStale || !!st.rec });
@@ -230,7 +254,7 @@ export const useStore = create<State>((set, get) => {
   const anotarPlano = (project: Project) => { anotar(true); clearTimeout(saveT); saveT = setTimeout(save, 400); set({ project }); };
 
   return {
-    project: load(), past: [], future: [], importar: false, rapida: false,
+    project: load(), past: [], future: [], importar: false, vista: 'inicio',
     undo: () => { const { past, future, project } = get(); if (past.length) volverA(past[past.length - 1], past.slice(0, -1), [project, ...future]); },
     redo: () => { const { past, future, project } = get(); if (future.length) volverA(future[0], [...past, project], future.slice(1)); },
     confirmar: id => { const p = get().project, x = p.plano?.pendientes.find(q => q.id === id); if (x) anotarPlano({ ...p, plano: { ...editado(p, x.claves).plano!, pendientes: p.plano!.pendientes.filter(q => q.id !== id) } }); },
@@ -253,8 +277,25 @@ export const useStore = create<State>((set, get) => {
     setPanelSize: (k, px) => { set(k === 'side' ? { sideW: px } : { resH: px }); try { localStorage.setItem(sizeKey(k), String(px)); } catch { /* */ } },
     hideSide: false, hideRes: false, intro: (() => { try { return !localStorage.getItem('nikola-sombras-intro'); } catch { return false; } })(), colorBy: 'celda', stale: false, rec: null, recStale: false,
     day: null, yearRes: null, busy: null, error: null, pvgisCache: null,
-    resetStorage: () => { clearTimeout(saveT); saveT = undefined; try { localStorage.removeItem(KEY); } catch { /* */ } },
-    setProject: p => { touch(migrate(p), true); set({ sel: null, selModule: -1, activeString: null }); },
+    setProject: (p, id) => {
+      if (saveT) void save(); // lo último del proyecto que se deja
+      const a = get().project, seguir = !id && !a.volumes.length && !a.fields.length, m = migrate(p);
+      touch({ ...m, id: id ?? (seguir ? a.id : nuevoId()), ...(seguir && !m.generacion && a.generacion ? { generacion: a.generacion } : {}) }, true);
+      set({ vista: 'sombras', sel: null, selModule: -1, activeString: null });
+    },
+    abrirProyecto: p => {
+      if (saveT) void save();
+      ultimo = 0;
+      set({ project: { ...migrate(p), id: p.id ?? nuevoId() }, past: [], future: [], vista: 'proyecto', tab: 'casa', mode: 'instante', instanteVisto: false, sel: null, selModule: -1, activeString: null, groundPoint: null, panelTarget: '',
+        day: null, yearRes: null, stale: false, rec: null, recStale: false, error: null, clima: p.clima ? 'archivo' : 'despejado' });
+      void save();
+    },
+    olvidarProyecto: () => {
+      clearTimeout(saveT); saveT = undefined; try { localStorage.removeItem(KEY); localStorage.removeItem(KEY_FECHA); } catch { /* */ }
+      set({ project: { ...defaultProject(), id: nuevoId() }, past: [], future: [], sel: null, selModule: -1, activeString: null, day: null, yearRes: null, stale: false, rec: null, recStale: false });
+    },
+    guardarAhora: save,
+    setGeneracion: generacion => { clearTimeout(saveT); saveT = setTimeout(save, 400); set({ project: { ...get().project, generacion } }); },
     setNombre: nombre => { clearTimeout(saveT); saveT = setTimeout(save, 400); set({ project: { ...get().project, nombre } }); },
     setSite: s => touch(editado({ ...get().project, site: { ...get().project.site, ...s } }, ['site'])),
     setModulo: m => touch(editado({ ...get().project, modulo: { ...get().project.modulo, ...m } }, ['modulo'])),
@@ -323,7 +364,7 @@ export const useStore = create<State>((set, get) => {
     },
     editVol: null,
     casaView: 'plano', planTool: 'sel', planTipo: 'casa',
-    loadExample: () => { const st = get(); st.setProject(exampleProject()); goStep('casa'); },
+    loadExample: () => { const st = get(); st.setProject(exampleProject(), nuevoId()); goStep('casa'); },
     addVolRect: (t, r) => {
       const p = get().project, n = p.volumes.filter(v => v.tipo === t).length;
       const v: Volume = { ...VOL_TEMPLATES[t], id: uid(), x: r2(r.x), y: r2(r.y), rot: norm360(r.rot), ancho: r2(r.ancho), fondo: r2(r.fondo) };
@@ -424,6 +465,14 @@ export const useStore = create<State>((set, get) => {
         filas: FIELD_NEW.filas, mods: FIELD_NEW.mods, enAlto: 1, orient: 'V', pitch: 4.5, altura: 0.6,
         ...(v ? { vol: v.id, ...clean(spotFor(v, p.site.lat, p.modulo, undefined, FIELD_NEW)) } : {}),
       };
+      // inclinación de la simulación de generación (en el suelo, también la orientación; en un techo plano se conserva la del edificio)
+      const gen = p.generacion?.out?.f;
+      if (gen && gen.montaje !== 'coplanar' && f.montaje === 'inclinada' && !pitchedFace(p, f)) {
+        f.tilt = Math.min(TILT_MAX, Math.round(gen.tilt)); f.rango = rangoDe(f.tilt);
+        if (!v) f.azim = norm180(gen.az);
+        const { L } = tableSize(p, f), pitch = Math.ceil(freePitch(L, f.tilt, f.azim) * 100) / 100;
+        if (v) { f.pitch = pitch; f.filas = Math.max(1, Math.min(f.filas, Math.floor((v.fondo - 0.6 - L * Math.cos((f.tilt * Math.PI) / 180)) / pitch) + 1)); Object.assign(f, keepOnRoof(p, f)); } else f.pitch = Math.max(f.pitch, pitch);
+      }
       touch({ ...p, fields: [...p.fields, f] }); set({ sel: { kind: 'field', id: f.id }, tab: 'paneles' });
     },
     mountField: (id, volId) => {
@@ -570,10 +619,25 @@ function spotFor(v: Volume, lat: number, m: ModuleSpec, orient?: 'V' | 'H', max 
 // la preferencia de mostrar la trayectoria del sol se recuerda entre sesiones
 useStore.subscribe((s, prev) => { if (s.showSunPath !== prev.showSunPath) try { localStorage.setItem('nikola-sombras-sol', s.showSunPath ? '1' : '0'); } catch { /* */ } });
 
+/**
+ * Al partir, el proyecto de localStorage pasa a la lista si no está en ella o si es más nuevo (la pestaña se cerró antes de
+ * que la lista terminara de guardar). Así entra también el proyecto guardado antes de que existiera la lista.
+ */
+let inicio: Promise<void> | undefined;
+export const guardadoInicial = () => (inicio ??= (async () => {
+  const p = useStore.getState().project; if (sinNada(p)) return;
+  let t = 0; try { t = Number(localStorage.getItem(KEY_FECHA)) || 0; } catch { /* */ }
+  const f = (await listarProyectos())?.find(x => x.id === p.id);
+  if (!f || f.editado < t) await guardarEnLista(p, t || Date.now());
+  // un proyecto antiguo no traía id: se deja escrito para que la próxima vez sea el mismo
+  try { localStorage.setItem(KEY, JSON.stringify(p)); if (!t) localStorage.setItem(KEY_FECHA, String(Date.now())); } catch { /* */ }
+})());
+
+export type Vista = 'inicio' | 'proyecto' | 'estimar' | 'sombras';
 /** Navegar a un paso: al entrar a Paneles se selecciona el primer campo si no hay uno elegido. */
 export function goStep(t: Tab) {
   const st = useStore.getState(), p = st.project;
-  const patch: Partial<State> = { tab: t };
+  const patch: Partial<State> = { tab: t, vista: 'sombras' };
   if (t === 'paneles' && st.sel?.kind !== 'field' && p.fields[0]) patch.sel = { kind: 'field', id: p.fields[0].id };
   if (t === 'objetos' && st.sel?.kind !== 'obs') patch.sel = p.obstacles[0] ? { kind: 'obs', id: p.obstacles[0].id } : null;
   if (t === 'casa' && st.sel?.kind !== 'vol') patch.sel = p.volumes[0] ? { kind: 'vol', id: p.volumes[0].id } : null;
