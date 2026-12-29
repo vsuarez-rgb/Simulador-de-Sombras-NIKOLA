@@ -400,7 +400,7 @@ function Obstacles() {
         const selected = sel?.kind === 'obs' && sel.id === ob.id;
         const click = (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); pick({ kind: 'obs', id: ob.id }, 'objetos'); };
         const ev = { onPointerDown: drag.start({ kind: 'obs', id: ob.id }), ...drag.hover('obs') };
-        const dist = showDims || selected ? distanceToHouse(project, ob) : null;
+        const dist = (showDims && !ob.mapa) || selected ? distanceToHouse(project, ob) : null;
         return (
           <group key={ob.id}>
             {ob.tipo === 'ladera' ? <LaderaMesh ob={ob} selected={selected} onClick={click} ev={ev} />

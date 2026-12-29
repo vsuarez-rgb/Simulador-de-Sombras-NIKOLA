@@ -1,0 +1,6 @@
+Contornos de edificios de Chile, simplificados a rectángulos.
+
+© OpenStreetMap contributors, Overture Maps Foundation (versión 2026-12-16.0), Google Open Buildings, Microsoft.
+Base de datos derivada, disponible bajo la Open Database License (ODbL) 1.0: https://opendatacommons.org/licenses/odbl/1-0/
+Datos de OpenStreetMap: https://www.openstreetmap.org/copyright
+Cómo se genera: herramientas/edificios/generar.py

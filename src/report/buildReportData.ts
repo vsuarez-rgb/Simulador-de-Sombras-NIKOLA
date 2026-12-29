@@ -4,6 +4,7 @@ import { etaDeFicha, invById, OPTIMIZADORES, panelById, vocCold } from '../engin
 import type { Layout } from '../engine/engine';
 import { add, mul } from '../engine/engine';
 import { ALFA_TERMICO } from '../engine/electrical';
+import { FUENTE_VECINOS } from '../vecinos';
 import { cablePoints, lidTotal, obstacleOutline, optimizerOf, toWorld, transDe, ucOf, type FieldInfo, type Obstacle, type Project, type ResolvedStrings, type Volume } from '../engine/project';
 import type { EscenariosInforme } from '../engine/escenarios';
 import { perdidaTotal, type IrrMes, type YearResult } from '../engine/sim';
@@ -129,6 +130,8 @@ export function buildReportData(q: ReportInput): ReportData {
   // ---------- avisos ----------
   const avisos: string[] = [];
   if (!Y.entradas.real) avisos.push(AVISO_DESPEJADO);
+  const sinRevisar = p.obstacles.filter(o => o.porConfirmar).length;
+  if (sinRevisar) avisos.push(`${sinRevisar === 1 ? '1 edificio vecino tiene' : `${sinRevisar} edificios vecinos tienen`} el alto sin confirmar en terreno: la sombra que dan es preliminar.`);
   if (!hayE) avisos.push(SIN_E);
   else if (enString.length < N) avisos.push(`${N - enString.length} de ${N} módulos no están en un string: no se cuentan en la energía, el PR ni el árbol de pérdidas.`);
 
@@ -235,7 +238,8 @@ export function buildReportData(q: ReportInput): ReportData {
     emplazamiento, sistema, agrupado: por, campos, kpis, planta: plantaDe(p, lay, grupoDe),
     notaHorizonte: 'Zona gris: casa, objetos y otros campos que tapan el cielo, calculados con el mismo trazado de rayos de la simulación. '
       + (p.obstacles.some(o => o.tipo === 'arbol' && transDe(o)) ? 'Las copas que dejan pasar luz se dibujan completas; en el cálculo solo quitan la parte que retienen cada mes. ' : '')
-      + (p.site.horizonte ? `Incluye el horizonte lejano (cerros): perfil de ${p.site.horizonte.fuente}.` : 'El horizonte lejano (cerros) no está incluido: no se cargó su perfil (paso Sitio).') + ' Horas en la zona horaria del proyecto.',
+      + (p.site.horizonte ? `Incluye el horizonte lejano (cerros): perfil de ${p.site.horizonte.fuente}.` : 'El horizonte lejano (cerros) no está incluido: no se cargó su perfil (paso Sitio).') + ' Horas en la zona horaria del proyecto.'
+      + (p.obstacles.some(o => o.mapa) ? ` Contornos de edificios vecinos: ${FUENTE_VECINOS}, openstreetmap.org/copyright.` : ''),
     horizontes: grupos.map(g => { const i = centralModule(lay, g.ids); return { campo: g.nombre, modulo: lay.modules[i].id, mask: horizonMask(lay, i, p.site.horizonte) }; }),
     clima, inclinado, produccion: prod, arbol, modulos, perdidaModulo: Y.mods.map(m => m.perdElec), strings, avisosElec,
     perdidaMensual: hayE ? Y.months.map(({ irr, mod: m, str, win }) => ({ irr, mod: m, str, win })) : null,

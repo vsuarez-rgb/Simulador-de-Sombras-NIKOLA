@@ -67,6 +67,10 @@ export interface Obstacle {
   pend?: number;
   /** solo árbol: fracción de la luz que atraviesa la copa cada mes (12 valores 0..1, enero primero); sin ella, copa opaca todo el año */
   trans?: number[];
+  /** traído con «Traer vecinos»: de dónde sale el alto, y si el contorno real no es un rectángulo (el puesto lo encierra completo) */
+  mapa?: { alto: 'mapa' | 'pisos' | 'supuesto'; irregular?: boolean };
+  /** el alto es un borrador que nadie ha revisado */
+  porConfirmar?: boolean;
 }
 /**
  * Punto de partida EDITABLE de un árbol caduco. Sin hojas pasa cerca del 50 % de la directa (52 % medido en promedio en castaño
@@ -177,6 +181,8 @@ export interface Project {
   /** @deprecated formato anterior, se convierte a `volumes` al cargar. */
   house?: House;
   fields: Field[]; obstacles: Obstacle[]; elec: ElecConfig; clima?: Weather | null;
+  /** punto para el que se trajeron los edificios vecinos del mapa */
+  vecinos?: { lat: number; lon: number };
   /** cables entre postes */
   cables: Cable[];
   /** proyecto creado desde un plano: origen de cada dato, supuestos por confirmar y foto de fondo */

@@ -11,9 +11,11 @@ import { goStep, NUDGE, panelTargetOf, STEPS, useStore, type Clima, type Sel, ty
 import { parseFecha, useSim } from '../sim/useSim';
 import { CIUDADES } from '../ciudades';
 import CopaLuz from './CopaLuz';
+import { ALTO_PISO } from '../vecinos';
 import VisorHoja from './VisorHoja';
+import Vecinos from './Vecinos';
 import { useFoto } from '../plano/fondo';
-import { H3, Num, Row, Seg } from './ui';
+import { H3, Num, Row, Seg, verFicha } from './ui';
 
 const OBS_LBL: Record<ObsType, string> = { arbol: 'Árbol', poste: 'Poste', edificio: 'Edificio vecino', muro: 'Muro', chimenea: 'Chimenea / ducto', ladera: 'Ladera' };
 const ico = (d: ReactNode) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{d}</svg>;
@@ -388,7 +390,7 @@ function CablesPoste({ o }: { o: Obstacle }) {
 }
 
 export function Objetos() {
-  const p = useStore(s => s.project), sel = useStore(s => s.sel), { setObs, addObs, removeObs, set } = useStore.getState();
+  const p = useStore(s => s.project), sel = useStore(s => s.sel), { setObs, addObs, removeObs, confirmarAlto, siguienteVecino, set } = useStore.getState();
   const o = sel?.kind === 'obs' ? p.obstacles.find(x => x.id === sel.id) : undefined;
   const dist = o ? distanceToHouse(p, o) : null;
   return (
@@ -396,21 +398,28 @@ export function Objetos() {
       <div className="obsgrid">
         {(Object.keys(OBS_LBL) as ObsType[]).map(t => <button key={t} onClick={() => addObs(t)}>{OBS_ICON[t]}+ {OBS_LBL[t]}</button>)}
       </div>
+      <Vecinos />
       {p.obstacles.length === 0 && <p className="note">No hay objetos. Si nada da sombra, puedes pasar al siguiente paso.</p>}
       <div className="list">
         {p.obstacles.map(x => {
           const d = distanceToHouse(p, x);
           return <button key={x.id} className={'item' + (o?.id === x.id ? ' on' : '')} onClick={() => set({ sel: { kind: 'obs', id: x.id } })}>
-            <b>{OBS_ICON[x.tipo]} {OBS_LBL[x.tipo]}</b><span>{x.alto} m de alto{d ? (d.inside ? ' · sobre la casa' : ` · a ${d.d.toFixed(1)} m de la casa`) : ''}</span></button>;
+            <b>{OBS_ICON[x.tipo]} {OBS_LBL[x.tipo]}</b><span>{x.alto} m de alto{x.porConfirmar ? ' (por confirmar)' : ''}{d ? (d.inside ? ' · sobre la casa' : ` · a ${d.d.toFixed(1)} m de la casa`) : ''}</span></button>;
         })}
       </div>
-      {o && <div className="card">
+      {o && <div className="card" id="ficha-objeto">
         <div className="eff"><span>Distancia a la casa</span><b>{dist ? (dist.inside ? 'sobre la casa' : `${dist.d.toFixed(2)} m`) : '—'}</b></div>
         <Row>
           <Num label={o.tipo === 'chimenea' ? 'Alto sobre techo' : 'Alto'} unit="m" value={o.alto} min={0.1} onChange={alto => setObs(o.id, { alto })} />
           {o.tipo === 'arbol' && <Num label="Diámetro copa" unit="m" value={o.copa} min={0.5} onChange={copa => setObs(o.id, { copa })} />}
           {o.tipo === 'poste' && <Num label="Diámetro" unit="m" value={o.ancho} min={0.05} onChange={ancho => setObs(o.id, { ancho })} />}
         </Row>
+        {o.porConfirmar && <div className="warn">
+          Alto por confirmar: {o.mapa?.alto === 'mapa' ? 'viene del mapa, sin revisar' : o.mapa?.alto === 'pisos' ? `el mapa solo trae los pisos y se usaron ${String(ALTO_PISO).replace('.', ',')} m por piso` : 'el mapa no lo trae y se supusieron 2 pisos'}. Cámbialo por el real, o confírmalo si está bien.
+          <button className="btn ter sm" onClick={() => { confirmarAlto(o.id); siguienteVecino(); verFicha(); }}>Confirmar {String(o.alto).replace('.', ',')} m</button>
+          <button className="btn ter sm" onClick={() => { siguienteVecino(); verFicha(); }}>Saltar al siguiente</button>
+        </div>}
+        {o.mapa?.irregular && <p className="note">Su contorno no es un rectángulo: este lo encierra completo y puede dar sombra de más. Ajusta sus medidas si está cerca de los paneles.</p>}
         {o.tipo === 'arbol' && <CopaLuz key={o.id} o={o} />}
         {o.tipo === 'ladera' && <>
           <Row>

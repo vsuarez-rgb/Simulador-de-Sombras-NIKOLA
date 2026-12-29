@@ -146,6 +146,14 @@ interface State {
   removeField: (id: string) => void;
   setObs: (id: string, o: Partial<Obstacle>) => void;
   addObs: (t: ObsType) => void;
+  /** Pone los vecinos del mapa. Reemplaza los traídos antes que sigan por confirmar; los ya revisados se conservan. */
+  ponerVecinos: (nuevos: Obstacle[]) => void;
+  /** Mueve juntos todos los vecinos traídos del mapa, para calzarlos con la casa. */
+  moverVecinos: (dx: number, dy: number) => void;
+  quitarVecinos: () => void;
+  confirmarAlto: (id: string) => void;
+  /** Selecciona el siguiente vecino con el alto por confirmar (parten por el más cercano). */
+  siguienteVecino: () => void;
   /** Al soltar un campo del suelo sobre un techo, queda montado en él. Uno ya montado no cambia de techo al arrastrarlo. */
   dropField: (id: string) => void;
   /**
@@ -490,7 +498,18 @@ export const useStore = create<State>((set, get) => {
       });
     },
     removeField: id => { touch({ ...get().project, fields: get().project.fields.filter(x => x.id !== id) }); set({ sel: null, selModule: -1 }); },
-    setObs: (id, o) => touch({ ...get().project, obstacles: get().project.obstacles.map(x => (x.id === id ? { ...x, ...o } : x)) }),
+    setObs: (id, o) => touch({ ...get().project, obstacles: get().project.obstacles.map(x => (x.id === id ? { ...x, ...o, ...(o.alto != null && x.porConfirmar ? { porConfirmar: undefined } : {}) } : x)) }),
+    ponerVecinos: nuevos => {
+      const p = get().project, { lat, lon } = p.site;
+      touch(editado({ ...p, vecinos: { lat, lon }, obstacles: [...p.obstacles.filter(o => !(o.mapa && o.porConfirmar)), ...nuevos] }, nuevos.length ? ['obstacles'] : [])); set({ sel: null });
+    },
+    moverVecinos: (dx, dy) => { const p = get().project; touch({ ...p, obstacles: p.obstacles.map(o => (o.mapa ? { ...o, x: r2(o.x + dx), y: r2(o.y + dy) } : o)) }); },
+    quitarVecinos: () => { const p = get().project; touch({ ...p, vecinos: undefined, obstacles: p.obstacles.filter(o => !o.mapa) }); set({ sel: null }); },
+    confirmarAlto: id => { const p = get().project; anotarPlano({ ...p, obstacles: p.obstacles.map(o => (o.id === id ? { ...o, porConfirmar: undefined } : o)) }); },
+    siguienteVecino: () => {
+      const { sel, project: { obstacles: os } } = get(), i = sel?.kind === 'obs' ? os.findIndex(o => o.id === sel.id) : -1, o = [...os.slice(i + 1), ...os.slice(0, i + 1)].find(x => x.porConfirmar);
+      if (o) set({ sel: { kind: 'obs', id: o.id }, tab: 'objetos' });
+    },
     addObs: t => {
       const p = get().project, o: Obstacle = { ...OBS_NEW[t], id: uid() };
       // aparece alrededor de la casa (nunca encima), separado de los que ya hay del mismo tipo

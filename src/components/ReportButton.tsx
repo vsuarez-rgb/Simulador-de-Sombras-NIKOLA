@@ -49,7 +49,7 @@ export default function ReportButton() {
     const escenarios = conE ? await analyzeEscenarios(sim, anual.mods.map(m => m.perdElec), rs.compat.nivel === 'bloqueado', anual.entradas.real, conOpt, f => setProg(f * 0.7)) : null;
     return buildReportData({ escenarios, precioOpt: conOpt ? positivo(precioTxt) : null, tarifa: positivo(tarifa), project, lay, fieldInfo, rs, year: anual, fecha: new Date(), version: __APP_VERSION__, commit: __APP_COMMIT__, anio: parseFecha(fecha).y, referencia });
   });
-  const ocupado = prog != null || busy != null;
+  const ocupado = prog != null || busy != null, porConfirmar = project.obstacles.filter(o => o.porConfirmar).length;
 
   return (
     <>
@@ -61,6 +61,7 @@ export default function ReportButton() {
             ? <p className="note">Se usará la simulación anual vigente: <b>{yearRes.fuente}</b> · {lay.modules.length} módulos.</p>
             : <div className="warn">{!lay.modules.length ? 'Agrega paneles al proyecto para generar el informe.' : stale && yearRes ? 'El proyecto cambió desde la última simulación del año: vuelve a simular antes de generar el informe.' : 'El informe necesita la simulación del año.'}</div>}
           {listo && !!project.plano?.pendientes.length && <div className="warn">Resultado preliminar: quedan {project.plano.pendientes.length} supuestos del plano por confirmar. El informe PDF no los lista.</div>}
+          {listo && porConfirmar > 0 && <div className="warn">Resultado preliminar: {porConfirmar === 1 ? 'hay 1 edificio vecino' : `hay ${porConfirmar} edificios vecinos`} con el alto por confirmar (paso Sombras). El informe lo indica en la primera página.</div>}
           {listo && !yearRes.entradas.real && <div className="warn">{AVISO_DESPEJADO} El informe lo indica en la primera página. Para estimar energía, elige «Archivo» o «PVGIS» en el paso Simular.</div>}
           {!listo && lay.modules.length > 0 && <button className="btn sec" disabled={ocupado} onClick={() => analyzeYear(sim)}>Simular año</button>}
           {busy != null && <div className="prog"><div style={{ width: `${Math.round(busy * 100)}%` }} /></div>}

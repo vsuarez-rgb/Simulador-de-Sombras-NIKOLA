@@ -30,3 +30,5 @@ const ORIGEN: Record<Origen, [string, string]> = {
 };
 /** Etiqueta con el origen de un dato importado. */
 export const OrigenTag = ({ o }: { o?: Origen }) => (o ? <i className={`org ${o}`} title={ORIGEN[o][1]}>{ORIGEN[o][0]}</i> : null);
+/** Lleva a la vista la ficha del objeto seleccionado (queda bajo la lista, que puede ser larga). */
+export const verFicha = () => { requestAnimationFrame(() => document.getElementById('ficha-objeto')?.scrollIntoView({ block: 'center' })); };
