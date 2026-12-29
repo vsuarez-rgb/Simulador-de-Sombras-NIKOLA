@@ -3,6 +3,7 @@
 import { etaDeFicha, invById, OPTIMIZADORES, panelById, vocCold } from '../engine/catalog';
 import type { Layout } from '../engine/engine';
 import { add, mul } from '../engine/engine';
+import { ALFA_TERMICO } from '../engine/electrical';
 import { cablePoints, lidTotal, obstacleOutline, optimizerOf, toWorld, transDe, ucOf, type FieldInfo, type Obstacle, type Project, type ResolvedStrings, type Volume } from '../engine/project';
 import type { EscenariosInforme } from '../engine/escenarios';
 import { perdidaTotal, type IrrMes, type YearResult } from '../engine/sim';
@@ -259,6 +260,24 @@ export function comparar(r: Referencia, inc: TablaInclinado[], prod: Produccion 
   ] };
 }
 
+/**
+ * Método de la temperatura de celda en palabras, con un ejemplo por Uc y su efecto en la producción.
+ * Sin letras griegas: las fuentes recortadas del PDF no las traen y saldrían en blanco.
+ */
+function temperatura(p: Project, Y: YearResult): string {
+  const m = p.modulo, ef = m.pmax / Math.max(0.01, m.largo * m.ancho * 1000), E = Y.elec;
+  const sube = (uc: number) => (ALFA_TERMICO * 1000 * (1 - ef)) / Math.max(1, uc);
+  const ucs = p.fields.map(f => `${f.nombre}: Uc ${ucOf(f)} W/m²·K, unos ${num(sube(ucOf(f)))} °C sobre el aire`).join('; ');
+  const tMedia = E && E.sis.c25 > 0 ? E.sis.tcW / E.sis.c25 : null, perd = E && E.sis.c25 > 0 ? 1 - E.ref / E.sis.c25 : null;
+  return 'Temperatura de celda (modelo térmico de PVsyst): Tc = Ta + 0,9 × G × (1 − ef) / Uc. Ta es la temperatura del aire; G, la irradiancia que llega a cada módulo (W/m²); '
+    + `0,9, la parte de esa luz que el módulo absorbe; ef, la eficiencia del módulo (${pct(ef)}), que es la parte que sale como electricidad y no calienta; `
+    + 'Uc, el coeficiente de pérdida térmica: cuántos watts de calor entrega cada m² de módulo al aire por cada grado que está más caliente que él. Un Uc alto es un módulo bien ventilado, que queda más frío; uno pegado a la superficie se ventila poco y tiene un Uc bajo. '
+    + 'El modelo completo de PVsyst divide por Uc + Uv × viento; aquí no se usa el viento (Uv = 0): su efecto promedio queda incluido en Uc. '
+    + `Con sol pleno (1000 W/m²) cada campo queda: ${ucs}. `
+    + `Efecto en la producción: la potencia del módulo baja ${num(-m.gammaP, 2)} % por cada grado de celda sobre 25 °C (ficha); por ejemplo, una celda a 55 °C entrega cerca de ${pct(-m.gammaP * 30 / 100)} menos que a 25 °C. `
+    + (tMedia != null && perd != null ? `En este sistema la celda promedia ${num(tMedia, 1)} °C mientras produce y la temperatura le quita ${pct(perd)} de la energía anual (fila «Temperatura de celda» del árbol de pérdidas).` : '');
+}
+
 function textos({ project: p, year: Y, rs }: ReportInput): Pick<ReportData, 'metodos' | 'supuestos' | 'limitaciones'> {
   const e = p.elec, mod = p.modulo, opt = OPTIMIZADORES.find(o => o.id === e.optModelo), n = Y.entradas.sub ** 2;
   const arboles = p.obstacles.filter(o => o.tipo === 'arbol'), luz = arboles.flatMap((o, i) => { const t = transDe(o); return t ? [{ n: `${i + 1} (${num(o.alto, 1)} m)`, t }] : []; });
@@ -268,11 +287,14 @@ function textos({ project: p, year: Y, rs }: ReportInput): Pick<ReportData, 'met
       Y.entradas.real ? `Clima: ${Y.fuente}.` : 'Clima: cielo despejado sintético (directa normal de Meinel, global de Haurwitz).',
       'Irradiancia en el plano: modelo de Pérez 1990 (directa, circunsolar, isotrópica, horizonte) más reflejada por el suelo.',
       `Sombra cercana: trazado de rayos hacia el sol desde ${n} ${n === 1 ? 'punto' : 'puntos'} por celda, contra casa, objetos, cables y otros campos. La circunsolar se sombrea como la directa; la difusa se reduce según el cielo bloqueado para cada módulo.`,
-      'Electricidad: curva I-V por celda (un diodo, ajustada a la ficha), 3 diodos bypass por módulo, módulos en serie, strings en paralelo por MPPT y ventana de voltaje del inversor.',
+      'Electricidad, de la celda al inversor. (1) Cada celda tiene su curva corriente-voltaje (curva I-V, modelo de un diodo con parámetros ajustados para reproducir Voc, Isc, Vmp e Imp de la ficha), calculada con la luz que recibe esa celda: una celda a la sombra produce menos corriente. '
+        + '(2) Cada módulo tiene 3 diodos bypass, uno por cada tercio. Si un tercio sombreado frenaría la corriente del módulo, su diodo lo puentea: ese tercio deja de aportar, pero el resto del módulo sigue produciendo. '
+        + '(3) Los módulos de un string van en serie y comparten la misma corriente, por eso un módulo sombreado puede arrastrar a los demás. Los strings de una misma entrada MPPT van en paralelo y comparten el mismo voltaje. '
+        + `(4) En cada hora, el inversor busca en cada entrada MPPT el voltaje con la máxima potencia de la curva combinada, pero solo dentro de su ventana de operación (${num(e.mpptMin)}–${num(e.mpptMax)} V): si el mejor punto queda fuera, trabaja en el mejor punto dentro de la ventana y se pierde la diferencia. La búsqueda es ${e.mpptGlobal ? 'global: revisa toda la curva, aunque la sombra le forme varios máximos' : 'local: sigue el máximo más cercano y puede quedarse en uno que no es el mayor cuando la sombra forma varios'}.`,
       ...(p.site.horizonte ? [`Horizonte lejano: perfil de ${p.site.horizonte.fuente}. Con el sol bajo él no hay directa ni circunsolar; la difusa del cielo que tapa se suma al cielo bloqueado por los objetos (va en la sombra cercana). Si el clima es el TMY de PVGIS, la directa tapada ya viene descontada en el archivo (no se descuenta dos veces).`] : []),
       'Reflexión: IAM ASHRAE (b0 = 0,05) con el ángulo de incidencia para la directa y la circunsolar, y su promedio sobre el hemisferio para la difusa y el albedo.',
-      `Temperatura de celda: modelo PVsyst, Tc = Ta + 0,9·G·(1 − η)/Uc, con la irradiancia de cada módulo y Uc según el montaje de su campo (${p.fields.map(f => `${f.nombre}: ${ucOf(f)} W/m²·K`).join('; ')}). Inversor con búsqueda ${e.mpptGlobal ? 'global' : 'local'} del punto de máxima potencia.`,
-      'Después del MPPT, hora a hora: mismatch de fabricación, LID y degradación, cables DC (pérdida ∝ P²), eficiencia del inversor, recorte a su potencia AC, cables AC y disponibilidad.',
+      temperatura(p, Y),
+      'Después del MPPT, hora a hora: mismatch de fabricación, LID y degradación, cables DC (pérdida proporcional a P²), eficiencia del inversor, recorte a su potencia AC, cables AC y disponibilidad.',
     ],
     supuestos: [
       `Pérdidas del sistema (supuestos a calibrar con la producción real): suciedad ${rangoPct(e.perdidas.suciedad)} por mes, mismatch de fabricación ${pct(e.perdidas.mismatch)}, LID ${pct(e.perdidas.lid)} + degradación ${pct(e.perdidas.degAnual)}/año (año ${e.perdidas.anio}), cables DC ${pct(e.perdidas.cablesDc)} y AC ${pct(e.perdidas.cablesAc)} a potencia STC, disponibilidad ${pct(e.perdidas.disponibilidad)}.`,
