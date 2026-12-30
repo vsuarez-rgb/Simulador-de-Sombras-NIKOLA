@@ -1,84 +1,54 @@
-// Modelos 3D de casas con techos de cualquier forma: CityJSON y CityJSONSeq (salida de Roofer) y un formato propio simple.
+// Modelo 3D de una casa con techos de cualquier forma, en el formato «modelo-casa» que entrega Claude (el prompt está en modelo3d/).
 import { ShapeUtils, Vector2 } from 'three';
 import { normalDe, techosDe, type CaraMalla, type PuntoMalla, type TipoCara } from './engine/malla';
 import { VOL_TEMPLATES, type Volume } from './engine/project';
 
 type P3 = [number, number, number];
 /** Cara leída del archivo: anillos (el primero es el contorno; los demás, huecos) en metros, X Este, Y Norte, Z arriba. */
-interface Cara { tipo: TipoCara | 'suelo'; anillos: P3[][]; nombre?: string }
+interface Cara { tipo: TipoCara | 'suelo'; anillos: P3[][]; nombre?: string; supuesto?: boolean }
 interface Casa { nombre?: string; caras: Cara[] }
 export interface ModeloLeido {
   volumenes: Omit<Volume, 'id'>[];
   /** lo que el usuario debe saber del archivo */
   avisos: string[];
 }
-const MAX_CASAS = 20, MAX_CARAS = 3000;
+const MAX_CARAS = 3000;
 const esObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 
-/** Lee el archivo y deja las casas centradas en el origen, conservando sus posiciones relativas. Lanza un error con un texto para el usuario. */
+/** Lee el archivo y deja la casa centrada en el origen. Lanza un error con un texto para el usuario. */
 export function leerModelo(texto: string, archivo = ''): ModeloLeido {
-  const docs = abrir(texto), uno = docs[0];
-  const casas = uno?.formato === 'modelo-casa' ? [propio(uno)] : cityjson(docs);
-  const buenas = casas.filter(c => c.caras.some(q => q.tipo === 'techo'));
-  if (!buenas.length) throw new Error('El archivo no trae techos.');
-  if (buenas.length > MAX_CASAS) throw new Error(`El archivo trae ${buenas.length} edificios: deja solo la casa y sus vecinos (máximo ${MAX_CASAS}).`);
-  if (buenas.reduce((s, c) => s + c.caras.length, 0) > MAX_CARAS) throw new Error('El modelo tiene demasiadas caras: usa el archivo de Roofer, no la malla de las fotos.');
-  const xy = buenas.flatMap(c => c.caras.flatMap(q => q.anillos[0])), mid = (i: 0 | 1) => { let a = Infinity, b = -Infinity; for (const p of xy) { a = Math.min(a, p[i]); b = Math.max(b, p[i]); } return (a + b) / 2; };
-  const cx = mid(0), cy = mid(1), avisos: string[] = []; let desvio = 0;
-  const volumenes = buenas.map((c, i): Omit<Volume, 'id'> => {
-    const r = volumen(c, cx, cy, archivo); desvio = Math.max(desvio, r.desvio);
-    return { ...r.v, nombre: c.nombre?.trim() || (buenas.length > 1 ? `Casa 3D ${i + 1}` : 'Casa 3D') };
-  });
+  const doc = abrir(texto), casa = propio(doc), techos = casa.caras.filter(q => q.tipo === 'techo'), avisos: string[] = [];
+  if (!techos.length) throw new Error('El archivo no trae techos.');
+  if (casa.caras.length > MAX_CARAS) throw new Error('El modelo tiene demasiadas caras: pídele a Claude una cara por cada techo, no la malla de las fotos.');
+  const xy = casa.caras.flatMap(q => q.anillos[0]), mid = (i: 0 | 1) => { let a = Infinity, b = -Infinity; for (const p of xy) { a = Math.min(a, p[i]); b = Math.max(b, p[i]); } return (a + b) / 2; };
+  const { v, desvio } = volumen(casa, mid(0), mid(1), archivo);
+  if (!v.malla?.caras.some(c => c.tipo === 'techo')) throw new Error('Los techos del archivo no forman ninguna superficie.');
   if (desvio > 0.05) avisos.push(`Hay techos que no son planos: algún vértice se aparta ${(desvio * 100).toFixed(0)} cm`);
-  return { volumenes, avisos };
+  if (typeof doc.escala === 'string' && /provisional/i.test(doc.escala)) avisos.push('La escala es provisional: confírmala con una medida real de la casa');
+  const sup = techos.filter(q => q.supuesto).length;
+  if (sup) avisos.push(`${sup} de ${techos.length} techos son supuestos, no medidos en las fotos`);
+  return { volumenes: [{ ...v, nombre: casa.nombre?.trim() || 'Casa 3D' }], avisos };
 }
-function abrir(texto: string): Record<string, unknown>[] {
-  const t = texto.replace(/^\uFEFF/, '').trim();
-  try { const d: unknown = JSON.parse(t); if (esObj(d)) return [d]; } catch { /* puede ser una secuencia: un JSON por línea */ }
-  try { const ds = t.split(/\r?\n/).filter(l => l.trim()).map(l => JSON.parse(l) as unknown); if (ds.length && ds.every(esObj)) return ds; } catch { /* */ }
-  throw new Error('El archivo no es un modelo 3D válido (se espera .city.jsonl, .city.json o .json).');
+function abrir(texto: string): Record<string, unknown> {
+  let d: unknown;
+  try { d = JSON.parse(texto.replace(/^\uFEFF/, '').trim()); } catch { throw new Error('El archivo no se puede leer: tiene que ser el casa.json que entrega Claude.'); }
+  if (!esObj(d) || d.formato !== 'modelo-casa') throw new Error('El archivo no es un modelo de casa: tiene que ser el casa.json que entrega Claude.');
+  return d;
 }
 const punto = (p: unknown): P3 => {
   if (!Array.isArray(p) || p.length < 3 || !p.slice(0, 3).every(v => typeof v === 'number' && Number.isFinite(v))) throw new Error('El modelo trae un vértice sin coordenadas válidas.');
   return [p[0], p[1], p[2]] as P3;
 };
-/** Formato propio: { formato: 'modelo-casa', nombre?, caras: [{ tipo: 'techo' | 'muro' | 'otro' | 'suelo', nombre?, p: [[este, norte, alto], …], huecos?: [contornos] }] } */
+/** { formato: 'modelo-casa', nombre?, escala?, caras: [{ tipo: 'techo' | 'muro' | 'otro' | 'suelo', nombre?, origen?: 'medido' | 'supuesto', p: [[este, norte, alto], …], huecos?: [contornos] }] } */
 function propio(d: Record<string, unknown>): Casa {
   const cs = Array.isArray(d.caras) ? d.caras.filter(esObj) : [];
   return {
     nombre: typeof d.nombre === 'string' ? d.nombre : undefined,
     caras: cs.map(c => ({
-      tipo: (['techo', 'muro', 'otro', 'suelo'] as const).find(t => t === c.tipo) ?? 'otro', nombre: typeof c.nombre === 'string' ? c.nombre : undefined,
+      tipo: (['techo', 'muro', 'otro', 'suelo'] as const).find(t => t === c.tipo) ?? 'otro', nombre: typeof c.nombre === 'string' ? c.nombre : undefined, supuesto: c.origen === 'supuesto',
       anillos: [c.p, ...(Array.isArray(c.huecos) ? c.huecos : [])].map(r => (Array.isArray(r) ? r : []).map(punto)),
     })),
   };
-}
-/** CityJSON (un documento) o CityJSONSeq (cabecera y un edificio por línea). De cada edificio se usa la geometría más detallada. */
-function cityjson(docs: Record<string, unknown>[]): Casa[] {
-  if (docs[0]?.type !== 'CityJSON') throw new Error('El archivo no es un modelo de Roofer (CityJSON).');
-  const cab = docs[0].transform as { scale?: number[]; translate?: number[] } | undefined, out: Casa[] = [];
-  for (const d of docs) {
-    if (!esObj(d.CityObjects) || !Array.isArray(d.vertices)) continue;
-    const tr = (d.transform as typeof cab) ?? cab, s = tr?.scale ?? [1, 1, 1], o = tr?.translate ?? [0, 0, 0];
-    const vs = d.vertices.map(punto).map(p => p.map((v, i) => v * s[i] + o[i]) as P3);
-    for (const ob of Object.values(d.CityObjects).filter(esObj)) {
-      const gs = (Array.isArray(ob.geometry) ? ob.geometry.filter(esObj) : []).filter(g => ['Solid', 'MultiSurface', 'CompositeSurface'].includes(String(g.type)));
-      const g = gs.sort((a, b) => parseFloat(String(b.lod)) - parseFloat(String(a.lod)))[0]; if (!g || parseFloat(String(g.lod)) < 1) continue;
-      const solido = g.type === 'Solid', sem = g.semantics as { surfaces?: { type?: string }[]; values?: unknown } | undefined;
-      const sups = (solido ? (g.boundaries as number[][][][])[0] : g.boundaries as number[][][]) ?? [], vals = (solido ? (sem?.values as unknown[] | undefined)?.[0] : sem?.values) as (number | null)[] | undefined;
-      const caras = sups.map((an, i): Cara => {
-        const anillos = an.map(r => r.map(k => { const p = vs[k]; if (!p) throw new Error('El modelo trae caras con vértices que no existen.'); return p; }));
-        return { tipo: tipoSem(sem?.surfaces?.[vals?.[i] ?? -1]?.type) ?? tipoForma(anillos[0]), anillos };
-      });
-      out.push({ caras });
-    }
-  }
-  return out;
-}
-const tipoSem = (t?: string): Cara['tipo'] | null => (t === 'RoofSurface' || t === 'OuterFloorSurface' ? 'techo' : t === 'GroundSurface' ? 'suelo' : t ? 'muro' : null);
-/** Sin semántica: por la normal (hacia abajo es suelo; casi vertical, muro). */
-function tipoForma(p: P3[]): Cara['tipo'] {
-  const n = normalDe(p), L = Math.hypot(...n) || 1; return n[2] / L < -0.1 ? 'suelo' : n[2] / L < 0.1 ? 'muro' : 'techo';
 }
 /** Quita vértices repetidos seguidos (también el que cierra el anillo). */
 const limpiar = (r: P3[]) => r.filter((p, i) => { const q = r[(i + 1) % r.length]; return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) > 1e-3; });

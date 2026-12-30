@@ -341,6 +341,15 @@ td.sindato[title]{min-width:112px}
 table.enmes{font-size:10px}
 /* ventana del informe PDF */
 .modalbox.informe{width:min(520px,100%)}
+.modalbox.modeloclaude{width:min(600px,100%);font-size:13px;line-height:1.5}
+.modeloclaude h4{font:700 14px var(--tit);margin:14px 0 6px}
+.modeloclaude p{margin:0 0 8px}
+.modeloclaude label,.modeloclaude input{font-size:13px}
+.modeloclaude label{margin-bottom:8px}
+.modeloclaude .soltar{min-height:0;padding:22px 12px}
+.modeloclaude .sec{font-size:12px;color:var(--txt3)}
+.modeloclaude .estado{color:var(--am2)}
+.modeloclaude textarea{width:100%;box-sizing:border-box;background:var(--azul);color:#fff;border:1px solid var(--linea);border-radius:6px;padding:8px;font:11px/1.45 monospace;resize:vertical}
 .informe details{margin:12px 0}
 .informe summary{cursor:pointer;font-size:12px;color:var(--am)}
 .informe label{margin-top:8px}

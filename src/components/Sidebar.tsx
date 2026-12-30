@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { figuraConvexa, rumboCorto, techosModelo, distanceToHouse, filasDelPlano, laderaA, laderaFondo, LADERA_PEND, isSimple, stackedOn, wallTop, TILT_MIN, TILT_MAX, rangoDe, newString, optimizerOf, stringsOf, ucDefault, ucOf, UC_MONTAJE, umbralKwh, validCeldas, type StringCfg, type ElecTool, type ModuleSpec, type Obstacle, type ObsType, type RoofType, type VolTipo, type Field } from '../engine/project';
 import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from '../engine/electrical';
 import { etaDeFicha, INVERSORES, invById, invSpec, OPTIMIZADORES, PANELES, panelById, panelSpec } from '../engine/catalog';
@@ -13,6 +13,7 @@ import { CIUDADES } from '../ciudades';
 import CopaLuz from './CopaLuz';
 import { ALTO_PISO } from '../vecinos';
 import VisorHoja from './VisorHoja';
+import ModeloClaude from './ModeloClaude';
 import Vecinos from './Vecinos';
 import { useFoto } from '../plano/fondo';
 import { H3, Num, Row, Seg, verFicha } from './ui';
@@ -160,13 +161,13 @@ function HorizonteBox() {
 const VOL_ADD: [VolTipo | 'dibujar', string, string, ReactNode][] = [
   ['casa', 'Cuerpo', 'Con techo a elegir (1 o más pisos)', ico(<><path d="M3 11l9-7 9 7" /><path d="M5 10v10h14V10" /><path d="M10 20v-5h4v5" /></>)],
   ['bloque', 'Bloque', 'Caja simple: bodega, estanque, objeto', ico(<><rect x="5" y="8" width="14" height="12" rx="1" /><path d="M5 8l4-4h14l-4 4M19 8l4-4v12l-4 4" /></>)],
-  ['modelo', 'Modelo 3D', 'Techos de cualquier forma, desde un archivo de Roofer', ico(<><path d="M12 3l9 5v8l-9 5-9-5V8z" /><path d="M3 8l9 5 9-5M12 13v8" /></>)],
+  ['modelo', 'Modelo 3D', 'Desde fotos de dron, con tu Claude', ico(<><path d="M12 3l9 5v8l-9 5-9-5V8z" /><path d="M3 8l9 5 9-5M12 13v8" /></>)],
   ['dibujar', 'Figura', 'Dibuja la planta y dale altura', ico(<><path d="M4 18l3-12 7 3 6-4-2 13z" /><circle cx="4" cy="18" r="1.5" /><circle cx="7" cy="6" r="1.5" /><circle cx="18" cy="18" r="1.5" /></>)],
 ];
 
 // ---------- 1. Diseño de la casa ----------
 export function Casa() {
-  const archivo = useRef<HTMLInputElement>(null), [aviso, setAviso] = useState('');
+  const [modelo, setModelo] = useState(false), [aviso, setAviso] = useState(''), cerrarModelo = useCallback(() => setModelo(false), []);
   const vs = useStore(s => s.project.volumes), sel = useStore(s => s.sel), fields = useStore(s => s.project.fields);
   const { setVol, addVol, removeVol, dupVol, set, orientarTecho } = useStore.getState();
   const v = sel?.kind === 'vol' ? vs.find(x => x.id === sel.id) : undefined;
@@ -177,7 +178,7 @@ export function Casa() {
   const nameOf = (id?: string) => vs.find(o => o.id === id)?.nombre;
   const add = (t: VolTipo | 'dibujar') => {
     if (t === 'dibujar') { set({ planTool: 'poly', casaView: 'plano', sel: null }); return; }
-    if (t === 'modelo') { archivo.current?.click(); return; }
+    if (t === 'modelo') { setAviso(''); setModelo(true); return; }
     addVol(t);
   };
   return (
@@ -185,13 +186,7 @@ export function Casa() {
       <p className="note">Dibuja en el <b>plano del centro</b> (Rectángulo o Figura) o agrega uno con medidas típicas. Después <b>arrástralo con el mouse</b> en el plano o en el 3D; si lo sueltas encima de otro, queda apilado.</p>
       <div className="voladd">{VOL_ADD.map(([t, n, d, ic]) => (
         <button key={t} onClick={() => add(t)} title={d}>{ic}<span><b>+ {n}</b>{d}</span></button>))}</div>
-      <input ref={archivo} type="file" accept=".jsonl,.json" hidden aria-label="Modelo 3D" onChange={async e => {
-        const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
-        try {
-          const { leerModelo } = await import('../techos'), r = leerModelo(await f.text(), f.name);
-          useStore.getState().addModelos(r.volumenes); setAviso(r.avisos.join(' · '));
-        } catch (err) { setAviso(err instanceof Error ? err.message : 'No se pudo leer el archivo'); }
-      }} />
+      {modelo && <ModeloClaude cerrar={cerrarModelo} avisar={setAviso} />}
       {aviso && <p className="note" role="status">{aviso}</p>}
       {vs.length > 1 && <div className="list">{vs.map(x => (
         <button key={x.id} className={'item' + (v?.id === x.id ? ' on' : '')} onClick={() => set({ sel: { kind: 'vol', id: x.id } })}>

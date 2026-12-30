@@ -26,4 +26,3 @@ dist-ssr
 # planos de clientes para pruebas locales: nunca se suben
 /planos-privados/
 *.pdf
-__pycache__
