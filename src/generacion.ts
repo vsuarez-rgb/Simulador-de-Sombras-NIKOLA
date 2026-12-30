@@ -1,11 +1,18 @@
 // Paso de la simulación de generación a la de sombras: el proyecto recibe lo que comparten las dos.
 import { CIUDADES } from './ciudades';
-import { panelById, panelSpec } from './engine/catalog';
-import type { Weather } from './engine/project';
+import { PANEL_DEFAULT, panelById, panelSpec } from './engine/catalog';
+import type { Project, Weather } from './engine/project';
+import { PERDIDAS_RAPIDA, type Generacion } from './engine/rapida';
 import { goStep, useStore } from './store';
 
 /** Archivo de clima elegido en la simulación de generación (el proyecto lo recibe al pasar a sombras). */
 export const archivoGen: { id?: string; w: Weather | null } = { w: null };
+
+/** Con 1 kWp la producción es directamente el rendimiento (kWh/kWp), como en los informes de Solargis. */
+export function generacionInicial(p: Project): Generacion {
+  const s = p.site, P = PERDIDAS_RAPIDA;
+  return { v: 1, origen: 'pvgis', out: null, f: { coord: `${s.lat}, ${s.lon}`, kwp: 1, panel: PANEL_DEFAULT, montaje: 'techoInclinada', az: 0, tilt: 20, optima: false, dc: 100 * P.perdDc, inv: 100 * P.etaInv, ac: 100 * P.perdAc, disp: 100 * P.disponibilidad } };
+}
 
 function pasar() {
   const st = useStore.getState(), p = st.project, g = p.generacion, o = g?.out; if (!g || !o) return;

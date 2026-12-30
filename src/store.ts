@@ -63,7 +63,7 @@ interface State {
   pvgisCache: { key: string; w: Weather } | null;
   /** Ventana «Importar plano» abierta. */
   importar: boolean;
-  /** Pantalla: lista de proyectos, elección dentro de un proyecto, simulación de generación o de sombras. */
+  /** Pantalla: lista de proyectos, simulación de generación o de sombras. */
   vista: Vista;
   /** Deshacer / rehacer: hasta 100 cambios; una edición continua (arrastre, escribir) cuenta como uno. */
   past: Project[]; future: Project[]; undo: () => void; redo: () => void;
@@ -75,7 +75,7 @@ interface State {
   /** Reemplaza el proyecto. Sin `id` queda como uno nuevo, salvo que el actual no tenga nada dibujado: ahí se completa ese. */
   setProject: (p: Project, id?: string) => void;
   /** Abre un proyecto de la lista (o uno nuevo) desde cero: sin resultados ni historial del anterior. */
-  abrirProyecto: (p: Project) => void;
+  abrirProyecto: (p: Project, vista?: Vista) => void;
   /** Descarta el proyecto en pantalla (se eliminó de la lista). */
   olvidarProyecto: () => void;
   /** Guarda sin esperar; false si el navegador no permite guardar en la lista. */
@@ -291,10 +291,10 @@ export const useStore = create<State>((set, get) => {
       touch({ ...m, id: id ?? (seguir ? a.id : nuevoId()), ...(seguir && !m.generacion && a.generacion ? { generacion: a.generacion } : {}) }, true);
       set({ vista: 'sombras', sel: null, selModule: -1, activeString: null });
     },
-    abrirProyecto: p => {
+    abrirProyecto: (p, vista = 'sombras') => {
       if (saveT) void save();
       ultimo = 0;
-      set({ project: { ...migrate(p), id: p.id ?? nuevoId() }, past: [], future: [], vista: 'proyecto', tab: 'casa', mode: 'instante', instanteVisto: false, sel: null, selModule: -1, activeString: null, groundPoint: null, panelTarget: '',
+      set({ project: { ...migrate(p), id: p.id ?? nuevoId() }, past: [], future: [], vista, tab: 'casa', mode: 'instante', instanteVisto: false, sel: null, selModule: -1, activeString: null, groundPoint: null, panelTarget: '',
         day: null, yearRes: null, stale: false, rec: null, recStale: false, error: null, clima: p.clima ? 'archivo' : 'despejado' });
       void save();
     },
@@ -652,7 +652,7 @@ export const guardadoInicial = () => (inicio ??= (async () => {
   try { localStorage.setItem(KEY, JSON.stringify(p)); if (!t) localStorage.setItem(KEY_FECHA, String(Date.now())); } catch { /* */ }
 })());
 
-export type Vista = 'inicio' | 'proyecto' | 'estimar' | 'sombras';
+export type Vista = 'inicio' | 'estimar' | 'sombras';
 /** Navegar a un paso: al entrar a Paneles se selecciona el primer campo si no hay uno elegido. */
 export function goStep(t: Tab) {
   const st = useStore.getState(), p = st.project;

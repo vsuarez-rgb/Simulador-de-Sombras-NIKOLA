@@ -8,11 +8,18 @@ export interface Ficha {
   gen: { kwp: number; esp: number; tilt: number } | null;
   /** módulos distribuidos en la simulación de sombras y su potencia */
   paneles: number; kwp: number;
+  /** en qué pestañas del inicio aparece (falta en fichas guardadas antes de que existieran) */
+  en?: { gen: boolean; sombras: boolean };
 }
+/** Un proyecto está en generación si la empezó, y en sombras si tiene algo dibujado, si continuó hacia ella o si no tiene generación. */
+export const simulaciones = (p: Project) => ({ gen: !!p.generacion, sombras: !p.generacion || !!p.generacion.pasado || !!(p.volumes.length || p.fields.length || p.obstacles.length) });
+/** Ante una ficha antigua se muestra de más y no de menos: ningún proyecto queda escondido. */
+export const estaEn = (f: Ficha, t: TipoSim) => (t === 'estimar' ? f.en?.gen ?? !!f.gen : f.en?.sombras ?? true);
+export type TipoSim = 'estimar' | 'sombras';
 export function ficha(p: Project, editado: number): Ficha {
   const o = p.generacion?.out; let paneles = 0;
   try { paneles = p.fields.length ? buildLayout(p).lay.modules.length : 0; } catch { /* un campo a medio escribir no impide guardar */ }
-  return { id: p.id!, nombre: p.nombre.trim() || 'Sin nombre', editado, lugar: p.site.nombre || `${p.site.lat.toFixed(3)}, ${p.site.lon.toFixed(3)}`, gen: o ? { kwp: o.e.kwp, esp: o.r.anual.esp, tilt: o.e.tilt } : null, paneles, kwp: (paneles * p.modulo.pmax) / 1000 };
+  return { id: p.id!, nombre: p.nombre.trim() || 'Sin nombre', editado, lugar: p.site.nombre || `${p.site.lat.toFixed(3)}, ${p.site.lon.toFixed(3)}`, gen: o ? { kwp: o.e.kwp, esp: o.r.anual.esp, tilt: o.e.tilt } : null, paneles, kwp: (paneles * p.modulo.pmax) / 1000, en: simulaciones(p) };
 }
 
 const abrir = () => new Promise<IDBDatabase>((ok, mal) => {
@@ -42,3 +49,8 @@ export async function listarProyectos(): Promise<Ficha[] | null> {
 }
 export const leerProyecto = (id: string) => tx<Project | undefined>('readonly', (_, b) => b.get(id));
 export const borrarProyecto = (id: string) => tx('readwrite', (a, b) => { b.delete(id); return a.delete(id); });
+
+/** Pestaña del inicio a la que se vuelve: la de la simulación que se estaba usando. */
+const KEY_PESTANA = 'nikola-inicio-pestana';
+export const recordarPestana = (t: TipoSim) => { try { localStorage.setItem(KEY_PESTANA, t); } catch { /* */ } };
+export const pestanaRecordada = (): TipoSim | null => { try { const t = localStorage.getItem(KEY_PESTANA); return t === 'estimar' || t === 'sombras' ? t : null; } catch { return null; } };

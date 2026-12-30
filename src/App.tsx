@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import Generacion from './components/Generacion';
 import ImportarPlano from './components/ImportarPlano';
-import { Elegir, Proyectos } from './components/Inicio';
+import Proyectos from './components/Inicio';
 import Logo from './components/Logo';
 import PlanEditor from './components/PlanEditor';
 import Results, { rowsToCsv, useRows } from './components/Results';
@@ -12,6 +12,7 @@ import { Seg } from './components/ui';
 import Viewer, { camBus } from './components/Viewer';
 import type { Project } from './engine/project';
 import { irASombras } from './generacion';
+import { recordarPestana } from './proyectos';
 import { conFoto, sacarFoto } from './plano/fondo';
 import { daySummary, hhmm, MESES } from './sim/sunpath';
 import { parseFecha, SimContext, useSim, useSimState } from './sim/useSim';
@@ -143,7 +144,7 @@ function Marca() {
   return <>
     <Logo />
     {vista === 'inicio' ? <div className="ttl"><div className="lbl">SIMULADOR FV · v0.3</div></div> : <>
-      <button className="btn ter sm" onClick={() => set({ vista: 'inicio' })}>‹ Proyectos</button>
+      <button className="btn ter sm" onClick={() => { recordarPestana(vista === 'estimar' ? 'estimar' : 'sombras'); set({ vista: 'inicio' }); }}>‹ Proyectos</button>
       <input className="pname" value={nombre} onChange={e => setNombre(e.target.value)} aria-label="Nombre del proyecto" /></>}
     {(vista === 'estimar' || vista === 'sombras') && <nav className="vistas" aria-label="Simulaciones">
       <button className={vista === 'estimar' ? 'on' : ''} aria-current={vista === 'estimar' ? 'page' : undefined} onClick={() => set({ vista: 'estimar' })}>Generación</button>
@@ -203,7 +204,7 @@ function Header() {
 export default function App() {
   const vista = useStore(s => s.vista), id = useStore(s => s.project.id);
   if (vista === 'sombras') return <Sombras key={id} />;
-  return <><header><Marca /></header>{vista === 'inicio' ? <Proyectos /> : vista === 'proyecto' ? <Elegir /> : <Generacion key={id} />}</>;
+  return <><header><Marca /></header>{vista === 'inicio' ? <Proyectos /> : <Generacion key={id} />}</>;
 }
 
 function Sombras() {

@@ -3,36 +3,29 @@
 import { useRef, useState } from 'react';
 import { CIUDADES } from '../ciudades';
 import { leerCoordenadas } from '../coordenadas';
-import { PANEL_DEFAULT, PANELES, panelById, panelSpec } from '../engine/catalog';
-import { UC_MONTAJE, type PerfilHorizonte, type Project, type Weather } from '../engine/project';
-import { PERDIDAS_RAPIDA, simularRapido, TILT_BUSCA, type EntradaRapida, type FormGeneracion, type Generacion as Gen } from '../engine/rapida';
-import { inclinacionSvg } from '../report/charts/inclinacion';
-import { produccionSvg } from '../report/charts/mensual';
+import { PANELES, panelById, panelSpec } from '../engine/catalog';
+import { UC_MONTAJE, type PerfilHorizonte, type Weather } from '../engine/project';
+import { simularRapido, TILT_BUSCA, type EntradaRapida, type FormGeneracion, type Generacion as Gen } from '../engine/rapida';
 import { isoDia, MESES, num, pct, rumbo, slug } from '../report/fmt';
 import type { DatosRapida } from '../report/rapidaPdf';
 import { parseWeather } from '../engine/weather';
 import { fetchHorizonte, fetchPvgisRapida } from '../sim/analyze';
-import { archivoGen, continuarASombras } from '../generacion';
+import { archivoGen, continuarASombras, generacionInicial } from '../generacion';
 import { useStore } from '../store';
 import { Num, Row, Seg } from './ui';
 
 type Montaje = keyof typeof UC_MONTAJE;
 const MONTAJES: Record<Montaje, string> = { techoInclinada: 'Estructura sobre techo', coplanar: 'Pegado al techo', suelo: 'Estructura en el suelo' };
 const LIMITES = 'No incluye sombras cercanas, recorte del inversor, ganancia bifacial ni degradación.';
+const RUMBOS = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'];
 type Form = FormGeneracion;
 type Salida = NonNullable<Gen['out']>;
 /** Último clima descargado: se conserva al cambiar de pantalla. */
 let cache: { key: string; w: Weather; hz: PerfilHorizonte | null } | null = null;
-function inicial(p: Project): Gen {
-  const s = p.site, P = PERDIDAS_RAPIDA;
-  return { v: 1, origen: 'pvgis', out: null, f: { coord: `${s.lat}, ${s.lon}`, kwp: 5, panel: PANEL_DEFAULT, montaje: 'techoInclinada', az: 0, tilt: 20, optima: false, dc: 100 * P.perdDc, inv: 100 * P.etaInv, ac: 100 * P.perdAc, disp: 100 * P.disponibilidad } };
-}
-const Grafico = ({ svg, titulo }: { svg: string; titulo: string }) => <img className="grafico" alt={titulo} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.replace(/font-family="Poppins"/g, 'font-family="Arial, sans-serif"'))}`} />;
-
 export default function Generacion() {
-  const project = useStore(s => s.project), g = project.generacion ?? inicial(project), { f, out, origen } = g;
-  const guardar = (x: Partial<Gen>) => { const p = useStore.getState().project; useStore.getState().setGeneracion({ ...(p.generacion ?? inicial(p)), ...x }); };
-  const poner = (x: Partial<Form>) => { const p = useStore.getState().project; guardar({ f: { ...(p.generacion ?? inicial(p)).f, ...x } }); };
+  const project = useStore(s => s.project), g = project.generacion ?? generacionInicial(project), { f, out, origen } = g;
+  const guardar = (x: Partial<Gen>) => { const p = useStore.getState().project; useStore.getState().setGeneracion({ ...(p.generacion ?? generacionInicial(p)), ...x }); };
+  const poner = (x: Partial<Form>) => { const p = useStore.getState().project; guardar({ f: { ...(p.generacion ?? generacionInicial(p)).f, ...x } }); };
   const [busy, setBusy] = useState(''), [err, setErr] = useState('');
   const [archivo, setArchivo] = useState<Weather | null>(() => (archivoGen.id === project.id ? archivoGen.w : null) ?? project.clima ?? null), file = useRef<HTMLInputElement>(null);
   const sitio = leerCoordenadas(f.coord), panel = panelById(f.panel)!;
@@ -83,24 +76,29 @@ export default function Generacion() {
         <p className="lead">Con el lugar, la potencia y la orientación obtienes los kWh/kWp por mes y la inclinación recomendada, antes de distribuir los paneles.</p>
         <div className="rapcols">
           <form noValidate onSubmit={e => { e.preventDefault(); void calcular(); }}>
-            <label>Coordenadas o enlace de Google Maps<input value={f.coord} onFocus={e => e.target.select()} onChange={e => poner({ coord: e.target.value })} aria-invalid={!sitio} /></label>
-            {sitio ? <p className="note">Punto: {sitio.lat.toFixed(4)}, {sitio.lon.toFixed(4)}</p>
-              : <div className="warn">⚠ No reconocí las coordenadas. En Google Maps, haz clic derecho sobre la casa y copia los números, por ejemplo -33.4200, -70.6200. Los enlaces cortos no sirven.</div>}
-            <label>O elige una ciudad<select value={ciudad} onChange={e => { const c = CIUDADES.find(q => q[0] === e.target.value); if (c) poner({ coord: `${c[1]}, ${c[2]}` }); }}><option value="">— otra ubicación —</option>{CIUDADES.map(c => <option key={c[0]}>{c[0]}</option>)}</select></label>
-            <div className="lbl2">Clima</div>
-            <Seg value={origen} options={[['pvgis', 'PVGIS'], ['archivo', 'Archivo']]} onChange={o => { guardar({ origen: o, out: null }); setErr(''); }} />
-            {origen === 'archivo' && <>
-              <button type="button" className="btn ter sm" onClick={() => file.current?.click()}>{archivo ? 'Cambiar archivo' : 'Elegir archivo'}</button>
-              <p className="note">{archivo ? archivo.fuente : <>Descarga «Datos Horarios TMY SAM» del <a href="https://solarexplorer.minenergia.cl/" target="_blank" rel="noreferrer">Explorador Solar</a> para el punto del proyecto.</>}</p>
-              <input ref={file} type="file" accept=".csv,.txt,.epw,.json" hidden onChange={e => { void abrir(e.target.files?.[0]); e.target.value = ''; }} /></>}
-            <Num label="Potencia instalada" unit="kWp" value={f.kwp} step={0.1} min={0.1} max={100000} onChange={kwp => poner({ kwp })} />
-            <p className="note">Unos {num(Math.ceil((f.kwp * 1000) / panel.pmax - 1e-6))} paneles {panel.nombre}.</p>
-            <label>Montaje<select value={f.montaje} onChange={e => poner({ montaje: e.target.value as Montaje })}>{(Object.keys(MONTAJES) as Montaje[]).map(k => <option key={k} value={k}>{MONTAJES[k]}</option>)}</select></label>
-            <Row>
-              <Num label="Orientación" unit="°, 0 = norte" value={f.az} step={1} min={0} max={359.9} onChange={az => poner({ az })} />
-              <Num label="Inclinación" unit="°" value={f.tilt} step={1} min={0} max={60} onChange={tilt => { if (Math.abs(tilt - f.tilt) > 1e-6) poner({ tilt, optima: false }); }} />
-            </Row>
-            <label className="check"><input type="checkbox" checked={f.optima} onChange={e => poner({ optima: e.target.checked })} /> Usar la inclinación óptima</label>
+            <fieldset><legend>Lugar</legend>
+              <label>Coordenadas o enlace de Google Maps<input value={f.coord} onFocus={e => e.target.select()} onChange={e => poner({ coord: e.target.value })} aria-invalid={!sitio} /></label>
+              {!sitio && <div className="warn">⚠ No reconocí las coordenadas. En Google Maps, haz clic derecho sobre la casa y copia los números, por ejemplo -33.4200, -70.6200. Los enlaces cortos no sirven.</div>}
+              <label>O elige una ciudad<select value={ciudad} onChange={e => { const c = CIUDADES.find(q => q[0] === e.target.value); if (c) poner({ coord: `${c[1]}, ${c[2]}` }); }}><option value="">Otra ubicación</option>{CIUDADES.map(c => <option key={c[0]}>{c[0]}</option>)}</select></label>
+              <div className="lbl2">Datos de clima</div>
+              <Seg value={origen} options={[['pvgis', 'PVGIS'], ['archivo', 'Archivo']]} onChange={o => { guardar({ origen: o, out: null }); setErr(''); }} />
+              {origen === 'archivo' && <>
+                <button type="button" className="btn ter sm" onClick={() => file.current?.click()}>{archivo ? 'Cambiar archivo' : 'Elegir archivo'}</button>
+                <p className="note">{archivo ? archivo.fuente : <>Descarga «Datos Horarios TMY SAM» del <a href="https://solarexplorer.minenergia.cl/" target="_blank" rel="noreferrer">Explorador Solar</a> para el punto del proyecto.</>}</p>
+                <input ref={file} type="file" accept=".csv,.txt,.epw,.json" hidden onChange={e => { void abrir(e.target.files?.[0]); e.target.value = ''; }} /></>}
+            </fieldset>
+            <fieldset><legend>Sistema</legend>
+              <Num label="Potencia instalada" unit="kWp" value={f.kwp} step={0.1} min={0.1} max={100000} onChange={kwp => poner({ kwp })} />
+              <label>Montaje<select value={f.montaje} onChange={e => poner({ montaje: e.target.value as Montaje })}>{(Object.keys(MONTAJES) as Montaje[]).map(k => <option key={k} value={k}>{MONTAJES[k]}</option>)}</select></label>
+            </fieldset>
+            <fieldset><legend>Orientación</legend>
+              <div className="rumbos" role="group" aria-label="Hacia dónde miran los paneles">{RUMBOS.map((r, i) => <button type="button" key={r} className={f.az === i * 45 ? 'on' : ''} aria-pressed={f.az === i * 45} onClick={() => poner({ az: i * 45 })}>{r}</button>)}</div>
+              <Row>
+                <Num label="Azimut" unit="°, 0 = norte" value={f.az} step={1} min={0} max={359.9} onChange={az => poner({ az })} />
+                <Num label="Inclinación" unit="°" value={f.tilt} step={1} min={0} max={60} onChange={tilt => { if (Math.abs(tilt - f.tilt) > 1e-6) poner({ tilt, optima: false }); }} />
+              </Row>
+              <label className="check"><input type="checkbox" checked={f.optima} onChange={e => poner({ optima: e.target.checked })} /> Usar la inclinación óptima</label>
+            </fieldset>
             <details><summary>Panel y pérdidas</summary>
               <label>Panel<select value={f.panel} onChange={e => poner({ panel: e.target.value })}>{PANELES.map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}</select></label>
               <Row><Num label="Otras pérdidas DC" unit="%" value={f.dc} step={0.5} min={0} max={60} onChange={dc => poner({ dc })} /><Num label="Eficiencia inversor" unit="%" value={f.inv} step={0.1} min={50} max={100} onChange={inv => poner({ inv })} /></Row>
@@ -111,7 +109,7 @@ export default function Generacion() {
             {err && <div className="warn" role="alert">⚠ {err}</div>}
           </form>
           <section aria-live="polite">
-            {!out ? <p className="note vacio">Completa los datos y presiona Calcular. Verás los kWh/kWp de cada mes y la inclinación recomendada.</p> : <Resultado s={out} vieja={vieja} pdf={() => void pdf()} continuar={continuarASombras} usar={() => { const q = { ...f, tilt: out.r.optimo.tilt, optima: true }; poner(q); void calcular(q); }} busy={!!busy} />}
+            {!out ? <div className="vacio"><b>Aquí verás los kWh/kWp de cada mes</b>Completa los datos y presiona Calcular. También recomienda la inclinación para esa orientación.</div> : <Resultado s={out} vieja={vieja} pdf={() => void pdf()} continuar={continuarASombras} usar={() => { const q = { ...f, tilt: out.r.optimo.tilt, optima: true }; poner(q); void calcular(q); }} busy={!!busy} />}
           </section>
         </div>
       </div>
@@ -124,17 +122,19 @@ function Resultado({ s: { r, e, clima, horizonte }, vieja, pdf, continuar, usar,
   return <>
     {vieja && <div className="warn">⚠ Cambiaste los datos: vuelve a calcular.</div>}
     {!horizonte && <div className="warn">⚠ No se pudo cargar el horizonte de cerros: el resultado no lo descuenta. Vuelve a calcular para reintentar.</div>}
-    <div className="kpis">
-      <div className="kpi"><div className="k">Rendimiento</div><div className="v">{num(A.esp)} kWh/kWp</div><div className="s">al año · PR {pct(A.pr)}</div></div>
-      <div className="kpi"><div className="k">Producción</div><div className="v">{num(A.kwh)} kWh/año</div><div className="s">con {num(e.kwp, 2)} kWp, sin sombras</div></div>
-      <div className="kpi"><div className="k">Irradiación en el plano</div><div className="v">{num(A.gti)} kWh/m²</div><div className="s">horizontal: {num(A.ghi)}</div></div>
+    <div className="resumen">
+      <div className="hero"><span>Rendimiento anual</span><div><b>{num(A.esp)}</b> kWh/kWp</div>
+        <small>{num(e.kwp, e.kwp % 1 ? 2 : 0)} kWp {e.kwp === 1 ? 'produce' : 'producen'} {num(A.kwh)} kWh al año, sin sombras</small></div>
+      <dl><div><dt>PR</dt><dd>{pct(A.pr)}</dd></div><div><dt>Irradiación en el plano</dt><dd>{num(A.gti)} kWh/m²</dd></div><div><dt>Irradiación horizontal</dt><dd>{num(A.ghi)} kWh/m²</dd></div></dl>
     </div>
-    <div className="recom"><div><b>{igual ? `Los ${o.tilt}° elegidos son la inclinación recomendada` : `Inclinación recomendada: ${o.tilt}°`}</b>
-      <span>{igual ? '' : `Recibe ${pct(o.gti / A.gti - 1)} más luz al año que los ${num(e.tilt, e.tilt % 1 ? 1 : 0)}° elegidos. `}Entre {t0}° y {t1}°{t1 === TILT_BUSCA ? ' o más' : ''} se pierde menos de 1 %.</span></div>
-      {!igual && <button className="btn sec sm" disabled={busy || vieja} onClick={usar}>Usar {o.tilt}°</button>}</div>
-    <Grafico svg={produccionSvg({ mes: r.esp, anual: A.esp }, { mes: r.pr, anual: A.pr })} titulo="Rendimiento por mes y PR" />
-    <Grafico svg={inclinacionSvg(o.curva, e.tilt, o.tilt)} titulo="Irradiación anual según la inclinación" />
-    <p className="note">Mejor orientación posible en este lugar: {rumbo(o.mejorAz)} con {o.mejorTilt}°, {pct(o.mejorGti / A.gti - 1)} más irradiación que la elegida.</p>
+    <div className="panel"><h2>Rendimiento por mes <small>kWh/kWp</small></h2><Meses esp={r.esp} pr={r.pr} kwp={e.kwp} /></div>
+    <div className="panel">
+      <div className="recom"><div><h2>{igual ? `Los ${o.tilt}° elegidos son la inclinación recomendada` : `Inclinación recomendada: ${o.tilt}°`}</h2>
+        <span>{igual ? '' : `Recibe ${pct(o.gti / A.gti - 1)} más luz al año que los ${num(e.tilt, e.tilt % 1 ? 1 : 0)}° elegidos. `}Entre {t0}° y {t1}°{t1 === TILT_BUSCA ? ' o más' : ''} se pierde menos de 1 %.</span></div>
+        {!igual && <button className="btn sec sm" disabled={busy || vieja} onClick={usar}>Usar {o.tilt}°</button>}</div>
+      <Curva curva={o.curva} rango={o.rango} elegida={e.tilt} optima={o.tilt} />
+      <p className="note">Mejor orientación posible en este lugar: {rumbo(o.mejorAz)} con {o.mejorTilt}°, {pct(o.mejorGti / A.gti - 1)} más irradiación que la elegida.</p>
+    </div>
     <details><summary>Tabla por mes</summary>
       <table className="enmes"><thead><tr><th>Mes</th><th>Global horiz. (kWh/m²)</th><th>En el plano (kWh/m²)</th><th>kWh/kWp</th><th>kWh</th><th>PR</th></tr></thead>
         <tbody>{MESES.map((m, i) => <tr key={m}><td>{m}</td><td>{num(r.clima.ghi[i])}</td><td>{num(r.gti[i])}</td><td>{num(r.esp[i])}</td><td>{num(r.esp[i] * e.kwp)}</td><td>{pct(r.pr[i])}</td></tr>)}</tbody></table>
@@ -142,4 +142,31 @@ function Resultado({ s: { r, e, clima, horizonte }, vieja, pdf, continuar, usar,
     <div className="acts"><button className="btn sec" disabled={vieja || busy} onClick={pdf}>Descargar informe PDF</button><button className="btn pri" disabled={vieja || busy} onClick={continuar}>Continuar a sombras →</button></div>
     <p className="note">Radiación: {clima}. {LIMITES}</p>
   </>;
+}
+
+/** Barras de cada mes con su valor; al pasar el mouse o con el teclado, también kWh y PR. La tabla por mes trae lo mismo. */
+function Meses({ esp, pr, kwp }: { esp: number[]; pr: number[]; kwp: number }) {
+  const max = Math.max(...esp);
+  return <div className="meses">{esp.map((v, i) => <div key={i} tabIndex={0} aria-label={`${MESES[i]}: ${num(v)} kWh/kWp, ${num(v * kwp)} kWh, PR ${pct(pr[i])}`}>
+    <span className="tip" aria-hidden="true">{num(v * kwp)} kWh<br />PR {pct(pr[i])}</span>
+    <div className="col"><b>{num(v)}</b><i style={{ height: (145 * v) / max }} /></div><span>{MESES[i]}</span></div>)}</div>;
+}
+/** Luz anual según la inclinación (% de la óptima). La franja es el rango que pierde menos de 1 %. */
+function Curva({ curva, rango, elegida, optima }: { curva: number[]; rango: [number, number]; elegida: number; optima: number }) {
+  const [hover, setHover] = useState<number | null>(null), n = curva.length - 1, W = 640, H = 190, L = 60, R = 16, T = 26, B = 24;
+  const max = Math.max(...curva), pc = curva.map(v => (100 * v) / max), lo = Math.floor((Math.min(...pc) - 1) / 5) * 5;
+  const X = (t: number) => L + ((W - L - R) * t) / n, Y = (p: number) => T + ((H - T - B) * (100 - p)) / (100 - lo);
+  const val = (t: number) => { const a = Math.min(n, Math.floor(t)), b = Math.min(n, a + 1); return pc[a] + (t - a) * (pc[b] - pc[a]); };
+  const el = Math.min(n, elegida), junto = Math.abs(elegida - optima) < 0.5, ancla = (t: number) => (t < 8 ? 'start' : t > n - 8 ? 'end' : 'middle');
+  const nota = hover != null ? { t: hover, s: `${hover}° · ${num(pc[hover], 1)} %` } : junto ? null : { t: el, s: `Elegida ${num(elegida, elegida % 1 ? 1 : 0)}° · ${num(val(el), 1)} %` };
+  return <svg className="curva" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Luz anual según la inclinación: máximo con ${optima}°; con ${num(elegida, 0)}° se recibe ${num(val(el), 1)} % de ese máximo`}
+    onPointerMove={ev => { const b = ev.currentTarget.getBoundingClientRect(); setHover(Math.max(0, Math.min(n, Math.round((((ev.clientX - b.left) / b.width) * W - L) / ((W - L - R) / n))))); }} onPointerLeave={() => setHover(null)}>
+    <rect className="franja" x={X(rango[0])} y={T} width={X(rango[1]) - X(rango[0])} height={H - T - B} />
+    {[lo, (lo + 100) / 2, 100].map(p => <g key={p}><line className="guia" x1={L} x2={W - R} y1={Y(p)} y2={Y(p)} /><text x={L - 7} y={Y(p) + 4} textAnchor="end">{num(p, p % 1 ? 1 : 0)} %</text></g>)}
+    {curva.map((_, t) => t % 10 === 0 && <text key={t} x={X(t)} y={H - 6} textAnchor="middle">{t}°</text>)}
+    <path d={pc.map((p, t) => `${t ? 'L' : 'M'}${X(t).toFixed(1)} ${Y(p).toFixed(1)}`).join('')} />
+    {hover != null && <line className="cruz" x1={X(hover)} x2={X(hover)} y1={T} y2={H - B} />}
+    <circle className="opt" cx={X(optima)} cy={Y(100)} r="5.5" /><text className="fuerte" x={X(optima)} y={Y(100) - 11} textAnchor={ancla(optima)}>Recomendada {optima}°</text>
+    {nota && <><circle className="ele" cx={X(nota.t)} cy={Y(val(nota.t))} r="5.5" /><text className="fuerte" x={X(nota.t) + (nota.t < optima ? 8 : -8)} y={Y(val(nota.t)) + 24} textAnchor={nota.t < optima ? 'start' : 'end'}>{nota.s}</text></>}
+  </svg>;
 }

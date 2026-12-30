@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { useStore } from '../../store';
 import { blockRoofHeight, buildLayout, defaultProject, figuraMundo, insideBlock, VOL_TEMPLATES, type Project } from '../project';
 import type { Generacion } from '../rapida';
+import { estaEn, ficha } from '../../proyectos';
 
 const S = () => useStore.getState();
 const proyecto = (): Project => ({
@@ -34,9 +35,18 @@ describe('store · diseño', () => {
     const id = S().project.id, g = { f: {}, out: null } as unknown as Generacion;
     S().setProject(proyecto()); expect(S().project.id).not.toBe(id);
     S().undo(); expect(S().project.id).toBe(id);
-    S().abrirProyecto({ ...defaultProject(), id: 'n', nombre: 'ON 1', generacion: g });
-    expect([S().vista, S().past.length]).toEqual(['proyecto', 0]);
+    S().abrirProyecto({ ...defaultProject(), id: 'n', nombre: 'ON 1', generacion: g }, 'estimar');
+    expect([S().vista, S().past.length]).toEqual(['estimar', 0]);
     S().setProject(proyecto()); expect([S().project.id, S().project.generacion]).toEqual(['n', g]);
+  });
+  it('en el inicio cada proyecto sale en la pestaña de lo que tiene, y ninguno queda fuera de las dos', () => {
+    const g = { f: {}, out: null } as unknown as Generacion, en = (p: Project) => { const f = ficha({ ...p, id: 'x' }, 0); return [estaEn(f, 'estimar'), estaEn(f, 'sombras')]; };
+    expect(en(defaultProject())).toEqual([false, true]); expect(en(proyecto())).toEqual([false, true]);
+    expect(en({ ...defaultProject(), generacion: g })).toEqual([true, false]);
+    expect(en({ ...defaultProject(), generacion: { ...g, pasado: true } })).toEqual([true, true]);
+    expect(en({ ...proyecto(), generacion: g })).toEqual([true, true]);
+    // ficha guardada por la versión anterior, sin el dato: siempre sale en sombras
+    expect(estaEn({ ...ficha({ ...proyecto(), id: 'x' }, 0), en: undefined }, 'sombras')).toBe(true);
   });
   it('deshacer no toca la simulación de generación', () => {
     const g = { f: {}, out: null } as unknown as Generacion;
