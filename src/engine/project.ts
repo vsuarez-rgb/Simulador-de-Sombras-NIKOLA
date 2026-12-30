@@ -2,6 +2,7 @@
 import { compatibilidad, ETA_INV_SUPUESTA, INV_DEFAULT, invById, vocCold, OPT_DEFAULT, OPTIMIZADORES, PANEL_DEFAULT, panelById, panelSpec, type Compat, type OptimizerSpec } from './catalog';
 import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from './electrical';
 import { add, boxPrim, D2R, mul, sub, triPrim, type Horizonte, type Layout, type Module, type Prim, type Table, type V3 } from './engine';
+import { campoEnTecho, techoEn, techosDe, type Malla, type PlanoCara } from './malla';
 import type { Generacion } from './rapida';
 
 export type RoofType = 'plano' | 'una_agua' | 'dos_aguas' | 'cuatro_aguas';
@@ -20,9 +21,11 @@ export interface Block {
   /** figura con techo por lados (4 aguas): cada lado de poly (del vértice i al i+1) es alero con su pendiente (por defecto la
    * del volumen) o hastial (sin faldón: el muro sube hasta el techo) */
   lados?: LadoTecho[];
+  /** modelo 3D importado: techos de cualquier forma. `poly` es entonces su contorno en planta y no se usan techo, pendiente ni alero */
+  malla?: Malla;
 }
 export interface LadoTecho { hastial?: boolean; pendiente?: number }
-export type VolTipo = 'casa' | 'ampliacion' | 'quincho' | 'garage' | 'bloque' | 'figura';
+export type VolTipo = 'casa' | 'ampliacion' | 'quincho' | 'garage' | 'bloque' | 'figura' | 'modelo';
 /** Un volumen del diseño: la casa se arma con uno o varios (dos pisos + un piso, quincho separado, etc.). */
 export interface Volume extends Block {
   id: string; nombre: string; tipo: VolTipo;
@@ -246,6 +249,7 @@ export const VOL_TEMPLATES: Record<VolTipo, Omit<Volume, 'id' | 'x' | 'y' | 'rot
   garage: { nombre: 'Garage / bodega', tipo: 'garage', ancho: 6, fondo: 3.5, pisos: 1, altoPiso: 2.6, techo: 'plano', pendiente: 5, alero: 0, parapeto: 0.3 },
   bloque: { nombre: 'Bloque', tipo: 'bloque', ancho: 2, fondo: 2, pisos: 1, altoPiso: 2, techo: 'plano', pendiente: 5, alero: 0, parapeto: 0 },
   figura: { nombre: 'Figura', tipo: 'figura', ancho: 4, fondo: 4, pisos: 1, altoPiso: 2.5, techo: 'plano', pendiente: 5, alero: 0, parapeto: 0 },
+  modelo: { nombre: 'Casa 3D', tipo: 'modelo', ancho: 10, fondo: 8, pisos: 1, altoPiso: 2.5, techo: 'una_agua', pendiente: 0, alero: 0, parapeto: 0 },
 };
 /** Tipos cuyo techo es siempre plano y cuya altura se edita como un solo valor. */
 export const isSimple = (t: VolTipo) => t === 'bloque' || t === 'figura';
@@ -425,6 +429,7 @@ export function insideBlock(b: Block, x: number, yN: number, margin = 0) {
 /** Altura del techo de un volumen en un punto de planta; null si el punto no está sobre ese techo. */
 export function blockRoofHeight(h: Block, x: number, yN: number): number | null {
   const { lx, lz } = toLocal(h, x, yN), { Wh, Dh, o } = halfDims(h);
+  if (h.malla) { const t = techoEn(h.malla, lx, -lz); return t ? baseOf(h) + t.z : null; }
   if (Math.abs(lx) > Wh || Math.abs(lz) > Dh) return null;
   const pl = polyOf(h);
   if (pl) return inPoly(pl, lx, -lz) ? wallTop(h) + envolvente(figuraPlanos(h), lx, lz).v : null;
@@ -456,8 +461,33 @@ export function volumeFace(v: Volume, x: number, yN: number, named = true) {
   const f = blockFace(v, x, yN);
   return named ? { ...f, nombre: `${v.nombre}: ${f.nombre}` } : f;
 }
+/** Inclinación, azimut en el mundo y nombre (único en su volumen) de un techo de un modelo 3D. */
+export function caraMundo(h: Block, f: PlanoCara) {
+  const r1 = (x: number) => Math.round(x * 10) / 10, tilt = r1(f.tilt), azim = tilt ? r1((((f.baja + h.rot) % 360) + 360) % 360) % 360 : h.rot;
+  return { tilt, azim, nombre: `${f.cara.nombre ?? `techo ${f.k + 1}`} (${tilt < 1 ? 'plano' : rumboCorto(azim)})` };
+}
+/** Techos de un modelo 3D, con inclinación, azimut y superficie (m²). */
+export const techosModelo = (h: Block) => (h.malla ? techosDe(h.malla).map(f => ({ ...caraMundo(h, f), k: f.k, area: f.area })) : []);
+/**
+ * Mejor campo pegado a un techo de un modelo 3D: en el techo k o, sin él, en el que recibe más sol (superficie donde cabe, según
+ * hacia dónde mira y cuánto se inclina). mw, ml: módulo a lo largo del alero y subiendo por el techo, con su separación.
+ */
+export function campoModelo(h: Block, lat: number, mw: number, ml: number, max: { filas: number; mods: number }, k?: number) {
+  if (!h.malla) return null;
+  const eq = lat < 0 ? 0 : 180, sol = (f: PlanoCara) => {
+    const c = caraMundo(h, f), a = Math.abs(lat) * D2R, t = c.tilt * D2R; // sol del mediodía en equinoccio sobre el plano
+    return f.area * Math.max(0, Math.cos(t) * Math.cos(a) + Math.sin(t) * Math.sin(a) * Math.cos((c.azim - eq) * D2R));
+  };
+  const fs = techosDe(h.malla).filter(f => k == null || f.k === k).sort((a, b) => sol(b) - sol(a)).slice(0, 6);
+  for (const f of fs) {
+    const c = campoEnTecho(h.malla, f, mw, ml, max); if (!c) continue;
+    const w = toWorld(h, c.x, 0, -c.y); return { x: w[0], y: -w[2], filas: c.filas, mods: c.mods, azim: caraMundo(h, f).azim };
+  }
+  return null;
+}
 function blockFace(h: Block, x: number, yN: number): { tilt: number; azim: number; nombre: string } {
   const { lx, lz } = toLocal(h, x, yN), { Wh, Dh } = halfDims(h), az = (d: number) => ((h.rot + d) % 360 + 360) % 360;
+  if (h.malla) { const t = techoEn(h.malla, lx, -lz); return t ? caraMundo(h, t.f) : { tilt: 0, azim: h.rot, nombre: 'techo plano' }; }
   const pl = polyOf(h);
   if (pl) {
     const P = figuraPlanos(h); if (!P.length) return { tilt: 0, azim: h.rot, nombre: 'techo plano' };
@@ -486,7 +516,7 @@ export const surfaceHeight = (p: Project, x: number, yN: number) => roofHeightAt
 export function roofSpot(v: Block, lat: number): { x: number; y: number; azim: number; plano: boolean } {
   const eq = lat < 0 ? 0 : 180, diff = (a: number) => Math.abs(((a - eq + 540) % 360) - 180);
   const at = (lx: number, lz: number) => { const w = toWorld(v, lx, 0, lz); return { x: Math.round(w[0] * 100) / 100, y: Math.round(-w[2] * 100) / 100 }; };
-  if (polyOf(v)) {
+  if (polyOf(v) || v.malla) {
     // figura: se muestrea la planta y se elige el faldón que mira más al ecuador; el lugar es el punto de ese faldón más cerca de su centro
     const n = 16, ps: { x: number; y: number; az: number; tilt: number }[] = [];
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
@@ -517,6 +547,10 @@ const insideAny = (bs: Block[], x: number, yN: number) => bs.some(b => insideBlo
 
 /** Geometría de un volumen; `others` sirve para no dibujar parapetos dentro de un volumen vecino. */
 export function volumePrims(h: Block, others: Block[] = []): Prim[] {
+  if (h.malla) {
+    const y0 = baseOf(h), W = (p: [number, number, number]) => toWorld(h, p[0], y0 + p[2], -p[1]);
+    return h.malla.caras.flatMap(c => c.t.map(([i, j, k]) => triPrim(W(c.p[i]), W(c.p[j]), W(c.p[k]), c.tipo === 'techo' ? 'techo' : c.tipo === 'muro' ? 'muros' : 'otro')));
+  }
   const z0 = baseOf(h), pl = polyOf(h);
   if (pl) return figuraPrims(h, pl);
   return z0 ? flatPrims(h, others).map(p => shiftPrim(p, z0)) : flatPrims(h, others);
@@ -771,6 +805,8 @@ export function keepOnRoof(p: Project, f: Field, x = f.x, yN = f.y): { x: number
   const d = (o.azim - v.rot) * D2R, C = Math.abs(Math.cos(d)), S = Math.abs(Math.sin(d));
   const hx = (C * W + S * depth) / 2 + M, hz = (S * W + C * depth) / 2 + M;
   const { x0, x1, z0, z1 } = faceBounds(v, volumeFace(v, c0.x, c0.y).azim);
+  // modelo 3D: no se corrige la posición; los módulos que no caben en ese techo quedan en gris
+  if (v.malla) return blockRoofHeight(v, x, yN) != null ? { x: Math.round(x * 100) / 100, y: Math.round(yN * 100) / 100 } : { x: f.x, y: f.y };
   const to = plan(clamp(lx, x0 + hx, x1 - hx), clamp(lz, z0 + hz, z1 - hz)), pl = polyOf(v);
   if (!pl) return to;
   // planta irregular: las esquinas del campo deben quedar dentro; si no, se desliza por un solo eje
@@ -794,14 +830,19 @@ export interface FieldInfo {
 interface Keepout { poly: [number, number][]; y0: number; y1: number }
 function keepoutsOf(p: Project): Keepout[] {
   const circle = (x: number, y: number, r: number): [number, number][] => Array.from({ length: 12 }, (_, i) => [x + r * Math.cos(i * Math.PI / 6), y + r * Math.sin(i * Math.PI / 6)]);
-  return p.obstacles.flatMap((o): Keepout[] => {
+  // chimeneas, colectores y otros objetos de un modelo 3D: cada cara, si no es vertical, tapa lo que tiene debajo
+  const enModelo = p.volumes.flatMap(v => (v.malla?.caras ?? []).filter(c => c.tipo === 'otro').flatMap(c => c.t.flatMap((t): Keepout[] => {
+    const poly = t.map(i => { const w = toWorld(v, c.p[i][0], 0, -c.p[i][1]); return [w[0], -w[2]] as [number, number]; }), [a, b, d] = poly;
+    return Math.abs((b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0])) < 1e-4 ? [] : [{ poly, y0: baseOf(v), y1: 1e4 }];
+  })));
+  return [...enModelo, ...p.obstacles.flatMap((o): Keepout[] => {
     const y0 = obstacleBase(p, o), m = 0.1; // 10 cm de holgura alrededor del objeto
     if (o.tipo === 'arbol') { const r = o.copa / 2, cy = y0 + o.alto - r; return [{ poly: circle(o.x, o.y, r + m), y0: cy - r, y1: cy + r }, { poly: circle(o.x, o.y, 0.15 + m), y0, y1: cy }]; }
     if (o.tipo === 'poste') return [{ poly: circle(o.x, o.y, Math.max(0.05, o.ancho / 2) + m), y0, y1: y0 + o.alto }];
     // la ladera sube de a poco: se parte en franjas para no bloquear lo que pasa por encima de su parte baja
     if (o.tipo === 'ladera') { const n = 12, F = laderaFondo(o); return Array.from({ length: n }, (_, i) => ({ poly: franja(o, o.ancho / 2 + m, (-F * (i + 1)) / n, (-F * i) / n), y0, y1: y0 + (o.alto * (i + 1)) / n })); }
     return [{ poly: obstacleOutline(o, m)!, y0, y1: y0 + o.alto }];
-  });
+  })];
 }
 /** ¿El módulo (4 esquinas 3D) se cruza con la zona del objeto? Separación de ejes en planta + traslape en altura. */
 function moduleHits(mc: V3[], ko: Keepout): boolean {

@@ -1,5 +1,5 @@
-import { useRef, useState, type ReactNode } from 'react';
-import { figuraConvexa, distanceToHouse, filasDelPlano, laderaA, laderaFondo, LADERA_PEND, isSimple, stackedOn, wallTop, TILT_MIN, TILT_MAX, rangoDe, newString, optimizerOf, stringsOf, ucDefault, ucOf, UC_MONTAJE, umbralKwh, validCeldas, type StringCfg, type ElecTool, type ModuleSpec, type Obstacle, type ObsType, type RoofType, type VolTipo, type Field } from '../engine/project';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { figuraConvexa, rumboCorto, techosModelo, distanceToHouse, filasDelPlano, laderaA, laderaFondo, LADERA_PEND, isSimple, stackedOn, wallTop, TILT_MIN, TILT_MAX, rangoDe, newString, optimizerOf, stringsOf, ucDefault, ucOf, UC_MONTAJE, umbralKwh, validCeldas, type StringCfg, type ElecTool, type ModuleSpec, type Obstacle, type ObsType, type RoofType, type VolTipo, type Field } from '../engine/project';
 import { CELDAS_VALIDAS, type Celdas, type TipoCelda } from '../engine/electrical';
 import { etaDeFicha, INVERSORES, invById, invSpec, OPTIMIZADORES, PANELES, panelById, panelSpec } from '../engine/catalog';
 import { describirPaso, parseWeather, weatherSummary } from '../engine/weather';
@@ -13,6 +13,7 @@ import { CIUDADES } from '../ciudades';
 import CopaLuz from './CopaLuz';
 import { ALTO_PISO } from '../vecinos';
 import VisorHoja from './VisorHoja';
+import ModeloClaude from './ModeloClaude';
 import Vecinos from './Vecinos';
 import { useFoto } from '../plano/fondo';
 import { H3, Num, Row, Seg, verFicha } from './ui';
@@ -160,11 +161,13 @@ function HorizonteBox() {
 const VOL_ADD: [VolTipo | 'dibujar', string, string, ReactNode][] = [
   ['casa', 'Cuerpo', 'Con techo a elegir (1 o más pisos)', ico(<><path d="M3 11l9-7 9 7" /><path d="M5 10v10h14V10" /><path d="M10 20v-5h4v5" /></>)],
   ['bloque', 'Bloque', 'Caja simple: bodega, estanque, objeto', ico(<><rect x="5" y="8" width="14" height="12" rx="1" /><path d="M5 8l4-4h14l-4 4M19 8l4-4v12l-4 4" /></>)],
+  ['modelo', 'Modelo 3D', 'Desde fotos de dron, con tu Claude', ico(<><path d="M12 3l9 5v8l-9 5-9-5V8z" /><path d="M3 8l9 5 9-5M12 13v8" /></>)],
   ['dibujar', 'Figura', 'Dibuja la planta y dale altura', ico(<><path d="M4 18l3-12 7 3 6-4-2 13z" /><circle cx="4" cy="18" r="1.5" /><circle cx="7" cy="6" r="1.5" /><circle cx="18" cy="18" r="1.5" /></>)],
 ];
 
 // ---------- 1. Diseño de la casa ----------
 export function Casa() {
+  const [modelo, setModelo] = useState(false), [aviso, setAviso] = useState(''), cerrarModelo = useCallback(() => setModelo(false), []);
   const vs = useStore(s => s.project.volumes), sel = useStore(s => s.sel), fields = useStore(s => s.project.fields);
   const { setVol, addVol, removeVol, dupVol, set, orientarTecho } = useStore.getState();
   const v = sel?.kind === 'vol' ? vs.find(x => x.id === sel.id) : undefined;
@@ -175,6 +178,7 @@ export function Casa() {
   const nameOf = (id?: string) => vs.find(o => o.id === id)?.nombre;
   const add = (t: VolTipo | 'dibujar') => {
     if (t === 'dibujar') { set({ planTool: 'poly', casaView: 'plano', sel: null }); return; }
+    if (t === 'modelo') { setAviso(''); setModelo(true); return; }
     addVol(t);
   };
   return (
@@ -182,13 +186,21 @@ export function Casa() {
       <p className="note">Dibuja en el <b>plano del centro</b> (Rectángulo o Figura) o agrega uno con medidas típicas. Después <b>arrástralo con el mouse</b> en el plano o en el 3D; si lo sueltas encima de otro, queda apilado.</p>
       <div className="voladd">{VOL_ADD.map(([t, n, d, ic]) => (
         <button key={t} onClick={() => add(t)} title={d}>{ic}<span><b>+ {n}</b>{d}</span></button>))}</div>
+      {modelo && <ModeloClaude cerrar={cerrarModelo} avisar={setAviso} />}
+      {aviso && <p className="note" role="status">{aviso}</p>}
       {vs.length > 1 && <div className="list">{vs.map(x => (
         <button key={x.id} className={'item' + (v?.id === x.id ? ' on' : '')} onClick={() => set({ sel: { kind: 'vol', id: x.id } })}>
-          <b>{x.nombre}</b><span>{x.poly ? 'figura' : `${x.ancho} × ${x.fondo} m`} · {(x.pisos * x.altoPiso).toFixed(1)} m de alto{x.sobre ? ` · sobre ${nameOf(x.sobre)}` : ''}</span></button>))}</div>}
+          <b>{x.nombre}</b><span>{x.malla ? 'modelo 3D' : x.poly ? 'figura' : `${x.ancho} × ${x.fondo} m`} · {x.malla ? 'alero más bajo a ' : ''}{(x.pisos * x.altoPiso).toFixed(1)} m{x.malla ? '' : ' de alto'}{x.sobre ? ` · sobre ${nameOf(x.sobre)}` : ''}</span></button>))}</div>}
       {!v && vs.length > 0 && <p className="note">Elige un volumen en el plano (o en el 3D) para editarlo.</p>}
       {v && <div className="card">
         <label>Nombre<input value={v.nombre} onChange={e => setVol(v.id, { nombre: e.target.value })} /></label>
-        {simple
+        {v.malla ? <>
+          <p className="note">Modelo 3D{v.malla.origen ? ` de «${v.malla.origen}»` : ''}: su forma no se edita aquí. Revisa que el norte y las medidas calcen con la casa real antes de confiar en el resultado.</p>
+          <label className="lblsm">Techos: elige uno para ponerle paneles</label>
+          <div className="list">{techosModelo(v).filter(t => t.area >= 2).map(t => (
+            <button key={t.k} className="item" onClick={() => setAviso(useStore.getState().addField('techo', v.id, undefined, t.k) ? '' : `No cabe ningún módulo entero en ${t.nombre}.`)}>
+              <b>{t.nombre}</b><span>{t.area.toFixed(1)} m² · {t.tilt.toFixed(0)}° de inclinación{t.tilt >= 1 ? ` · mira al ${rumboCorto(t.azim)} (${t.azim.toFixed(0)}°)` : ''}</span></button>))}</div>
+        </> : simple
           ? <Row cols={3}>
             {!v.poly && <Num label="Ancho" unit="m" value={v.ancho} min={0.1} onChange={ancho => setVol(v.id, { ancho })} />}
             {!v.poly && <Num label="Fondo" unit="m" value={v.fondo} min={0.1} onChange={fondo => setVol(v.id, { fondo })} />}
@@ -199,9 +211,9 @@ export function Casa() {
             <Num label="Fondo" unit="m" value={v.fondo} min={1} onChange={fondo => setVol(v.id, { fondo })} />
             <Num label="Pisos" value={v.pisos} step={1} min={1} max={30} onChange={pisos => setVol(v.id, { pisos: Math.round(pisos) })} />
           </Row>}
-        <button className="btn sec sm" onClick={() => set({ editVol: v.id, casaView: 'plano', planTool: 'sel' })} title="También con doble clic en el plano">✎ Editar medidas{v.poly ? ', lados y vértices' : ''}</button>
-        {v.poly && <p className="note">Figura de {v.poly.length} lados ({v.ancho} × {v.fondo} m). Doble clic en ella en el plano para cambiar sus lados.</p>}
-        {(!simple || v.poly) && <>
+        {!v.malla && <button className="btn sec sm" onClick={() => set({ editVol: v.id, casaView: 'plano', planTool: 'sel' })} title="También con doble clic en el plano">✎ Editar medidas{v.poly ? ', lados y vértices' : ''}</button>}
+        {v.poly && !v.malla && <p className="note">Figura de {v.poly.length} lados ({v.ancho} × {v.fondo} m). Doble clic en ella en el plano para cambiar sus lados.</p>}
+        {(!simple || v.poly) && !v.malla && <>
           <label className="lblsm">Techo</label>
           <Seg value={v.techo} options={v.poly ? ROOF.filter(([k]) => k !== 'cuatro_aguas' || figuraConvexa(v)).map(([k, n]) => [k, k === 'cuatro_aguas' ? 'Por lados' : n] as [RoofType, string]) : ROOF} onChange={techo => setVol(v.id, { techo })} />
           {v.poly && !figuraConvexa(v) && <p className="note">Con planta en L, U u otra no convexa no hay techo por lados: divídela en figuras convexas (cada una con su techo) o usa 1 o 2 aguas.</p>}
@@ -222,7 +234,7 @@ export function Casa() {
           {!v.poly && <><span>Frente al:</span>{([['N', 0], ['E', 90], ['S', 180], ['O', 270]] as [string, number][]).map(([n, a]) => (
             <button key={n} className={v.rot === a ? 'on' : ''} onClick={() => { set({ sel: { kind: 'vol', id: v.id } }); useStore.getState().rotateSel(a - v.rot); }}>{n}</button>))}</>}
         </div>
-        <p className="note">Base a {(v.z0 ?? 0).toFixed(1)} m · muros hasta {(wallTop(v)).toFixed(1)} m.{mounted ? ` Tiene ${mounted} campo(s) de paneles encima: se mueven con él.` : ''}</p>
+        <p className="note">Base a {(v.z0 ?? 0).toFixed(1)} m · {v.malla ? 'alero más bajo a' : 'muros hasta'} {(wallTop(v)).toFixed(1)} m.{mounted ? ` Tiene ${mounted} campo(s) de paneles encima: se mueven con él.` : ''}</p>
         <More>
           <Row cols={3}>
             {!simple && <Num label="Alto por piso" unit="m" value={v.altoPiso} min={2} onChange={altoPiso => setVol(v.id, { altoPiso })} />}

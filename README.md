@@ -20,6 +20,9 @@ Simulador web de sombras por panel para instalaciones fijas (techo, suelo y carp
 - **Importar plano**: lee el PDF de AutoCAD (traspaso a contratista o set completo) en el navegador, sin enviarlo a ningún servidor, y crea
   los campos de paneles, un techo provisional, los strings y la foto aérea de fondo. Cada dato lleva su origen (plano, calculado, supuesto o tuyo)
   y los supuestos quedan en una lista por confirmar.
+- **Modelo 3D** (paso Casa): da un prompt estándar para que el Claude de cada usuario arme la casa desde las fotos originales del dron, y
+  abre el `casa.json` que entrega. Cada techo recibe paneles y toda la casa da sombra. La forma no se edita en el simulador. Las fotos no
+  pasan por la app. Es una función en prueba: revisa el norte y las medidas con la casa real.
 - Interfaz guiada con los 6 pasos. En el plano de la casa, cada lado de un rectángulo o una figura se puede dibujar con el mouse
   o escribir: largo (m) y ángulo (rumbo: 0° Norte, 90° Este).
   Deshacer y rehacer con Ctrl+Z / Ctrl+Y.
@@ -49,6 +52,7 @@ npx vercel dev       # incluye la función /api/pvgis
 - `src/plano/leerPlano.ts` — módulos, vistas, norte y strings desde los trazos del PDF (pdfjs-dist con versión fija: usa su formato interno).
 - `src/plano/datosPlano.ts` — panel, inversor y potencia desde el texto del plano o por OCR (tesseract.js, servido por la propia app).
 - `src/plano/aProyecto.ts` — de la lectura al proyecto: filas, techo provisional, strings y supuestos.
+- `src/techos.ts` — lectura del modelo 3D (`casa.json`); `src/modelo3d/` — el prompt; `src/engine/malla.ts` — techos de forma libre.
 - `src/vecinos.ts` — lectura de las celdas de edificios y selección de vecinos; pantalla en `src/components/Vecinos.tsx`.
 - `src/components/*` — visor 3D (react-three-fiber), barra lateral, resultados.
 - `api/pvgis.ts` — proxy a PVGIS TMY (evita CORS y cachea 30 días).

@@ -341,6 +341,15 @@ td.sindato[title]{min-width:112px}
 table.enmes{font-size:10px}
 /* ventana del informe PDF */
 .modalbox.informe{width:min(520px,100%)}
+.modalbox.modeloclaude{width:min(600px,100%);font-size:13px;line-height:1.5}
+.modeloclaude h4{font:700 14px var(--tit);margin:14px 0 6px}
+.modeloclaude p{margin:0 0 8px}
+.modeloclaude label,.modeloclaude input{font-size:13px}
+.modeloclaude label{margin-bottom:8px}
+.modeloclaude .soltar{min-height:0;padding:22px 12px}
+.modeloclaude .sec{font-size:12px;color:var(--txt3)}
+.modeloclaude .estado{color:var(--am2)}
+.modeloclaude textarea{width:100%;box-sizing:border-box;background:var(--azul);color:#fff;border:1px solid var(--linea);border-radius:6px;padding:8px;font:11px/1.45 monospace;resize:vertical}
 .informe details{margin:12px 0}
 .informe summary{cursor:pointer;font-size:12px;color:var(--am)}
 .informe label{margin-top:8px}
@@ -412,6 +421,8 @@ header .btn{white-space:nowrap}
 .planed .pmid text{fill:#FAB704;font:700 11px var(--tit);pointer-events:none}
 .planed .palero{stroke:#FAB704;stroke-width:3.5;pointer-events:none}
 .planed .phastial{stroke:#fff;stroke-width:2;stroke-dasharray:5 4;pointer-events:none}
+.planed .pcara{fill:none;stroke:#fff;stroke-width:1;opacity:.65;pointer-events:none}
+.planed .pcara.otro{fill:rgba(20,24,28,.55);opacity:.9}
 .planed .pridge{stroke:#fff;stroke-width:1.5;stroke-dasharray:6 4;opacity:.8;pointer-events:none}
 /* modo al cambiar un lado y medida escrita sobre el lado (Tab: largo ↔ ángulo) */
 .pedit .pedrow{align-items:center}
