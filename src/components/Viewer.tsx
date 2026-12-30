@@ -114,6 +114,9 @@ export const camBus: { fn: (k: CamKind) => void } = { fn: () => { } };
 const MAT = {
   muros: new THREE.MeshStandardMaterial({ color: '#e6e1d6', roughness: 0.95 }),
   techo: new THREE.MeshStandardMaterial({ color: '#8f5a46', roughness: 0.8, side: THREE.DoubleSide }),
+  /** modelos importados: el sentido de sus caras no se conoce */
+  murosModelo: new THREE.MeshStandardMaterial({ color: '#e6e1d6', roughness: 0.95, side: THREE.DoubleSide }),
+  otro: new THREE.MeshStandardMaterial({ color: '#5b5450', roughness: 0.9, side: THREE.DoubleSide }),
   techoPlano: new THREE.MeshStandardMaterial({ color: '#b9bec2', roughness: 0.9 }),
   parapeto: new THREE.MeshStandardMaterial({ color: '#cfc9bd', roughness: 0.9 }),
   edificio: new THREE.MeshStandardMaterial({ color: '#b3b8bd', roughness: 0.9 }),
@@ -186,6 +189,7 @@ function VolumeMesh({ v, others }: { v: Volume; others: Volume[] }) {
     const m = MAT.techo.clone(); if (selected) { m.emissive = SEL_EMISSIVE; m.emissiveIntensity = 0.2; } return m;
   }, [selected]);
   const wallTris = prims.filter(p => p.type === 'tri' && p.kind === 'muros'), roofTris = prims.filter(p => p.type === 'tri' && p.kind === 'techo');
+  const otroTris = prims.filter(p => p.type === 'tri' && p.kind === 'otro');
   const slabTris = prims.filter(p => p.type === 'tri' && p.kind === 'losa');
   const slabMat = useMemo(() => { const m = MAT.techoPlano.clone(); m.side = THREE.DoubleSide; if (selected) { m.emissive = SEL_EMISSIVE; m.emissiveIntensity = 0.2; } return m; }, [selected]);
   const wallMat = useMemo(() => { if (!selected) return MAT.muros; const m = MAT.muros.clone(); m.side = THREE.DoubleSide; m.emissive = SEL_EMISSIVE; m.emissiveIntensity = 0.12; return m; }, [selected]);
@@ -193,7 +197,8 @@ function VolumeMesh({ v, others }: { v: Volume; others: Volume[] }) {
     <group>
       {prims.filter(p => p.type === 'box').map((p, i) => <PrimMesh key={i} p={p} selected={selected} onClick={click} ev={ev} />)}
       {roofTris.length > 0 && <TriMesh tris={roofTris} material={roofMat} onClick={click} ev={ev} />}
-      {wallTris.length > 0 && <TriMesh tris={wallTris} material={v.poly ? wallMat : MAT.muros} onClick={click} ev={ev} />}
+      {wallTris.length > 0 && <TriMesh tris={wallTris} material={v.malla && !selected ? MAT.murosModelo : v.poly ? wallMat : MAT.muros} onClick={click} ev={ev} />}
+      {otroTris.length > 0 && <TriMesh tris={otroTris} material={MAT.otro} onClick={click} ev={ev} />}
       {slabTris.length > 0 && <TriMesh tris={slabTris} material={slabMat} onClick={click} ev={ev} />}
       {/* losa del techo plano: se gira igual que la caja de muros (−rot en Y) */}
       {v.techo === 'plano' && !v.poly && prims.filter((p): p is Box => p.type === 'box' && p.kind === 'muros').map((b, i) => (

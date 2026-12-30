@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { figuraDesde, figuraMundo, frenteSugerido, type LadoTecho, assignToString, buildLayout, defaultProject, fillStrings, stringsOf, type StringCfg, exampleProject, fieldVolume, insideBlock, rangoDe, keepOnRoof, pitchedFace, freePitch, tableSize, fieldOrientation, structureOnRoof, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, TILT_MAX, type ElecConfig, type ElecTool, type PerdidasSistema, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor, editado, LADERA_PEND, type FotoFondo } from './engine/project';
+import { campoModelo, figuraDesde, figuraMundo, frenteSugerido, type LadoTecho, assignToString, buildLayout, defaultProject, fillStrings, stringsOf, type StringCfg, exampleProject, fieldVolume, insideBlock, rangoDe, keepOnRoof, pitchedFace, freePitch, tableSize, fieldOrientation, structureOnRoof, volumeAt, migrate, optCompat, roofSpot, toWorld, uid, VOL_TEMPLATES, TILT_MAX, type ElecConfig, type ElecTool, type PerdidasSistema, type Field, type ModuleSpec, type Obstacle, type ObsType, type Project, type Site, type Volume, type VolTipo, type Weather, type Cable, restack, stackedOn, supportFor, editado, LADERA_PEND, type FotoFondo } from './engine/project';
 import type { Generacion } from './engine/rapida';
 import { guardarEnLista, listarProyectos } from './proyectos';
 import type { RecResult } from './engine/recommend';
@@ -140,7 +140,10 @@ interface State {
   /** Pegado al techo o con estructura; en un techo ajusta inclinación, orientación, filas y altura. */
   setMontaje: (id: string, montaje: Field['montaje']) => void;
   /** Campo nuevo sobre el techo de un volumen (en el faldón que mira al ecuador) o en el suelo. */
-  addField: (where: 'techo' | 'suelo', volId?: string, at?: [number, number]) => void;
+  /** `cara`: techo de un modelo 3D donde se pone (sin él, el que recibe más sol). Devuelve false, sin agregar nada, si ahí no cabe ni un módulo. */
+  addField: (where: 'techo' | 'suelo', volId?: string, at?: [number, number], cara?: number) => boolean;
+  /** Agrega casas 3D importadas y selecciona la primera. */
+  addModelos: (vs: Omit<Volume, 'id'>[]) => void;
   /** Monta un campo existente sobre otro volumen (o en el suelo) y lo centra en el mejor faldón. */
   mountField: (id: string, volId: string | null) => void;
   removeField: (id: string) => void;
@@ -198,7 +201,7 @@ function placeVol(p: Project, t: VolTipo, base: Volume | undefined): { x: number
     case 'ampliacion': return at(base.ancho / 2 + tpl.ancho / 2, base.fondo / 2 - tpl.fondo / 2);
     case 'garage': return at(-(base.ancho / 2 + tpl.ancho / 2), base.fondo / 2 - tpl.fondo / 2);
     case 'quincho': return at(0, base.fondo / 2 + 4 + tpl.fondo / 2);
-    case 'bloque': case 'figura': return at(base.ancho / 2 + 2 + tpl.ancho / 2, 0);
+    case 'bloque': case 'figura': case 'modelo': return at(base.ancho / 2 + 2 + tpl.ancho / 2, 0);
     case 'casa': {
       const maxX = Math.max(...p.volumes.map(v => v.x + Math.max(v.ancho, v.fondo) / 2));
       return { x: r2(maxX + 3 + tpl.ancho / 2), y: base.y, rot: base.rot };
@@ -350,7 +353,7 @@ export const useStore = create<State>((set, get) => {
       }, Object.keys(v).map(k => `${id}.${k}`)));
     },
     setVolPoly: (id, mundo, lados, giro = 0) => {
-      const v = get().project.volumes.find(x => x.id === id); if (!v || mundo.length < 3) return;
+      const v = get().project.volumes.find(x => x.id === id); if (!v || v.malla || mundo.length < 3) return;
       get().setVol(id, { ...figuraDesde(mundo, v.rot + giro), ...(lados ? { lados } : {}) });
     },
     orientarTecho: (id, az) => {
@@ -461,17 +464,23 @@ export const useStore = create<State>((set, get) => {
         return { ...n, ...keepOnRoof(p, n) };
       }) });
     },
-    addField: (where, volId, at) => {
+    addModelos: nuevos => {
+      const p = get().project, vs = nuevos.map(v => ({ ...v, id: uid() })); if (!vs.length) return;
+      touch({ ...p, volumes: [...p.volumes, ...vs] }); set({ sel: { kind: 'vol', id: vs[0].id }, tab: 'casa', editVol: null, planTool: 'sel' });
+    },
+    addField: (where, volId, at, cara) => {
       const p = get().project, st = get();
       const v = where === 'techo'
         ? p.volumes.find(x => x.id === volId) ?? (st.sel?.kind === 'vol' ? p.volumes.find(x => x.id === (st.sel as { id: string }).id) : undefined) ?? biggest(p.volumes)
         : undefined;
       const ground = at ? { x: r2(at[0]), y: r2(at[1]) } : { x: r2((p.volumes[0]?.x ?? 0)), y: r2((p.volumes[0]?.y ?? 0) + (p.volumes[0] ? p.volumes[0].fondo / 2 + 6 : 0)) };
+      const lugar = v && spotFor(v, p.site.lat, p.modulo, undefined, cara == null ? FIELD_NEW : undefined, cara);
+      if (cara != null && !lugar?.fits) return false;
       const f: Field = {
         id: uid(), nombre: `Campo ${p.fields.length + 1}`,
         ...ground, montaje: 'inclinada', rango: '15-30', tilt: 20, azim: p.site.lat < 0 ? 0 : 180,
         filas: FIELD_NEW.filas, mods: FIELD_NEW.mods, enAlto: 1, orient: 'V', pitch: 4.5, altura: 0.6,
-        ...(v ? { vol: v.id, ...clean(spotFor(v, p.site.lat, p.modulo, undefined, FIELD_NEW)) } : {}),
+        ...(v && lugar ? { vol: v.id, ...clean(lugar) } : {}),
       };
       // inclinación de la simulación de generación (en el suelo, también la orientación; en un techo plano se conserva la del edificio)
       const gen = p.generacion?.out?.f;
@@ -482,6 +491,7 @@ export const useStore = create<State>((set, get) => {
         if (v) { f.pitch = pitch; f.filas = Math.max(1, Math.min(f.filas, Math.floor((v.fondo - 0.6 - L * Math.cos((f.tilt * Math.PI) / 180)) / pitch) + 1)); Object.assign(f, keepOnRoof(p, f)); } else f.pitch = Math.max(f.pitch, pitch);
       }
       touch({ ...p, fields: [...p.fields, f] }); set({ sel: { kind: 'field', id: f.id }, tab: 'paneles' });
+      return true;
     },
     mountField: (id, volId) => {
       const p = get().project, v = volId ? p.volumes.find(x => x.id === volId) : undefined;
@@ -599,13 +609,17 @@ export function panelTargetOf(vs: Volume[], t: string): string {
 }
 /** Posición y montaje de un campo sobre un volumen: centrado en el faldón que mira al ecuador. */
 const clean = ({ fits: _f, ...rest }: Partial<Field> & { fits?: boolean }) => rest; // eslint-disable-line @typescript-eslint/no-unused-vars
-function spotFor(v: Volume, lat: number, m: ModuleSpec, orient?: 'V' | 'H', max = { filas: 10, mods: 30 }): Partial<Field> & { fits?: boolean } {
+function spotFor(v: Volume, lat: number, m: ModuleSpec, orient?: 'V' | 'H', max = { filas: 10, mods: 30 }, cara?: number): Partial<Field> & { fits?: boolean } {
   // sin orientación pedida, se prueba vertical y horizontal y se queda con la que entra más módulos
   if (!orient) {
-    const V = spotFor(v, lat, m, 'V', max), H = spotFor(v, lat, m, 'H', max);
+    const V = spotFor(v, lat, m, 'V', max, cara), H = spotFor(v, lat, m, 'H', max, cara);
     const n = (x: Partial<Field> & { fits?: boolean }) => (x.fits ? (x.filas ?? 0) * (x.mods ?? 0) : 0);
     const best = n(H) > n(V) ? H : V;
     return best;
+  }
+  if (v.malla) {
+    const c = campoModelo(v, lat, (orient === 'V' ? m.ancho : m.largo) + m.gap, (orient === 'V' ? m.largo : m.ancho) + 0.05, max, cara), q = roofSpot(v, lat), az = c?.azim ?? q.azim;
+    return { x: r2(c?.x ?? q.x), y: r2(c?.y ?? q.y), montaje: 'coplanar', azim: az > 180 ? r2(az - 360) : az, altura: 0.12, mods: c?.mods ?? 1, filas: c?.filas ?? 1, orient, fits: !!c };
   }
   const s = roofSpot(v, lat), D = Math.PI / 180;
   const mw = (orient === 'V' ? m.ancho : m.largo) + m.gap, ml = orient === 'V' ? m.largo : m.ancho;

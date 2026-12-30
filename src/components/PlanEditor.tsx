@@ -36,7 +36,7 @@ const leer = (s: string) => { const x = parseFloat(s.trim().replace(',', '.')); 
 /** Volumen más alto bajo un punto (el que se ve desde arriba). */
 const topAt = (vs: Volume[], w: P) => vs.filter(v => insideBlock(v, w[0], w[1])).sort((a, b) => wallTop(b) - wallTop(a))[0];
 /** Techos que admite un volumen; en una figura no convexa no hay 4 aguas (el techo por lados necesita planta convexa). */
-const techos = (v: Volume): [RoofType, string][] => v.poly
+const techos = (v: Volume): [RoofType, string][] => v.malla ? [] : v.poly
   ? [['plano', 'Plano'], ['una_agua', '1 agua'], ['dos_aguas', '2 aguas'], ...(figuraConvexa(v) ? [['cuatro_aguas', 'Por lados (4 aguas)'] as [RoofType, string]] : [])]
   : v.tipo === 'bloque' ? [['plano', 'Plano']] : [['plano', 'Plano'], ['una_agua', '1 agua'], ['dos_aguas', '2 aguas'], ['cuatro_aguas', '4 aguas']];
 /** Distancia en pantalla de un punto a un segmento. */
@@ -85,7 +85,7 @@ export default function PlanEditor() {
   const toW = (sx: number, sy: number): P => [view.cx + (sx - size.w / 2) / view.s, view.cy - (sy - size.h / 2) / view.s];
 
   // ---------- volumen cuyas medidas se editan (doble clic) ----------
-  const edV = vs.find(v => v.id === editId), edFig = edV?.poly ? edV : undefined;
+  const edV = vs.find(v => v.id === editId && !v.malla), edFig = edV?.poly ? edV : undefined;
   const edPts: P[] = edFig ? volOutline(edFig) : [];
   const mids: P[] = edPts.map((p, i) => { const q = edPts[(i + 1) % edPts.length]; return [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]; });
   const porLados = (v: Volume) => !!v.poly && v.techo === 'cuatro_aguas' && figuraConvexa(v);
@@ -346,7 +346,7 @@ export default function PlanEditor() {
         onDoubleClick={e => {
           if (tool === 'poly') { closePoly(); return; }
           if (tool !== 'sel') return;
-          const [sx, sy] = rel(e), v = topAt(vs, toW(sx, sy)); if (v) set({ sel: { kind: 'vol', id: v.id }, editVol: v.id });
+          const [sx, sy] = rel(e), v = topAt(vs, toW(sx, sy)); if (v) set({ sel: { kind: 'vol', id: v.id }, editVol: v.malla ? null : v.id });
         }}
         style={{ cursor: tool !== 'sel' ? 'crosshair' : hover && topAt(vs, hover.p) ? 'grab' : 'default' }}>
         {foto?.visible && fotoData && (() => { const c = toS([foto.x, foto.y]), w = foto.w * view.s, h = foto.h * view.s; return <image href={fotoData} x={c[0] - w / 2} y={c[1] - h / 2} width={w} height={h} opacity={foto.opacidad} transform={`rotate(${foto.rot} ${c[0]} ${c[1]})`} preserveAspectRatio="none" />; })()}
@@ -365,7 +365,8 @@ export default function PlanEditor() {
               <polygon points={poly(cs)} className={'pvol' + (on ? ' on' : '') + (v.sobre ? ' stacked' : '')} />
               {rect && v.techo !== 'plano' && <><line x1={toS(cs[0])[0]} y1={toS(cs[0])[1]} x2={toS(cs[1])[0]} y2={toS(cs[1])[1]} className="pfront" />
                 <line x1={fa[0]} y1={fa[1]} x2={fb[0]} y2={fb[1]} className="parrow" markerEnd="url(#pa)" /></>}
-              {!rect && (v.techo === 'una_agua' || v.techo === 'dos_aguas') && (() => {
+              {v.malla?.caras.map((f, i) => f.tipo !== 'muro' && <polygon key={'m' + i} points={poly(f.p.slice(0, f.borde).map(q => { const w = toWorld(v, q[0], 0, -q[1]); return [w[0], -w[2]] as P; }))} className={'pcara' + (f.tipo === 'otro' ? ' otro' : '')} />)}
+              {!rect && !v.malla && (v.techo === 'una_agua' || v.techo === 'dos_aguas') && (() => {
                 // figura: flecha hacia donde baja el frente y, en 2 aguas, la cumbrera (a media profundidad de su caja)
                 const k = toS(centroid(cs)), t = toS([centroid(cs)[0] + Math.sin(r) * 1.6, centroid(cs)[1] + Math.cos(r) * 1.6]);
                 const ra = toWorld(v, -v.ancho / 2, 0, 0), rb = toWorld(v, v.ancho / 2, 0, 0), sa = toS([ra[0], -ra[2]]), sb = toS([rb[0], -rb[2]]);
@@ -373,8 +374,8 @@ export default function PlanEditor() {
               })()}
               {on && porLados(v) && cs.map((a, i) => { const b = cs[(i + 1) % cs.length], sa = toS(a), sb = toS(b); return <line key={'l' + i} x1={sa[0]} y1={sa[1]} x2={sb[0]} y2={sb[1]} className={v.lados?.[i]?.hastial ? 'phastial' : 'palero'} />; })}
               <text x={c[0]} y={c[1] - 3} className="pname" textAnchor="middle">{v.nombre}</text>
-              <text x={c[0]} y={c[1] + 11} className="psub" textAnchor="middle">{v.sobre ? `sobre ${nameOf(v.sobre)} · ` : ''}{(v.pisos * v.altoPiso).toFixed(1)} m de alto</text>
-              {on && ladosDe(v).map(l => enLado?.id === v.id && enLado.i === l.i ? null
+              <text x={c[0]} y={c[1] + 11} className="psub" textAnchor="middle">{v.sobre ? `sobre ${nameOf(v.sobre)} · ` : ''}{v.malla ? 'modelo 3D' : `${(v.pisos * v.altoPiso).toFixed(1)} m de alto`}</text>
+              {on && !v.malla && ladosDe(v).map(l => enLado?.id === v.id && enLado.i === l.i ? null
                 : <g key={'d' + l.i}>{dimLabel(l.a, l.b, `${!rect && v.id === editId ? `${l.i + 1} · ` : ''}${fmt(len(sub(l.b, l.a)))}`, l.c, true, true)}</g>)}
             </g>
           );
@@ -481,7 +482,7 @@ export default function PlanEditor() {
       </div>
         : selV && tool === 'sel' ? <div className="pselbar" onPointerDown={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
           <b>{selV.nombre}</b>
-          <button onClick={() => set({ editVol: selV.id })} title="También con doble clic en el volumen">✎ Medidas</button>
+          {!selV.malla && <button onClick={() => set({ editVol: selV.id })} title="También con doble clic en el volumen">✎ Medidas</button>}
           {techos(selV).length > 1 && <label>Techo<select value={selV.techo} onChange={e => setVol(selV.id, { techo: e.target.value as RoofType })}>
             {techos(selV).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>}
           {!selV.poly && !isSimple(selV.tipo) && <button onClick={() => setVol(selV.id, { pisos: selV.pisos + 1 })} title="Un piso más de alto">+ Piso</button>}
