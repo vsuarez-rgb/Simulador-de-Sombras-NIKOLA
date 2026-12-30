@@ -1,18 +1,24 @@
 """Genera los techos de una casa con Roofer y deja un archivo que el simulador abre con «+ Modelo 3D».
 
-  python techos.py nube.las contorno.geojson casa.city.jsonl
+  python techos.py nube.las contorno.geojson casa.json
 
 - nube.las o .laz: nube de puntos en metros, con X al Este, Y al Norte y Z hacia arriba. Si no viene clasificada, los puntos
   sobre el contorno a más de --alto metros del suelo se toman como casa, y los de afuera, cerca del suelo, como suelo.
 - contorno.geojson: el borde del techo visto desde arriba (un polígono), en las mismas coordenadas que la nube.
 
-Requiere Docker, y `pip install numpy laspy[lazrs]`. Roofer (https://github.com/3DBAG/roofer, GPLv3) corre en su imagen oficial,
+Los bordes se enderezan con enderezar.py; con --sin-enderezar queda la salida original de Roofer (casa.city.jsonl).
+
+Requiere Docker, y `pip install numpy scipy shapely laspy[lazrs]`. Roofer (https://github.com/3DBAG/roofer, GPLv3) corre en su imagen oficial,
 sin acceso a internet: la nube no sale del computador.
 """
 import argparse, json, pathlib, shutil, subprocess, tempfile
 
 import laspy
 import numpy as np
+from shapely import contains_xy
+from shapely.geometry import Polygon
+
+from enderezar import enderezar
 
 IMAGEN = "3dgi/roofer:v1.0.0"
 # Elegidos entre 48 combinaciones con una sola casa (nube de fotos de dron): son un punto de partida, no un óptimo general.
@@ -31,6 +37,7 @@ def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("nube"), a.add_argument("contorno"), a.add_argument("salida")
     a.add_argument("--alto", type=float, default=2.0, help="alto mínimo de un punto de la casa sobre el suelo (m)")
+    a.add_argument("--sin-enderezar", action="store_true", help="deja la salida original de Roofer")
     o = a.parse_args()
     g = json.loads(pathlib.Path(o.contorno).read_text(encoding="utf-8"))
     f = (g["features"][0] if g["type"] == "FeatureCollection" else g)
@@ -65,7 +72,13 @@ def main():
         r = list((d / "salida").rglob("*.city.jsonl"))
         if not r:
             raise SystemExit("Roofer no generó la casa: revisa que el contorno no se cruce consigo mismo.")
-        shutil.copy(r[0], o.salida)
+        if o.sin_enderezar:
+            shutil.copy(r[0], o.salida)
+        else:
+            cerca = (c == 2) & contains_xy(Polygon(pol).buffer(3), x, y)  # en terrenos con pendiente manda el suelo junto a la casa
+            suelo = float(np.median(z[cerca])) if cerca.sum() >= 50 else float(np.percentile(z[c == 2], 5))
+            modelo = enderezar(r[0], np.c_[x, y, z][c == 6], suelo)
+            pathlib.Path(o.salida).write_text(json.dumps(modelo, ensure_ascii=False), encoding="utf-8")
     print("Listo:", o.salida)
 
 

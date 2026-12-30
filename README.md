@@ -22,7 +22,8 @@ Simulador web de sombras por panel para instalaciones fijas (techo, suelo y carp
   y los supuestos quedan en una lista por confirmar.
 - **Modelo 3D** (paso Casa): abre una casa con techos de cualquier forma desde un archivo de [Roofer](https://github.com/3DBAG/roofer)
   (`.city.jsonl` o `.city.json`). Cada techo recibe paneles y toda la casa da sombra. La forma no se edita en el simulador.
-  `herramientas/roofer/techos.py` genera el archivo desde una nube de puntos y el contorno de la casa, en tu computador.
+  `herramientas/roofer/techos.py` genera el archivo desde una nube de puntos y el contorno de la casa, en tu computador, y
+  `enderezar.py` le deja los bordes rectos (Roofer los entrega en zigzag con nubes de fotos). Es un borrador: revísalo con las fotos.
 - Interfaz guiada con los 6 pasos. En el plano de la casa, cada lado de un rectángulo o una figura se puede dibujar con el mouse
   o escribir: largo (m) y ángulo (rumbo: 0° Norte, 90° Este).
   Deshacer y rehacer con Ctrl+Z / Ctrl+Y.

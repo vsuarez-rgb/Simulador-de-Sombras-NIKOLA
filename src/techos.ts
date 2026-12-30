@@ -42,14 +42,14 @@ const punto = (p: unknown): P3 => {
   if (!Array.isArray(p) || p.length < 3 || !p.slice(0, 3).every(v => typeof v === 'number' && Number.isFinite(v))) throw new Error('El modelo trae un vértice sin coordenadas válidas.');
   return [p[0], p[1], p[2]] as P3;
 };
-/** Formato propio: { formato: 'modelo-casa', nombre?, caras: [{ tipo: 'techo' | 'muro' | 'otro' | 'suelo', nombre?, p: [[este, norte, alto], …] }] } */
+/** Formato propio: { formato: 'modelo-casa', nombre?, caras: [{ tipo: 'techo' | 'muro' | 'otro' | 'suelo', nombre?, p: [[este, norte, alto], …], huecos?: [contornos] }] } */
 function propio(d: Record<string, unknown>): Casa {
   const cs = Array.isArray(d.caras) ? d.caras.filter(esObj) : [];
   return {
     nombre: typeof d.nombre === 'string' ? d.nombre : undefined,
     caras: cs.map(c => ({
       tipo: (['techo', 'muro', 'otro', 'suelo'] as const).find(t => t === c.tipo) ?? 'otro', nombre: typeof c.nombre === 'string' ? c.nombre : undefined,
-      anillos: [(Array.isArray(c.p) ? c.p : []).map(punto)],
+      anillos: [c.p, ...(Array.isArray(c.huecos) ? c.huecos : [])].map(r => (Array.isArray(r) ? r : []).map(punto)),
     })),
   };
 }

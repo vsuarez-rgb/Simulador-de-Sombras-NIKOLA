@@ -1,6 +1,7 @@
 // Casas 3D importadas (Roofer y formato propio): lectura, paneles en cada techo y sombras.
 import { beforeEach, describe, expect, it } from 'vitest';
 import ROOFER from './fixtures/casa-roofer.city.jsonl?raw';
+import RECTA from './fixtures/casa-enderezada.json?raw';
 import { diffuseShading, difusaMes } from '../engine';
 import { blockRoofHeight, campoModelo, buildLayout, defaultProject, migrate, techosModelo, VOL_TEMPLATES, volumePrims, type Field, type Project, type Volume } from '../project';
 import { simulateYearClear } from '../sim';
@@ -26,6 +27,18 @@ function comoModelo(v: Volume): string {
 }
 
 describe('lectura', () => {
+  it('la salida enderezada de la misma casa conserva inclinación y azimut, con pocos vértices y techos planos', () => {
+    const { volumenes, avisos } = leerModelo(RECTA), t = techosModelo(conId(volumenes[0]));
+    expect(avisos).toEqual([]); expect(t).toHaveLength(3);
+    expect(t.map(q => Math.round(q.tilt)).sort()).toEqual([15, 30, 30]);
+    for (const q of t) expect(Math.min(q.azim % 180, 180 - q.azim % 180)).toBeLessThan(0.5);
+    expect(volumenes[0].malla!.caras.filter(c => c.tipo === 'techo').every(c => c.p.length <= 6)).toBe(true);
+  });
+  it('el formato propio acepta huecos', () => {
+    const sq = (r: number) => [[-r, -r, 3], [r, -r, 3], [r, r, 3], [-r, r, 3]];
+    const v = conId(leerModelo(propio([{ tipo: 'techo', p: sq(4), huecos: [sq(1).reverse()] }, { tipo: 'suelo', p: sq(4).map(p => [p[0], p[1], 0]) }])).volumenes[0]);
+    expect(techosModelo(v)[0].area).toBeCloseTo(60, 3);
+  });
   it('Roofer: techos con su inclinación, azimut y superficie, ordenados por tamaño y centrados en el origen', () => {
     const { volumenes, avisos } = leerModelo(ROOFER, 'casa.city.jsonl'), v = conId(volumenes[0]), t = techosModelo(v);
     expect(volumenes).toHaveLength(1); expect(avisos).toEqual([]);
